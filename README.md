@@ -2,7 +2,7 @@
 
 **A shared real-time match companion — where every client derives the same truth, and the server does almost nothing.**
 
-Everyone who opens Rally sees the exact same second of the match. Join with a nickname, see who else is watching, make predictions on key moments, climb a live multiplayer leaderboard against other visitors and deterministic CPU bots. No accounts, no money, no betting — a fan-engagement game.
+Everyone who opens Rally sees the exact same second of the match. Join with a nickname, see who else is watching, make predictions on key moments, climb a live multiplayer leaderboard against other visitors and deterministic CPU bots. No accounts, no money, just points.
 
 **▶ Live demo: [rally.lucas-attali.me](https://rally.lucas-attali.me)**
 **📖 Full technical write-up: [lucas-attali.me](https://lucas-attali.me/en/projets/rally/write-up)**
@@ -86,7 +86,7 @@ Outputs include the public anchor URL and the WSS endpoint. Teardown: `sam delet
 - The relay keeps no history: join mid-loop and you only see picks sent after you connected, until the next loop resets everyone.
 - The demo is a **replay** of the 2019 FIBA World Cup bronze final (73 verified play-by-play events) and labeled as such — no fake "live". V2 targets real NBA feeds (webhook ingestion, push model, idempotent writes).
 
-**Never in scope:** sports betting or real money, in any form.
+**Never in scope:** real money, in any form.
 
 ---
 

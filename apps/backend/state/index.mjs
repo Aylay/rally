@@ -1,7 +1,7 @@
-// Rally — endpoint public (GET) qui publie l'anchor de base.
-// Le client le récupère UNE fois au chargement, puis dérive tout en local (loop modulo).
-// On renvoie aussi serverNow → le client calcule son offset (calage d'horloge) pour que
-// « même instant » tienne malgré la dérive de sa montre. Lecture seule (DynamoDBReadPolicy).
+// Rally — public endpoint (GET) that publishes the base anchor.
+// The client fetches it ONCE on load, then derives everything locally.
+// serverNow lets the client compute its clock offset, so that everyone sees the same
+// moment even if their machine clock is wrong. Read-only (DynamoDBReadPolicy).
 import { DynamoDBClient, GetItemCommand } from "@aws-sdk/client-dynamodb";
 
 const ddb = new DynamoDBClient({});
@@ -14,12 +14,12 @@ export const handler = async () => {
 
   return resp(200, {
     matchId: PK.replace("match#", ""),
-    baseStartedAt: Number(Item.baseStartedAt.N),  // origine fixe du temps
+    baseStartedAt: Number(Item.baseStartedAt.N),  // fixed origin of time
     lastSequence: Number(Item.lastSequence.N),
     tickMs: Number(Item.tickMs.N),
     pauseMs: Number(Item.pauseMs.N),
     status: Item.status.S,
-    serverNow: Date.now(),                          // pour le calage d'horloge client
+    serverNow: Date.now(),                          // for the client's clock offset
   });
 };
 

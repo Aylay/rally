@@ -1,15 +1,15 @@
-// predictions-demo.ts — LE JEU : prédiction sur un moment-clé -> résolution -> leaderboard.
-// La bonne réponse n'est JAMAIS stockée : elle se DÉRIVE de l'état du match au
-// moment de la résolution (le snapshot). Exactement comme le score.
-import { SEED_EVENTS } from "../src/events.js";
-import { blankState, applyEvent } from "../src/engine.js";
-import { resolve, type Prediction, type Bet } from "../src/predictions.js";
-import type { GameEvent } from "../src/events.js";
+// predictions-demo.ts — the game: prediction on a key moment → resolution → leaderboard.
+// The correct answer is NEVER stored: it is DERIVED from the state of the match at
+// resolution time, just like the score.
+import { SEED_EVENTS } from "../src/events";
+import { blankState, applyEvent } from "../src/engine";
+import { resolve, type Prediction, type UserPick } from "../src/predictions";
+import type { GameEvent } from "../src/events";
 
 const script: GameEvent[] = [...SEED_EVENTS].sort((a, b) => a.sequence - b.sequence);
 
-// Donnée de référence : les ids viennent d'ICI, on ne les retape jamais ailleurs.
-const TEAM: Record<string, string> = { team_fra: "France", team_aus: "Australie" };
+// Reference data: the only place where names are attached to ids.
+const TEAM: Record<string, string> = { team_fra: "France", team_aus: "Australia" };
 const PLAYER: Record<string, string> = {
   player_batum: "Nicolas Batum",
   player_mills: "Patty Mills",
@@ -24,21 +24,21 @@ const POINTS_CORRECT = 10;
 const predictions: Prediction[] = [
   {
     id: "pred_q1_leader",
-    question: "Qui mène à la fin du 1er quart-temps ?",
+    question: "Who leads at the end of the first quarter?",
     options: ["team_fra", "team_aus"],
-    resolveAtSequence: 9,
+    resolveAtSequence: 16,
     resolveOn: "team",
   },
   {
     id: "pred_q1_points_leader",
-    question: "Quel joueur aura le plus de points à la fin du 1er quart-temps ?",
+    question: "Which player has the most points at the end of the first quarter?",
     options: ["player_batum", "player_mills", "player_fournier", "player_gobert", "player_ingles"],
-    resolveAtSequence: 9,
+    resolveAtSequence: 16,
     resolveOn: "player",
   },
 ];
 
-const bets: Bet[] = [
+const userPicks: UserPick[] = [
   { userId: "Alice",  predictionId: "pred_q1_leader", choice: "team_fra" },
   { userId: "Bob",    predictionId: "pred_q1_leader", choice: "team_aus" },
   { userId: "Chloé",  predictionId: "pred_q1_leader", choice: "team_fra" },
@@ -51,22 +51,22 @@ const bets: Bet[] = [
 
 const serverState = blankState("fra_aus_2019");
 const leaderboard: Record<string, number> = {};
-for (const b of bets) leaderboard[b.userId] ??= 0;
+for (const p of userPicks) leaderboard[p.userId] ??= 0;
 
 for (const e of script) {
   applyEvent(serverState, e);
 
   for (const pred of predictions.filter((p) => p.resolveAtSequence === e.sequence)) {
     const winners = resolve(pred, serverState);
-    console.log(`\nRésolution — « ${pred.question} »`);
+    console.log(`\nResolution — "${pred.question}"`);
     const tally = pred.resolveOn === "player" ? serverState.pointsByPlayer : serverState.scoreByTeam;
-    console.log("  décompte : " + pred.options.map((o) => `${label(o)} ${tally[o] ?? 0}`).join(", "));
-    console.log(`  bonne réponse (dérivée) : ${winners.map(label).join(", ")}`);
+    console.log("  tally: " + pred.options.map((o) => `${label(o)} ${tally[o] ?? 0}`).join(", "));
+    console.log(`  correct answer (derived): ${winners.map(label).join(", ")}`);
 
-    for (const bet of bets.filter((b) => b.predictionId === pred.id)) {
-      const correct = winners.includes(bet.choice);
-      if (correct) leaderboard[bet.userId] += POINTS_CORRECT;
-      console.log(`    ${bet.userId.padEnd(8)} a parié ${label(bet.choice).padEnd(14)} ${correct ? `✅ +${POINTS_CORRECT}` : "❌ +0"}`);
+    for (const userPick of userPicks.filter((p) => p.predictionId === pred.id)) {
+      const correct = winners.includes(userPick.choice);
+      if (correct) leaderboard[userPick.userId] += POINTS_CORRECT;
+      console.log(`    ${userPick.userId.padEnd(8)} picked ${label(userPick.choice).padEnd(14)} ${correct ? `✅ +${POINTS_CORRECT}` : "❌ +0"}`);
     }
   }
 }

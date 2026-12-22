@@ -1,16 +1,16 @@
-// ticker.ts — LE BATTEMENT (notre "EventBridge" local).
-// Un simple timer fait avancer le match d'un cran, applique le SEUL nouvel
-// événement (option B), et le "diffuse". En AWS, ce timer = EventBridge,
-// le curseur = un item DynamoDB, le console.log = un push WebSocket.
-import { SEED_EVENTS } from "../src/events.js";
-import { applyEvent, blankState } from "../src/engine.js";
-import type { GameEvent, MatchState } from "../src/events.js";
+// ticker.ts — replays the match in the terminal, in a loop.
+// A timer moves the match forward by one sequence and applies ONLY the new event.
+// This is a demo of applyEvent: once synchronised, the application derives the current
+// sequence from the shared clock instead.
+import { SEED_EVENTS } from "../src/events";
+import { applyEvent, blankState } from "../src/engine";
+import type { GameEvent, MatchState } from "../src/events";
 
-// Le SCRIPT figé du match (en AWS : une Query DynamoDB ; ici : un tableau trié).
+// The fixed script of the match, in order.
 const script: GameEvent[] = [...SEED_EVENTS].sort((a, b) => a.sequence - b.sequence);
 const lastSequence = script[script.length - 1].sequence;
 
-// LE CURSEUR D'ÉTAT DE LA BOUCLE (en AWS : un petit item DynamoDB).
+// Where the loop stands.
 interface LoopCursor {
   matchId: string;
   currentSequence: number;
@@ -24,17 +24,15 @@ const cursor: LoopCursor = {
   status: "playing",
 };
 
-// L'état "live" que le serveur tient à jour INCRÉMENTALEMENT (un événement à la fois).
+// The current state, updated INCREMENTALLY (one event at a time).
 let serverState: MatchState = blankState(cursor.matchId);
 
-// Réglages — en prod, bien plus lents (cf. carnet : tick ~3-5 s, pause ~5 min).
+// Demo timings, not those of the application.
 const TICK_MS = 1000;
 const PAUSE_MS = 3000;
 
-// Donnée de référence : les équipes du match, DANS L'ORDRE (France d'abord).
-// En AWS, ça viendra de la table `teams`. C'est ELLE qui dicte l'affichage,
-// jamais l'ordre où les paniers sont tombés. On affiche toujours les deux,
-// avec 0 par défaut si l'équipe n'a pas encore d'entrée dans scoreByTeam.
+// The two teams, IN DISPLAY ORDER (France first), whatever the order of the baskets.
+// Both are always shown, with 0 for a team that has not scored yet.
 const MATCH_TEAMS = [
   { id: "team_fra", label: "FRA" },
   { id: "team_aus", label: "AUS" },
@@ -44,22 +42,20 @@ const score = (s: MatchState) =>
   MATCH_TEAMS.map((t) => `${t.label} ${s.scoreByTeam[t.id] ?? 0}`).join(" - ");
 
 function tick(): void {
-  // 1) avancer le curseur d'un cran
   cursor.currentSequence += 1;
   const e = script.find((ev) => ev.sequence === cursor.currentSequence)!;
 
-  // 2) appliquer LE SEUL nouvel événement (option B) — aucun re-fold complet
+  // apply ONLY the new event, without folding the stream again
   applyEvent(serverState, e);
 
-  // 3) "diffuser" (en prod : push WebSocket à tous les clients connectés)
   console.log(
-    `[manche ${cursor.cycleId}] seq ${String(e.sequence).padStart(2)}  ${e.type.padEnd(12)}  ` +
-    `${score(serverState).padEnd(16)}  ${e.descriptionFr ?? ""}`,
+    `[loop ${cursor.cycleId}] seq ${String(e.sequence).padStart(2)}  ${e.type.padEnd(12)}  ` +
+    `${score(serverState).padEnd(16)}  ${e.descriptionEn ?? ""}`,
   );
 
-  // 4) fin de match ? -> pause, puis nouvelle manche
+  // end of the match → pause, then a new loop
   if (cursor.currentSequence >= lastSequence) {
-    console.log(`--- fin du match (manche ${cursor.cycleId}) — pause de ${PAUSE_MS / 1000}s ---\n`);
+    console.log(`--- end of the match (loop ${cursor.cycleId}) — ${PAUSE_MS / 1000}s pause ---\n`);
     cursor.status = "paused";
     setTimeout(startNewCycle, PAUSE_MS);
     return;
@@ -75,5 +71,5 @@ function startNewCycle(): void {
   setTimeout(tick, TICK_MS);
 }
 
-console.log(`Rally — le match tourne en boucle (Ctrl+C pour arrêter)\n`);
+console.log(`Rally — the match plays in a loop (Ctrl+C to stop)\n`);
 setTimeout(tick, TICK_MS);

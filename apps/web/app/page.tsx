@@ -5,13 +5,13 @@ import useRallyRoom from "./useRallyRoom";
 import { useState, useEffect } from "react";
 import { SEED_EVENTS, deriveState, resolve, computeStandings, BOTS, botPick } from "@rally/engine";
 
-// Points par type — AFFICHAGE uniquement (badge +2/+3 du feed). La vérité du score
-// vit dans le moteur ; ceci ne sert qu'au feed.
+// Points by event type — DISPLAY only (the +2/+3 badge of the feed). The score itself
+// comes from the engine.
 const PTS: Record<string, number> = { shot_2pts: 2, shot_3pts: 3, free_throw: 1 };
 
 const TICK_MS = 1500, PAUSE_MS = 5000, WIN_POINTS = 10;
 
-// Endpoint public de l'anchor (Modèle B). Absent → on reste en replay local (fallback).
+// Public endpoint of the anchor. Missing → the app stays in local replay.
 const STATE_URL = process.env.NEXT_PUBLIC_RALLY_STATE_URL;
 type Anchor = { matchId: string; baseStartedAt: number; lastSequence: number; tickMs: number; pauseMs: number; status: string; serverNow: number };
 const C = { bg: "#0a0d12", panel: "#10151d", line: "#202a38", ink: "#f1efe9", muted: "#828c9c",
@@ -20,7 +20,7 @@ const TEAMS = [
   { id: "team_fra", name: "France", abbr: "FRA", color: C.fra },
   { id: "team_aus", name: "Australia", abbr: "AUS", color: C.aus },
 ];
-// donnée de référence figée, résolue en mémoire côté front (jamais recopiée ailleurs)
+// Fixed reference data: display names and team of each player.
 const PLAYERS: Record<string, string> = { player_ntilikina: "Ntilikina", player_fournier: "Fournier", player_batum: "Batum", player_mbaye: "M'Baye", player_gobert: "Gobert", player_decolo: "De Colo", player_poirier: "Poirier", player_albicy: "Albicy", player_labeyrie: "Labeyrie", player_toupane: "Toupane", player_mills: "Mills", player_dellavedova: "Dellavedova", player_ingles: "Ingles", player_kay: "Kay", player_bogut: "Bogut", player_baynes: "Baynes", player_landale: "Landale" };
 const PLAYER_TEAM: Record<string, string> = { player_ntilikina: "team_fra", player_fournier: "team_fra", player_batum: "team_fra", player_mbaye: "team_fra", player_gobert: "team_fra", player_decolo: "team_fra", player_poirier: "team_fra", player_albicy: "team_fra", player_labeyrie: "team_fra", player_toupane: "team_fra", player_mills: "team_aus", player_dellavedova: "team_aus", player_ingles: "team_aus", player_kay: "team_aus", player_bogut: "team_aus", player_baynes: "team_aus", player_landale: "team_aus" };
 const isTeam = (id: string) => id.startsWith("team_");
@@ -31,10 +31,10 @@ const labelOf = (id: string) => (isTeam(id) ? nameOf(id) : PLAYERS[id] ?? id);
 const shortOf = (id: string) => (isTeam(id) ? abbrOf(id) : PLAYERS[id] ?? id);
 const dotColorOf = (id: string) => (isTeam(id) ? colorOf(id) : colorOf(PLAYER_TEAM[id] ?? ""));
 
-// Les bots vivent dans le moteur (@rally/engine) : déterministes, semés sur (manche, prédiction, bot).
+// The bots live in the engine (@rally/engine): deterministic, seeded by (loop, prediction, bot).
 
-// File de prédictions : une carte à la fois. Fenêtres non chevauchantes sur le seed.
-// open/lockAtSequence = timing UI en v1 ; ils passeront serveur (lock imposé par la Lambda) en v2.
+// Queue of predictions: one card at a time, their windows do not overlap.
+// The lock (lockAtSequence) is checked on the client only, not by the server.
 const PREDICTIONS = [
   { id: "pred_q1_leader", question: "Who leads at the end of Q1?", options: ["team_fra", "team_aus"],
     openAtSequence: 3, lockAtSequence: 11, resolveAtSequence: 16, resolveOn: "team" as const },
@@ -54,7 +54,7 @@ export default function Home() {
   const [cycle, setCycle] = useState(1);
   const [paused, setPaused] = useState(false);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
-  const [offset, setOffset] = useState(0); // calage d'horloge : serverNow − clientNow
+  const [offset, setOffset] = useState(0); // clock offset: serverNow − clientNow
   const [picks, setPicks] = useState<Record<string, string>>({});
   const [results, setResults] = useState<Record<string, Result>>({});
   const [points, setPoints] = useState(0);
@@ -62,9 +62,9 @@ export default function Home() {
   const [roundCycle, setRoundCycle] = useState(cycle); // loop that `picks` and `results` belong to
   const last = SEED_EVENTS[SEED_EVENTS.length - 1].sequence;
 
-  // LA room partagée : présence + relay des picks, une seule connexion pour tout.
-  // canAcceptPick = règle du lock, vérifiée CLIENT en V1 (imposée Lambda en V2) :
-  // un pick reçu après lockAtSequence est ignoré.
+  // THE shared room: presence + relay of picks, a single connection for everything.
+  // canAcceptPick is the lock rule, checked on the client:
+  // a pick received from lockAtSequence on is ignored.
   const room = useRallyRoom({
     cycle,
     canAcceptPick: (pid) => {
@@ -73,35 +73,35 @@ export default function Home() {
     },
   });
 
-  // 1) On récupère l'anchor partagé UNE fois → calage d'horloge (offset). Échec = replay local.
+  // 1) Fetch the shared anchor ONCE → clock offset. On failure, the local replay goes on.
   useEffect(() => {
     if (!STATE_URL) return;
     let alive = true;
     fetch(STATE_URL)
       .then((r) => r.json())
       .then((a: Anchor) => { if (alive && a?.baseStartedAt) { setOffset(a.serverNow - Date.now()); setAnchor(a); } })
-      .catch(() => {/* on garde le fallback local */});
+      .catch(() => {/* keep the local replay */});
     return () => { alive = false; };
   }, []);
 
-  // 2a) Battement DÉRIVÉ (Modèle B) : actif dès que l'anchor est là. Tout vient du temps partagé.
+  // 2a) DERIVED beat: active as soon as the anchor is there. Everything comes from the shared time.
   useEffect(() => {
     if (!anchor) return;
     const playMs = anchor.lastSequence * anchor.tickMs;
     const cycleMs = playMs + anchor.pauseMs;
     const tick = () => {
       const total = Date.now() + offset - anchor.baseStartedAt;
-      const within = ((total % cycleMs) + cycleMs) % cycleMs; // modulo sûr même si offset négatif
+      const within = ((total % cycleMs) + cycleMs) % cycleMs; // stays positive even if `total` is negative
       setSeq(within < playMs ? Math.min(Math.floor(within / anchor.tickMs) + 1, anchor.lastSequence) : anchor.lastSequence);
       setPaused(within >= playMs);
       setCycle(Math.floor(total / cycleMs) + 1);
     };
     tick();
-    const id = setInterval(tick, 200); // ne POSSÈDE pas l'état : il repeint depuis l'horloge
+    const id = setInterval(tick, 200); // does not OWN the state: it repaints from the clock
     return () => clearInterval(id);
   }, [anchor, offset]);
 
-  // 2b) Fallback : replay local (l'ancien battement), actif TANT QUE l'anchor n'est pas chargé.
+  // 2b) Fallback: local replay, active AS LONG AS the anchor is not loaded.
   useEffect(() => {
     if (anchor) return;
     if (paused) {
@@ -149,7 +149,7 @@ export default function Home() {
   const feed = SEED_EVENTS.filter((e) => e.sequence <= seq && PTS[e.type]).reverse();
   const onAir = !paused && view.status === "playing";
 
-  // prédiction active : en cours (open/locked) ; sinon la dernière résolue ; sinon rien
+  // Active prediction: the one in progress (open/locked), else the last resolved, else none.
   const inFlight = PREDICTIONS.find((p) => { const ph = lifecycle(p, seq); return ph === "open" || ph === "locked"; });
   const lastResolved = [...PREDICTIONS].reverse().find((p) => lifecycle(p, seq) === "resolved");
   const active = inFlight ?? lastResolved ?? null;
@@ -160,17 +160,17 @@ export default function Home() {
   const secsToLock = active ? Math.max(0, Math.ceil((active.lockAtSequence - seq) * TICK_MS / 1000)) : 0;
   const lockFraction = active ? Math.max(0, Math.min(1, (active.lockAtSequence - seq) / (active.lockAtSequence - active.openAtSequence))) : 0;
 
-  // classement DE LA MANCHE — le fold PARTAGÉ du moteur. Entrées : la manche, les picks
-  // humains (les miens en local + ceux reçus du relay), le flux figé. Bots + bonne réponse
-  // dérivés dedans → même classement au bit près sur chaque client.
+  // Leaderboard OF THE LOOP — the engine's SHARED fold. Inputs: the loop, the human picks
+  // (mine, local + those received from the relay) and the fixed event stream. Bots and correct
+  // answers are derived inside → same inputs, same leaderboard on every client.
   const myName = room.me ?? "You";
   const humanPicks: Record<string, Record<string, string>> = { ...room.remotePicks };
-  for (const n of room.roster) humanPicks[n] = humanPicks[n] ?? {};   // présent → au tableau, même à 0 pt
-  humanPicks[myName] = { ...humanPicks[myName], ...picks };           // mes picks, immédiats (l'écho relay est idempotent)
+  for (const n of room.roster) humanPicks[n] = humanPicks[n] ?? {};   // present → listed, even with 0 points
+  humanPicks[myName] = { ...humanPicks[myName], ...picks };           // my picks, immediate (the echo of the relay has no effect)
   const standings = computeStandings({ cycleIndex: cycle, seq, events: SEED_EVENTS, predictions: PREDICTIONS, humanPicks, pointsPerHit: WIN_POINTS });
 
-  // Pastille « pick du joueur » sur la prédiction active : le MIEN visible tout de suite ;
-  // ceux des AUTRES (humains ET bots) révélés au lock — pour empêcher le copiage pendant l'open.
+  // Pick shown next to each player for the active prediction: MINE is visible right away;
+  // those of the OTHERS (humans AND bots) are revealed at the lock, to prevent copying.
   const revealed = phase === "locked" || phase === "resolved";
   const aTallyLock = active && revealed
     ? (active.resolveOn === "player" ? deriveState(SEED_EVENTS, active.lockAtSequence).pointsByPlayer
@@ -253,7 +253,7 @@ export default function Home() {
           </div>
         </section>
 
-        {/* standings — le classement PARTAGÉ : toi + joueurs connectés + bots CPU, dérivé à l'identique partout */}
+        {/* SHARED leaderboard: you + connected players + CPU bots, derived the same way everywhere */}
         <section style={{ marginTop: 22 }}>
           <div className="mono" style={{ fontSize: 11, letterSpacing: "0.22em", color: C.muted, marginBottom: 10, display: "flex", justifyContent: "space-between" }}>
             <span>STANDINGS · THIS LOOP</span><span style={{ opacity: 0.7 }}>🤖 = CPU</span>
@@ -302,7 +302,7 @@ export default function Home() {
         </section>
       </div>
 
-      {/* prediction card : file d'attente, une carte à la fois, glisse du bas */}
+      {/* prediction card: one at a time, slides up from the bottom */}
       <div style={{ position: "fixed", left: 0, right: 0, bottom: 0, display: "flex", justifyContent: "center", zIndex: 50,
                     padding: "0 18px 18px", pointerEvents: "none",
                     transform: active && phase !== "hidden" ? "translateY(0)" : "translateY(160%)",
@@ -338,8 +338,8 @@ export default function Home() {
                      if (isPick && !isWinner) tag = "YOUR PICK"; if (isPick && isWinner) tag = "YOUR PICK ✓"; }
               return (
                 <button key={opt} onClick={() => { if (phase !== "open" || !active) return;
-                    setPicks((prev) => ({ ...prev, [active.id]: opt }));  // local, immédiat
-                    room.sendPick(active.id, opt);                        // relay aux autres (no-op si pas de socket)
+                    setPicks((prev) => ({ ...prev, [active.id]: opt }));  // local, immediate
+                    room.sendPick(active.id, opt);                        // relay to the others (no-op without a socket)
                   }} disabled={phase !== "open"}
                   style={{ flex: 1, padding: "13px 14px", borderRadius: 12, border: `1.5px solid ${border}`, background: bg, color: col,
                            fontFamily: "inherit", fontWeight: 700, fontSize: 14, cursor: phase === "open" ? "pointer" : "default",

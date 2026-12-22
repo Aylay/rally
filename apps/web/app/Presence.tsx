@@ -1,6 +1,6 @@
 "use client";
-// Presence — AFFICHAGE seul. La logique socket vit dans useRallyRoom (le hook partagé) ;
-// ce composant reçoit tout en props. Même UI qu'avant, zéro WebSocket dedans.
+// Presence — DISPLAY only. The socket logic lives in useRallyRoom, the shared hook;
+// this component receives everything through its props.
 import type { RoomStatus } from "./useRallyRoom";
 
 const C = { panel: "#0e141d", line: "#202a38", ink: "#f1efe9", muted: "#828c9c", live: "#ff5640", win: "#34e29a" };
@@ -15,7 +15,7 @@ type Props = {
 };
 
 export default function Presence({ status, roster, name, setName, me, join }: Props) {
-  if (status === "off") return null; // pas de WS configuré → la section disparaît, l'app tourne
+  if (status === "off") return null; // no WebSocket configured → the section is hidden, the app still runs
 
   const joined = status === "joined";
   const others = roster.filter((r) => r !== me);

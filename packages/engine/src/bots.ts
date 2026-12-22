@@ -1,16 +1,15 @@
-// bots.ts — les adversaires CPU, DÉTERMINISTES. Même (manche, prédiction, bot) → même pick,
-// sur CHAQUE client, sans aucune communication. C'est « on dérive, on ne duplique pas »
-// appliqué aux adversaires : le leaderboard partagé ne peut plus diverger.
+// bots.ts — the CPU opponents, DETERMINISTIC. Same (loop, prediction, bot) → same pick
+// on EVERY client, with no communication, so the bots never make two leaderboards differ.
 export interface Bot { id: string; name: string; skill: number; }
 
 export const BOTS: Bot[] = [
-  { id: "cpu_chalk", name: "Chalk", skill: 0.85 }, // suit le favori au lock
-  { id: "cpu_flip",  name: "Flip",  skill: 0.55 }, // pile ou face
+  { id: "cpu_chalk", name: "Chalk", skill: 0.85 }, // mostly follows the leading option at the lock
+  { id: "cpu_flip",  name: "Flip",  skill: 0.55 }, // close to a coin flip
   { id: "cpu_rebel", name: "Rebel", skill: 0.30 }, // contrarian
 ];
 
-// PRNG déterministe (xmur3 pour hacher la graine → mulberry32 pour la suite de floats).
-// Que des opérations entières 32 bits → reproductible sur n'importe quel moteur JS.
+// Deterministic PRNG (xmur3 hashes the seed → mulberry32 produces the floats).
+// 32-bit integer operations only → reproducible on any JS engine.
 function xmur3(str: string): () => number {
   let h = 1779033703 ^ str.length;
   for (let i = 0; i < str.length; i++) {
@@ -37,10 +36,10 @@ export function makeRng(seed: string): () => number {
 }
 
 /**
- * Le pick d'un bot, DÉRIVÉ (zéro Math.random). Modèle INCHANGÉ : au lock on regarde
- * favori/outsider selon le décompte à cet instant, et le bot suit le favori avec une
- * probabilité = son skill. Seule la source d'aléa change → une graine sur (manche,
- * prédiction, bot) → identique partout, sans échanger un octet.
+ * A bot's pick, DERIVED (no Math.random). The tally at the lock gives a leading and a
+ * trailing option, and the bot picks the leading one with a probability equal to its skill.
+ * The randomness is seeded by (loop, prediction, bot) → identical everywhere, without
+ * exchanging a byte.
  */
 export function botPick(
   cycleIndex: number,
@@ -53,7 +52,7 @@ export function botPick(
   const ranked = [...options].sort((a, b) => (tallyAtLock[b] ?? 0) - (tallyAtLock[a] ?? 0));
   const fav = ranked[0];
   const und = ranked[ranked.length - 1];
-  const noInfo = (tallyAtLock[fav] ?? 0) === (tallyAtLock[und] ?? 0); // rien pour trancher → hasard (semé)
+  const noInfo = (tallyAtLock[fav] ?? 0) === (tallyAtLock[und] ?? 0); // nothing to choose on → seeded random pick
   if (noInfo) return options[Math.floor(rng() * options.length)];
   return rng() < bot.skill ? fav : und;
 }

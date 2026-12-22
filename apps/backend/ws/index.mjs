@@ -1,6 +1,6 @@
-// Rally — WebSocket (sous-tranche A) : présence live + unicité du pseudo.
-// UNE seule Lambda pour toutes les routes (switch sur routeKey). Modèle RELAY :
-// le serveur ne porte que le NON-dérivable (la présence). Le reste, chaque client le dérive.
+// Rally — WebSocket: live presence, unique nicknames and relay of picks.
+// A SINGLE Lambda for every route (switch on routeKey). The server only carries what
+// cannot be derived (presence and picks). Each client derives the rest.
 import {
   DynamoDBClient, PutItemCommand, UpdateItemCommand, DeleteItemCommand,
   GetItemCommand, ScanCommand,
@@ -15,7 +15,7 @@ const NAMES = process.env.NAMES_TABLE;
 
 export const handler = async (event) => {
   const { routeKey, connectionId, domainName, stage } = event.requestContext;
-  // L'endpoint de management se construit depuis l'event (pas d'env → pas de dépendance circulaire).
+  // The management endpoint is built from the event: an env variable would create a circular dependency.
   const api = new ApiGatewayManagementApiClient({ endpoint: `https://${domainName}/${stage}` });
   try {
     switch (routeKey) {
@@ -31,7 +31,7 @@ export const handler = async (event) => {
   }
 };
 
-// $connect : on enregistre le socket (pas encore de pseudo).
+// $connect: record the socket (no nickname yet).
 async function onConnect(id) {
   await ddb.send(new PutItemCommand({
     TableName: CONN,
@@ -40,13 +40,13 @@ async function onConnect(id) {
   return { statusCode: 200 };
 }
 
-// join : réservation ATOMIQUE du pseudo → on l'attache → on diffuse le roster.
+// join: reserve the nickname ATOMICALLY → attach it → broadcast the roster.
 async function onJoin(api, id, body) {
   let name;
   try { name = JSON.parse(body)?.name?.trim(); } catch { name = null; }
   if (!name) { await send(api, id, { type: "error", message: "name-required" }); return { statusCode: 200 }; }
 
-  // Gère la course : deux personnes tapent le même pseudo à la même milliseconde.
+  // Handles the race: two people entering the same nickname in the same millisecond.
   try {
     await ddb.send(new PutItemCommand({
       TableName: NAMES,
@@ -56,7 +56,7 @@ async function onJoin(api, id, body) {
     }));
   } catch (e) {
     if (e.name === "ConditionalCheckFailedException") {
-      await send(api, id, { type: "name_taken", name });   // le client redemande un pseudo
+      await send(api, id, { type: "name_taken", name });   // the client asks for another nickname
       return { statusCode: 200 };
     }
     throw e;
@@ -74,27 +74,27 @@ async function onJoin(api, id, body) {
   return { statusCode: 200 };
 }
 
-// pick : RELAY pur. Le serveur ne score rien — il distribue le seul non-dérivable
-// (qui a parié quoi). Le pseudo est ATTACHÉ CÔTÉ SERVEUR (lu en table, jamais pris
-// dans le message) → impossible de picker en se faisant passer pour un autre.
-// Pas de pseudo (pas de join) → pick ignoré.
+// pick: pure RELAY. The server scores nothing, it only distributes what cannot be derived
+// (who picked what). The nickname is ATTACHED BY THE SERVER (read from the table, never
+// taken from the message) → nobody can pick as someone else.
+// No nickname (no join) → the pick is ignored.
 async function onPick(api, id, body) {
   let msg;
   try { msg = JSON.parse(body); } catch { return { statusCode: 200 }; }
   const { predictionId, choice, cycleIndex } = msg ?? {};
   if (typeof predictionId !== "string" || typeof choice !== "string" || typeof cycleIndex !== "number") {
-    return { statusCode: 200 }; // malformé → on ignore (pas d'erreur bavarde)
+    return { statusCode: 200 }; // malformed → ignored silently
   }
 
   const { Item } = await ddb.send(new GetItemCommand({ TableName: CONN, Key: { connectionId: { S: id } } }));
   const name = Item?.name?.S;
-  if (!name) return { statusCode: 200 }; // pas join → pas de pick
+  if (!name) return { statusCode: 200 }; // not joined → no pick
 
   await broadcast(api, { type: "pick", name, predictionId, choice, cycleIndex });
   return { statusCode: 200 };
 }
 
-// $disconnect : on libère le pseudo (item-lock) + la connexion, on rediffuse.
+// $disconnect: release the nickname and the connection, then broadcast the roster.
 async function onDisconnect(api, id) {
   const { Item } = await ddb.send(new GetItemCommand({ TableName: CONN, Key: { connectionId: { S: id } } }));
   const name = Item?.name?.S;
@@ -106,7 +106,7 @@ async function onDisconnect(api, id) {
 
 // --- helpers ---
 
-// Roster = les connexions QUI ont un pseudo (= qui ont "join"). Petite échelle → Scan (on optimisera si besoin).
+// Roster = the connections that have a nickname. Small scale → a Scan is enough.
 async function broadcastRoster(api) {
   const { Items = [] } = await ddb.send(new ScanCommand({ TableName: CONN }));
   const players = Items.filter((i) => i.name?.S).map((i) => i.name.S);
@@ -114,8 +114,8 @@ async function broadcastRoster(api) {
   await Promise.all(Items.map((i) => send(api, i.connectionId.S, msg)));
 }
 
-// Broadcast générique : envoie un message à TOUTES les connexions (même pas-encore-join,
-// un spectateur peut vouloir voir le leaderboard bouger sans participer).
+// Sends a message to EVERY connection, including those that have not joined:
+// a spectator can watch the leaderboard move without taking part.
 async function broadcast(api, msg) {
   const { Items = [] } = await ddb.send(new ScanCommand({ TableName: CONN }));
   await Promise.all(Items.map((i) => send(api, i.connectionId.S, msg)));
@@ -125,7 +125,7 @@ async function send(api, id, obj) {
   try {
     await api.send(new PostToConnectionCommand({ ConnectionId: id, Data: JSON.stringify(obj) }));
   } catch (e) {
-    // 410 Gone = connexion morte : on nettoie.
+    // 410 Gone = dead connection: delete it.
     if (e.name === "GoneException" || e.$metadata?.httpStatusCode === 410) {
       await ddb.send(new DeleteItemCommand({ TableName: CONN, Key: { connectionId: { S: id } } })).catch(() => {});
     } else {
