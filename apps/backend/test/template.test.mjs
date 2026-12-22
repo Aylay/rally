@@ -1,0 +1,169 @@
+import { describe, expect, test } from "vitest";
+import { deploySetting, preview, previewOverrides, production, template } from "./stacks.mjs";
+
+const names = ({ resources: r }) => ({
+  stateTable: r.RallyStateTable.Properties.TableName,
+  connectionsTable: r.ConnectionsTable.Properties.TableName,
+  namesTable: r.NamesTable.Properties.TableName,
+  stateFunction: r.StateFunction.Properties.FunctionName,
+  rollFunction: r.RollFunction.Properties.FunctionName,
+  wsFunction: r.WsFunction.Properties.FunctionName,
+  wsApi: r.WebSocketApi.Properties.Name,
+  rule: r.RollFunction.Properties.Events.Guardian.Properties.Name,
+});
+
+const statements = (stack, id) => stack.resources[id].Properties.Policies.map((policy) => policy.Statement);
+
+describe("names", () => {
+  test("are those of today in production", () => {
+    expect(names(production)).toEqual({
+      stateTable: "RallyState",
+      connectionsTable: "RallyConnections",
+      namesTable: "RallyNames",
+      stateFunction: "rally-state",
+      rollFunction: "rally-roll",
+      wsFunction: "rally-ws",
+      wsApi: "rally-ws",
+      rule: "rally-guardian",
+    });
+  });
+
+  test("all carry the suffix in preview", () => {
+    expect(names(preview)).toEqual({
+      stateTable: "RallyState-preview",
+      connectionsTable: "RallyConnections-preview",
+      namesTable: "RallyNames-preview",
+      stateFunction: "rally-state-preview",
+      rollFunction: "rally-roll-preview",
+      wsFunction: "rally-ws-preview",
+      wsApi: "rally-ws-preview",
+      rule: "rally-guardian-preview",
+    });
+  });
+});
+
+describe("parameters", () => {
+  // Deploying the preview parameters to the production stack would replace its tables.
+  test("each environment deploys its own stack", () => {
+    expect(["stack_name", "s3_prefix"].map((name) => deploySetting("default", name))).toEqual(["rally-backend", "rally-backend"]);
+    expect(["stack_name", "s3_prefix"].map((name) => deploySetting("preview", name)))
+      .toEqual(["rally-backend-preview", "rally-backend-preview"]);
+  });
+
+  test("the preview stack only overrides existing parameters, with other values than the defaults", () => {
+    for (const [name, value] of Object.entries(previewOverrides)) {
+      expect(template.Parameters, name).toHaveProperty(name);
+      expect(value, name).not.toBe(String(template.Parameters[name].Default));
+    }
+  });
+
+  test("the suffix is empty, or a hyphen followed by lowercase letters and digits", () => {
+    const pattern = new RegExp(template.Parameters.Suffix.AllowedPattern);
+    for (const suffix of ["", "-preview", "-pr12"]) expect(suffix).toMatch(pattern);
+    for (const suffix of ["-", "preview", "-Preview", "-pre_view", "-pre-view"]) expect(suffix).not.toMatch(pattern);
+  });
+});
+
+// Changing a logical id, a type or a key would make CloudFormation create the resource again,
+// and lose the anchor.
+describe("resources that must not be recreated", () => {
+  test("keep their logical id and their type", () => {
+    expect(Object.fromEntries(Object.entries(template.Resources).map(([id, { Type }]) => [id, Type]))).toEqual({
+      RallyStateTable: "AWS::DynamoDB::Table",
+      RollFunction: "AWS::Serverless::Function",
+      StateFunction: "AWS::Serverless::Function",
+      ConnectionsTable: "AWS::DynamoDB::Table",
+      NamesTable: "AWS::DynamoDB::Table",
+      WsFunction: "AWS::Serverless::Function",
+      WebSocketApi: "AWS::ApiGatewayV2::Api",
+      WsIntegration: "AWS::ApiGatewayV2::Integration",
+      ConnectRoute: "AWS::ApiGatewayV2::Route",
+      DisconnectRoute: "AWS::ApiGatewayV2::Route",
+      JoinRoute: "AWS::ApiGatewayV2::Route",
+      PickRoute: "AWS::ApiGatewayV2::Route",
+      WsStage: "AWS::ApiGatewayV2::Stage",
+      WsInvokePermission: "AWS::Lambda::Permission",
+    });
+  });
+
+  test.each([
+    { id: "RallyStateTable", key: "pk" },
+    { id: "ConnectionsTable", key: "connectionId" },
+    { id: "NamesTable", key: "name" },
+  ])("$id keeps its key", ({ id, key }) => {
+    const { KeySchema, AttributeDefinitions } = template.Resources[id].Properties;
+    expect(KeySchema).toEqual([{ AttributeName: key, KeyType: "HASH" }]);
+    expect(AttributeDefinitions).toEqual([{ AttributeName: key, AttributeType: "S" }]);
+  });
+});
+
+describe("capacity", () => {
+  // Every table counts, with its indexes, including the tables added later.
+  const tables = [production, preview].flatMap(({ resources }) =>
+    Object.values(resources).filter(({ Type }) => /DynamoDB|SimpleTable/.test(Type)).map(({ Properties }) => Properties));
+
+  test("is provisioned for every table", () => {
+    expect(tables.map((table) => table.BillingMode)).toEqual(tables.map(() => "PROVISIONED"));
+  });
+
+  test.each(["ReadCapacityUnits", "WriteCapacityUnits"])("both stacks together stay within 25 %s", (unit) => {
+    const units = tables.flatMap((table) => [table, ...(table.GlobalSecondaryIndexes ?? [])])
+      .map((owner) => owner.ProvisionedThroughput[unit]);
+    for (const value of units) expect(value).toBeGreaterThanOrEqual(1);
+    expect(units.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(25);
+  });
+
+  const capacities = ({ resources }) => ["RallyStateTable", "ConnectionsTable", "NamesTable"].map((id) => {
+    const { ReadCapacityUnits, WriteCapacityUnits } = resources[id].Properties.ProvisionedThroughput;
+    return [ReadCapacityUnits, WriteCapacityUnits];
+  });
+
+  test("is shared between the tables as planned", () => {
+    expect(capacities(production)).toEqual([[1, 1], [5, 3], [1, 3]]);
+    expect(capacities(preview)).toEqual([[1, 1], [2, 1], [1, 1]]);
+  });
+});
+
+describe("allowed origins", () => {
+  const origins = (stack) => stack.resources.StateFunction.Properties.FunctionUrlConfig.Cors.AllowOrigins;
+
+  test("come from the parameter", () => {
+    expect(origins({ resources: template.Resources })).toEqual({ Ref: "AllowedOrigins" });
+  });
+
+  test("are only the site in production", () => {
+    expect(origins(production)).toEqual(["https://rally.lucas-attali.me"]);
+  });
+
+  test("are the preview sites and the local ports in preview", () => {
+    expect(origins(preview)).toEqual([
+      "https://preview.rally.lucas-attali.me",
+      "https://staging.rally.lucas-attali.me",
+      "http://localhost:3210",
+      "http://localhost:3211",
+    ]);
+  });
+});
+
+describe("functions", () => {
+  test.each([
+    { id: "StateFunction", actions: ["dynamodb:GetItem"] },
+    { id: "RollFunction", actions: ["dynamodb:GetItem", "dynamodb:PutItem"] },
+  ])("$id only has $actions, on the anchor table", ({ id, actions }) => {
+    expect(statements(production, id)).toEqual([
+      [{ Effect: "Allow", Action: actions, Resource: { "Fn::GetAtt": "RallyStateTable.Arn" } }],
+    ]);
+  });
+
+  test("all run on nodejs24.x", () => {
+    const functions = Object.entries(template.Resources).filter(([, { Type }]) => /Function$/.test(Type));
+    expect(functions.length).toBeGreaterThan(0);
+    for (const [id, { Properties }] of functions) {
+      expect(Properties.Runtime ?? template.Globals.Function.Runtime, id).toBe("nodejs24.x");
+    }
+  });
+
+  test("the WebSocket function is deployed from its bundle", () => {
+    expect(template.Resources.WsFunction.Properties).toMatchObject({ CodeUri: "dist/ws/", Handler: "index.handler" });
+  });
+});

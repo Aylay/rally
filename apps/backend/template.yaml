@@ -5,9 +5,48 @@ Description: >
   Each client DERIVES the loop from the anchor (modulo), so no server clock runs.
   The scheduled Lambda only guarantees that the base anchor exists.
 
+# One template, two stacks. The defaults are those of production; the preview stack takes its
+# values from the `preview` section of samconfig.toml.
+Parameters:
+  Suffix:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(-[a-z0-9]+)?$"
+    ConstraintDescription: empty, or a hyphen followed by lowercase letters and digits
+    Description: Added to every resource name, so that two stacks can share an account. Empty in production.
+  AllowedOrigins:
+    Type: CommaDelimitedList
+    Default: "https://rally.lucas-attali.me"
+    Description: Origins allowed to read the anchor from a browser.
+  # Provisioned capacity: at most 25 read and 25 write units for all the tables of both stacks.
+  StateReadCapacity:
+    Type: Number
+    Default: 1
+    Description: Read capacity units of the anchor table.
+  StateWriteCapacity:
+    Type: Number
+    Default: 1
+    Description: Write capacity units of the anchor table.
+  ConnectionsReadCapacity:
+    Type: Number
+    Default: 5
+    Description: Read capacity units of the connections table, scanned on every broadcast.
+  ConnectionsWriteCapacity:
+    Type: Number
+    Default: 3
+    Description: Write capacity units of the connections table.
+  NamesReadCapacity:
+    Type: Number
+    Default: 1
+    Description: Read capacity units of the nicknames table.
+  NamesWriteCapacity:
+    Type: Number
+    Default: 3
+    Description: Write capacity units of the nicknames table.
+
 Globals:
   Function:
-    Runtime: nodejs22.x
+    Runtime: nodejs24.x
     Architectures: [arm64]     # ~20% cheaper, and the runtime ships the AWS SDK v3
     Timeout: 10
     MemorySize: 128
@@ -17,8 +56,11 @@ Resources:
   RallyStateTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: RallyState
-      BillingMode: PAY_PER_REQUEST     # on-demand: no capacity planning, ideal for a tiny load
+      TableName: !Sub "RallyState${Suffix}"
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: !Ref StateReadCapacity
+        WriteCapacityUnits: !Ref StateWriteCapacity
       AttributeDefinitions:
         - AttributeName: pk
           AttributeType: S
@@ -30,7 +72,7 @@ Resources:
   RollFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: rally-roll
+      FunctionName: !Sub "rally-roll${Suffix}"
       CodeUri: roll/
       Handler: index.handler
       Environment:
@@ -41,21 +83,25 @@ Resources:
           TICK_MS: "1500"
           PAUSE_MS: "15000"
       Policies:
-        - DynamoDBCrudPolicy:           # SAM generates an IAM policy limited to THIS table
-            TableName: !Ref RallyStateTable
+        - Statement:                   # reads the anchor, and writes it when it is missing
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource: !GetAtt RallyStateTable.Arn
       Events:
         Guardian:
           Type: Schedule               # = EventBridge rule (self-heal)
           Properties:
             Schedule: rate(1 hour)     # not a clock: just a safety net
-            Name: rally-guardian
+            Name: !Sub "rally-guardian${Suffix}"
             Description: Guarantees that the base anchor exists.
 
   # Public GET endpoint: publishes the anchor (+ serverNow for the clock offset). Read-only.
   StateFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: rally-state
+      FunctionName: !Sub "rally-state${Suffix}"
       CodeUri: state/
       Handler: index.handler
       Environment:
@@ -63,14 +109,15 @@ Resources:
           TABLE_NAME: !Ref RallyStateTable
           MATCH_PK: "match#fra_aus_2019"
       Policies:
-        - DynamoDBReadPolicy:          # least privilege: this Lambda only READS
-            TableName: !Ref RallyStateTable
+        - Statement:                   # least privilege: this Lambda only reads one item
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt RallyStateTable.Arn
       FunctionUrlConfig:
         AuthType: NONE                 # public endpoint (non-sensitive data, read-only)
         Cors:
-          AllowOrigins:
-            - "https://rally.lucas-attali.me"
-            - "http://localhost:3000"  # add other origins if needed
+          AllowOrigins: !Ref AllowedOrigins
           AllowMethods: ["GET"]
 
   # --- WebSocket: live presence, unique nicknames and relay of picks ---
@@ -78,8 +125,11 @@ Resources:
   ConnectionsTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: RallyConnections
-      BillingMode: PAY_PER_REQUEST
+      TableName: !Sub "RallyConnections${Suffix}"
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: !Ref ConnectionsReadCapacity
+        WriteCapacityUnits: !Ref ConnectionsWriteCapacity
       AttributeDefinitions:
         - { AttributeName: connectionId, AttributeType: S }
       KeySchema:
@@ -88,8 +138,11 @@ Resources:
   NamesTable:                        # only there to reserve nicknames atomically
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: RallyNames
-      BillingMode: PAY_PER_REQUEST
+      TableName: !Sub "RallyNames${Suffix}"
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: !Ref NamesReadCapacity
+        WriteCapacityUnits: !Ref NamesWriteCapacity
       AttributeDefinitions:
         - { AttributeName: name, AttributeType: S }
       KeySchema:
@@ -98,8 +151,8 @@ Resources:
   WsFunction:                        # ONE Lambda for every route ($connect / join / pick / $disconnect)
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: rally-ws
-      CodeUri: ws/
+      FunctionName: !Sub "rally-ws${Suffix}"
+      CodeUri: dist/ws/              # built from src/ws/ by `pnpm backend:build`
       Handler: index.handler
       Environment:
         Variables:
@@ -117,7 +170,7 @@ Resources:
   WebSocketApi:
     Type: AWS::ApiGatewayV2::Api
     Properties:
-      Name: rally-ws
+      Name: !Sub "rally-ws${Suffix}"
       ProtocolType: WEBSOCKET
       RouteSelectionExpression: "$request.body.action"   # the client sends {"action":"join", ...}
 

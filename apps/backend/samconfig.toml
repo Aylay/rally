@@ -11,3 +11,22 @@ image_repositories = []
 
 [default.global.parameters]
 region = "eu-west-3"
+
+[preview.deploy.parameters]
+stack_name = "rally-backend-preview"
+resolve_s3 = true
+s3_prefix = "rally-backend-preview"
+region = "eu-west-3"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
+image_repositories = []
+parameter_overrides = [
+  "Suffix=-preview",
+  "AllowedOrigins=https://preview.rally.lucas-attali.me,https://staging.rally.lucas-attali.me,http://localhost:3210,http://localhost:3211",
+  "ConnectionsReadCapacity=2",
+  "ConnectionsWriteCapacity=1",
+  "NamesWriteCapacity=1",
+]
+
+[preview.global.parameters]
+region = "eu-west-3"
