@@ -4,11 +4,11 @@
 // Presence.tsx devient un composant d'affichage bête ; page.tsx consomme les picks.
 //
 // Rappels des patterns (posés en A2) :
-// - refs-in-callbacks : onmessage/onclose capturent le render initial (closure) → tout ce
-//   qu'ils lisent AU FIL DU TEMPS vit dans un ref ; ce qui repeint l'écran vit dans un state.
+// - latest values in callbacks: onmessage/onclose close over the initial render, so what they
+//   read OVER TIME lives in a ref or goes through an effect event; what repaints lives in state.
 // - « suis-je dedans ? » : inféré du roster (s'il contient mon pseudo → joined).
 // - reconnexion : backoff exponentiel (2s→15s) + re-claim auto du pseudo.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 const WS_URL = process.env.NEXT_PUBLIC_RALLY_WS_URL;
 
@@ -29,14 +29,18 @@ export default function useRallyRoom(opts: {
   const meRef = useRef<string | null>(null);
   const retryRef = useRef(0);
   const byUsRef = useRef(false);
-  // « latest value » : les callbacks du socket lisent TOUJOURS la valeur courante via ces refs
-  const cycleRef = useRef(opts.cycle);
-  cycleRef.current = opts.cycle;
-  const acceptRef = useRef(opts.canAcceptPick);
-  acceptRef.current = opts.canAcceptPick;
 
-  // nouvelle manche → les picks de l'ancienne ne comptent plus
-  useEffect(() => { setRemotePicks({}); }, [opts.cycle]);
+  // New loop: picks from the previous one no longer count. Adjusted during render, before paint.
+  const [picksCycle, setPicksCycle] = useState(opts.cycle);
+  if (picksCycle !== opts.cycle) {
+    setPicksCycle(opts.cycle);
+    setRemotePicks({});
+  }
+
+  // Effect event: the socket callbacks ALWAYS see the current loop and lock rule,
+  // without making them dependencies that would reopen the connection.
+  const shouldAcceptPick = useEffectEvent((cycleIndex: number | undefined, predictionId: string) =>
+    cycleIndex === opts.cycle && opts.canAcceptPick(predictionId));
 
   useEffect(() => {
     if (!WS_URL) return;
@@ -62,10 +66,9 @@ export default function useRallyRoom(opts: {
         } else if (msg.type === "name_taken") {
           meRef.current = null; setMe(null); setStatus("taken");
         } else if (msg.type === "pick") {
-          // Filtres à la RÉCEPTION (V1, côté client) :
-          if (msg.cycleIndex !== cycleRef.current) return;            // pick d'une autre manche → ignoré
+          // Filters on RECEPTION (V1, client side):
           if (!msg.name || !msg.predictionId || !msg.choice) return;
-          if (!acceptRef.current(msg.predictionId)) return;           // arrivé après le lock → ignoré
+          if (!shouldAcceptPick(msg.cycleIndex, msg.predictionId)) return; // other loop or after the lock → ignored
           const { name: n, predictionId: pid, choice } = msg;
           setRemotePicks((prev) => ({ ...prev, [n]: { ...prev[n], [pid]: choice } }));
         }
@@ -98,7 +101,7 @@ export default function useRallyRoom(opts: {
   function sendPick(predictionId: string, choice: string) {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return; // pas de socket → jeu solo, pick local seulement
-    ws.send(JSON.stringify({ action: "pick", predictionId, choice, cycleIndex: cycleRef.current }));
+    ws.send(JSON.stringify({ action: "pick", predictionId, choice, cycleIndex: opts.cycle }));
   }
 
   return { status, roster, name, setName, me, join, remotePicks, sendPick };
