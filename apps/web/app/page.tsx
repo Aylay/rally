@@ -2,7 +2,7 @@
 import Presence from "./Presence";
 import useRallyRoom from "./useRallyRoom";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { SEED_EVENTS, deriveState, resolve, computeStandings, BOTS, botPick } from "@rally/engine";
 
 // Points par type — AFFICHAGE uniquement (badge +2/+3 du feed). La vérité du score
@@ -59,11 +59,8 @@ export default function Home() {
   const [results, setResults] = useState<Record<string, Result>>({});
   const [points, setPoints] = useState(0);
   const [done, setDone] = useState<Record<string, boolean>>({});
+  const [roundCycle, setRoundCycle] = useState(cycle); // loop that `picks` and `results` belong to
   const last = SEED_EVENTS[SEED_EVENTS.length - 1].sequence;
-
-  // Miroir de seq pour les callbacks du socket (closure → ils liraient une valeur figée).
-  const seqRef = useRef(0);
-  seqRef.current = seq;
 
   // LA room partagée : présence + relay des picks, une seule connexion pour tout.
   // canAcceptPick = règle du lock, vérifiée CLIENT en V1 (imposée Lambda en V2) :
@@ -72,7 +69,7 @@ export default function Home() {
     cycle,
     canAcceptPick: (pid) => {
       const p = PREDICTIONS.find((x) => x.id === pid);
-      return !!p && lifecycle(p, seqRef.current) === "open";
+      return !!p && lifecycle(p, seq) === "open";
     },
   });
 
@@ -115,25 +112,33 @@ export default function Home() {
     return () => clearTimeout(t);
   }, [anchor, seq, paused, last]);
 
-  // reset à chaque nouvelle manche (`done` est gardé par cycle, pas besoin de le vider)
-  useEffect(() => { setPicks({}); setResults({}); }, [cycle]);
-
-  // résolution : résultat PERSONNEL (carte + compteur PTS), une fois par prédiction et par manche.
-  // Les picks des bots ne se stockent plus : ils se DÉRIVENT (botPick, semé) — plus aucun Math.random.
-  useEffect(() => {
-    for (const p of PREDICTIONS) {
-      const ph = lifecycle(p, seq);
-      const resKey = `${cycle}:res:${p.id}`;
-      if (ph === "resolved" && !done[resKey]) {
+  // State is adjusted during render, not in an effect: React re-renders before painting.
+  // New loop: clear my picks and results (`done` is keyed by loop, no need to clear it).
+  // Otherwise settle my PERSONAL result (card + PTS counter), once per prediction and per loop.
+  // Next values are computed from the rendered state, so a repeated render cannot score twice.
+  if (roundCycle !== cycle) {
+    setRoundCycle(cycle);
+    setPicks({});
+    setResults({});
+  } else {
+    const due = PREDICTIONS.filter((p) => lifecycle(p, seq) === "resolved" && !done[`${cycle}:res:${p.id}`]);
+    if (due.length > 0) {
+      const nextResults = { ...results };
+      const nextDone = { ...done };
+      let nextPoints = points;
+      for (const p of due) {
         const winners = resolve(p, deriveState(SEED_EVENTS, p.resolveAtSequence));
         const mine = picks[p.id] ?? null;
         const correct = mine != null && winners.includes(mine);
-        setResults((prev) => ({ ...prev, [p.id]: { winners, correct, hadPick: mine != null } }));
-        if (correct) setPoints((pt) => pt + WIN_POINTS);
-        setDone((prev) => ({ ...prev, [resKey]: true }));
+        nextResults[p.id] = { winners, correct, hadPick: mine != null };
+        nextDone[`${cycle}:res:${p.id}`] = true;
+        if (correct) nextPoints += WIN_POINTS;
       }
+      setResults(nextResults);
+      setDone(nextDone);
+      setPoints(nextPoints);
     }
-  }, [seq, cycle]);
+  }
 
   const view = deriveState(SEED_EVENTS, seq);
   const score = { team_fra: view.scoreByTeam.team_fra ?? 0, team_aus: view.scoreByTeam.team_aus ?? 0 };

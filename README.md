@@ -61,7 +61,7 @@ apps/backend       AWS SAM project (outside the pnpm workspace): template.yaml,
 
 ```bash
 pnpm install
-pnpm --filter @rally/web dev        # http://localhost:3000
+pnpm --filter @rally/web dev        # http://localhost:3210
 ```
 
 Without env vars the app runs in **local replay mode** (no shared clock, no multiplayer) — it never breaks. To plug into a deployed backend, set in `apps/web/.env.local`:

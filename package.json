@@ -8,6 +8,7 @@
     "engine:tick": "pnpm --filter @rally/engine tick",
     "engine:client": "pnpm --filter @rally/engine client",
     "engine:predict": "pnpm --filter @rally/engine predict",
-    "dev": "pnpm --filter @rally/web dev"
+    "dev": "pnpm --filter @rally/web dev",
+    "check": "pnpm --filter @rally/web lint && pnpm --filter @rally/engine typecheck && pnpm --filter @rally/web typecheck && pnpm --filter @rally/web build"
   }
 }

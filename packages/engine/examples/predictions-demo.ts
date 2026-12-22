@@ -57,14 +57,14 @@ for (const e of script) {
   applyEvent(serverState, e);
 
   for (const pred of predictions.filter((p) => p.resolveAtSequence === e.sequence)) {
-    const winner = resolve(pred, serverState);
+    const winners = resolve(pred, serverState);
     console.log(`\nRésolution — « ${pred.question} »`);
     const tally = pred.resolveOn === "player" ? serverState.pointsByPlayer : serverState.scoreByTeam;
     console.log("  décompte : " + pred.options.map((o) => `${label(o)} ${tally[o] ?? 0}`).join(", "));
-    console.log(`  bonne réponse (dérivée) : ${label(winner)}`);
+    console.log(`  bonne réponse (dérivée) : ${winners.map(label).join(", ")}`);
 
     for (const bet of bets.filter((b) => b.predictionId === pred.id)) {
-      const correct = bet.choice === winner;
+      const correct = winners.includes(bet.choice);
       if (correct) leaderboard[bet.userId] += POINTS_CORRECT;
       console.log(`    ${bet.userId.padEnd(8)} a parié ${label(bet.choice).padEnd(14)} ${correct ? `✅ +${POINTS_CORRECT}` : "❌ +0"}`);
     }
