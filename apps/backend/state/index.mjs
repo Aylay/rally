@@ -1,7 +1,7 @@
 // Rally — public endpoint (GET) that publishes the base anchor.
 // The client fetches it ONCE on load, then derives everything locally.
 // serverNow lets the client compute its clock offset, so that everyone sees the same
-// moment even if their machine clock is wrong. Read-only (DynamoDBReadPolicy).
+// moment even if their machine clock is wrong. Read-only: its only right is dynamodb:GetItem.
 import { DynamoDBClient, GetItemCommand } from "@aws-sdk/client-dynamodb";
 
 const ddb = new DynamoDBClient({});
