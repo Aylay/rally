@@ -1,13 +1,13 @@
 "use client";
-// useRallyRoom — LE cerveau socket, partagé. Une seule connexion WebSocket pour tout :
-// la présence (roster, join, name_taken, reconnexion) ET le relay des picks.
-// Presence.tsx devient un composant d'affichage bête ; page.tsx consomme les picks.
+// useRallyRoom — the socket logic, shared. A single WebSocket connection for everything:
+// presence (roster, join, name_taken, reconnection) AND the relay of picks.
+// Presence.tsx only displays; page.tsx consumes the picks.
 //
-// Rappels des patterns (posés en A2) :
+// How it works:
 // - latest values in callbacks: onmessage/onclose close over the initial render, so what they
 //   read OVER TIME lives in a ref or goes through an effect event; what repaints lives in state.
-// - « suis-je dedans ? » : inféré du roster (s'il contient mon pseudo → joined).
-// - reconnexion : backoff exponentiel (2s→15s) + re-claim auto du pseudo.
+// - "am I in?" is inferred from the roster: if it contains my nickname → joined.
+// - reconnection: exponential backoff (2s → 15s), then the nickname is claimed again.
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 const WS_URL = process.env.NEXT_PUBLIC_RALLY_WS_URL;
@@ -15,14 +15,14 @@ const WS_URL = process.env.NEXT_PUBLIC_RALLY_WS_URL;
 export type RoomStatus = "off" | "connecting" | "connected" | "joining" | "joined" | "taken";
 
 export default function useRallyRoom(opts: {
-  cycle: number;                                   // manche courante : tague les picks sortants, filtre les entrants
-  canAcceptPick: (predictionId: string) => boolean; // règle du lock, vérifiée CLIENT en V1 (Lambda en V2)
+  cycle: number;                                   // current loop: tags outgoing picks, filters incoming ones
+  canAcceptPick: (predictionId: string) => boolean; // lock rule, checked on the client
 }) {
   const [status, setStatus] = useState<RoomStatus>(WS_URL ? "connecting" : "off");
   const [roster, setRoster] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [me, setMe] = useState<string | null>(null);
-  // pseudo → { predictionId → choice } — UNIQUEMENT la manche courante (vidé au changement)
+  // nickname → { predictionId → choice } — current loop ONLY (cleared when it changes)
   const [remotePicks, setRemotePicks] = useState<Record<string, Record<string, string>>>({});
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -66,7 +66,7 @@ export default function useRallyRoom(opts: {
         } else if (msg.type === "name_taken") {
           meRef.current = null; setMe(null); setStatus("taken");
         } else if (msg.type === "pick") {
-          // Filters on RECEPTION (V1, client side):
+          // Filters on RECEPTION, on the client:
           if (!msg.name || !msg.predictionId || !msg.choice) return;
           if (!shouldAcceptPick(msg.cycleIndex, msg.predictionId)) return; // other loop or after the lock → ignored
           const { name: n, predictionId: pid, choice } = msg;
@@ -96,11 +96,11 @@ export default function useRallyRoom(opts: {
     ws.send(JSON.stringify({ action: "join", name: n }));
   }
 
-  // Envoie MON pick au relay. Le serveur y attache mon pseudo (lu en table) et le
-  // rediffuse à tous — y compris moi (écho idempotent, sans effet : même clé, même valeur).
+  // Sends MY pick to the relay. The server attaches my nickname (read from its table) and
+  // broadcasts it to everyone, me included (the echo has no effect: same key, same value).
   function sendPick(predictionId: string, choice: string) {
     const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return; // pas de socket → jeu solo, pick local seulement
+    if (!ws || ws.readyState !== WebSocket.OPEN) return; // no socket → solo game, the pick stays local
     ws.send(JSON.stringify({ action: "pick", predictionId, choice, cycleIndex: opts.cycle }));
   }
 

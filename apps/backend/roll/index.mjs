@@ -1,9 +1,7 @@
-// Rally — gardien de l'anchor de base (Modèle B, loop DÉRIVÉE).
-// La boucle est entièrement dérivée du temps côté lecteur/client (modulo) → rebouclage
-// instantané, zéro trou. Le serveur ne "tick" ni ne "roll" plus : il garantit juste que
-// l'anchor de BASE existe. baseStartedAt est FIXE : posé une fois, ne bouge plus jamais.
-// (En V2, cette même Lambda + EventBridge récupèrent leur vrai job : la transition de match,
-//  qui elle n'est PAS dérivable du temps.)
+// Rally — guardian of the base anchor.
+// The loop is derived from the time by each client (modulo), so the server runs no clock:
+// this function only guarantees that the anchor exists. baseStartedAt is FIXED: written
+// once, never moved.
 import { DynamoDBClient, GetItemCommand, PutItemCommand } from "@aws-sdk/client-dynamodb";
 
 const ddb = new DynamoDBClient({});
@@ -19,22 +17,22 @@ export const handler = async () => {
   const { Item } = await ddb.send(new GetItemCommand({ TableName: TABLE, Key: { pk: { S: PK } } }));
   if (Item) {
     console.log(JSON.stringify({ action: "ok", baseStartedAt: Number(Item.baseStartedAt?.N) }));
-    return; // anchor présent → rien à faire, la boucle se dérive toute seule
+    return; // anchor present → nothing to do
   }
-  // Anchor absent → on amorce une base FIXE (le cycle 0 démarre maintenant).
+  // No anchor → seed a FIXED base: the first loop starts now.
   const now = Date.now();
   try {
     await ddb.send(new PutItemCommand({
       TableName: TABLE,
       Item: {
         pk: { S: PK },
-        baseStartedAt: { N: String(now) },   // FIXE : l'origine du temps, immuable
+        baseStartedAt: { N: String(now) },   // FIXED: the origin of time
         status: { S: "running" },
         lastSequence: { N: String(SEED.lastSequence) },
         tickMs: { N: String(SEED.tickMs) },
         pauseMs: { N: String(SEED.pauseMs) },
       },
-      ConditionExpression: "attribute_not_exists(pk)", // idempotent : ne réamorce jamais par-dessus
+      ConditionExpression: "attribute_not_exists(pk)", // idempotent: never overwrites an existing anchor
     }));
     console.log(JSON.stringify({ action: "seeded", baseStartedAt: now }));
   } catch (e) {

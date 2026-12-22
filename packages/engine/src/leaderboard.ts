@@ -1,12 +1,12 @@
-// leaderboard.ts — le classement partagé, DÉRIVÉ. Entrées : la manche, les picks humains
-// (relayés par le WebSocket) et le flux d'events (figé). Les bots se dérivent, la bonne
-// réponse se dérive du snapshot. Mêmes entrées → même classement sur CHAQUE client.
+// leaderboard.ts — the shared leaderboard, DERIVED. Inputs: the loop, the human picks
+// (relayed by the WebSocket) and the fixed event stream. The bots' picks and the correct
+// answers are derived. Same inputs → same leaderboard on EVERY client.
 import type { GameEvent, MatchState } from "./events";
 import { deriveState } from "./engine";
 import { resolve } from "./predictions";
 import { BOTS, botPick } from "./bots";
 
-// Forme minimale dont le classement a besoin (le front a une Prediction étendue avec open/lock).
+// The minimum the leaderboard needs (the web app adds a question and an opening sequence).
 export interface ScorablePrediction {
   id: string;
   options: string[];
@@ -21,19 +21,19 @@ const tallyOf = (s: MatchState, on: "team" | "player") =>
   on === "player" ? s.pointsByPlayer : s.scoreByTeam;
 
 /**
- * Classement de la manche `cycleIndex` à l'instant `seq`.
- * - On ne compte QUE les prédictions déjà résolues (seq >= resolveAtSequence).
- * - Humains : pick pris dans `humanPicks` (relayé par le WS). Bots : pick DÉRIVÉ (botPick).
- * - Bonne réponse : `resolve` sur le snapshot à la résolution (jamais stockée).
- * - Ex æquo : même rang (compétition standard 1224). Départage d'affichage par pseudo,
- *   en comparaison par UNITÉS DE CODE (pas localeCompare) → déterministe, identique partout.
+ * Leaderboard of loop `cycleIndex` at sequence `seq`.
+ * - Only resolved predictions count (seq >= resolveAtSequence).
+ * - Humans: pick read from `humanPicks`. Bots: pick DERIVED (botPick).
+ * - Correct answer: `resolve` on the snapshot at resolution time (never stored).
+ * - Ties: same rank (standard competition ranking, 1224). Tied rows are ordered by nickname,
+ *   compared by CODE UNITS (not localeCompare) → deterministic, identical everywhere.
  */
 export function computeStandings(opts: {
   cycleIndex: number;
   seq: number;
   events: GameEvent[];
   predictions: ScorablePrediction[];
-  humanPicks: Record<string, Record<string, string>>; // pseudo → { predictionId → choice }
+  humanPicks: Record<string, Record<string, string>>; // nickname → { predictionId → choice }
   pointsPerHit?: number;
 }): Standing[] {
   const { cycleIndex, seq, events, predictions, humanPicks, pointsPerHit = 10 } = opts;
@@ -44,8 +44,8 @@ export function computeStandings(opts: {
   for (const b of BOTS) points[b.id] = 0;
 
   for (const p of predictions) {
-    if (seq < p.resolveAtSequence) continue; // pas encore résolue → aucun point
-    // Règle d'égalité du moteur : resolve() renvoie string[] (tous les ex æquo gagnent).
+    if (seq < p.resolveAtSequence) continue; // not resolved yet → no points
+    // resolve() returns an array: every tied option wins.
     const winners = resolve(
       { id: p.id, question: "", options: p.options, resolveAtSequence: p.resolveAtSequence, resolveOn: p.resolveOn },
       deriveState(events, p.resolveAtSequence),
@@ -66,10 +66,10 @@ export function computeStandings(opts: {
     ...BOTS.map((b) => ({ rank: 0, id: b.id, name: b.name, isBot: true, points: points[b.id] })),
   ];
 
-  // tri : points décroissants, puis pseudo par unités de code (déterministe, locale-indépendant).
+  // Sort by points, descending, then by nickname in code units (locale-independent).
   rows.sort((a, b) => b.points - a.points || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
-  // rang compétition standard (1224) : ex æquo = même rang, on saute les suivants.
+  // Standard competition ranking (1224): ties share a rank, the next ranks are skipped.
   rows.forEach((row, i) => {
     row.rank = i > 0 && row.points === rows[i - 1].points ? rows[i - 1].rank : i + 1;
   });
