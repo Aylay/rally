@@ -1,14 +1,9 @@
 // leaderboard-demo.ts — shows that the shared leaderboard is deterministic, ties included.
 // Two "clients" with the same relayed picks → same leaderboard; ties share a rank;
 // the bots' picks vary from one loop to the next.
-import { computeStandings, type ScorablePrediction } from "../src/leaderboard";
+import { computeStandings } from "../src/leaderboard";
 import { SEED_EVENTS } from "../src/events";
-
-const PREDICTIONS: ScorablePrediction[] = [
-  { id: "pred_q1_leader",    options: ["team_fra", "team_aus"], lockAtSequence: 11, resolveAtSequence: 16, resolveOn: "team" },
-  { id: "pred_h1_topscorer", options: ["player_ingles", "player_fournier", "player_mills"], lockAtSequence: 24, resolveAtSequence: 31, resolveOn: "player" },
-  { id: "pred_bronze",       options: ["team_fra", "team_aus"], lockAtSequence: 60, resolveAtSequence: 72, resolveOn: "team" },
-];
+import { PREDICTIONS } from "../src/match";
 
 // What the WebSocket relays to EVERY client.
 const humanPicks: Record<string, Record<string, string>> = {
