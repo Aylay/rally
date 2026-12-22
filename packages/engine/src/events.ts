@@ -1,4 +1,4 @@
-// events.ts — les TYPES + la donnée de référence (le script figé du match).
+// events.ts — the types and the reference data (the fixed script of the match).
 
 export type EventType =
   | "game_start"
@@ -10,18 +10,18 @@ export type EventType =
   | "game_end";
 
 export interface GameEvent {
-  matchId: string;     // clé de partition DynamoDB — "de quel script"
-  sequence: number;    // clé de tri DynamoDB — l'ordre dans le match
-  type: EventType;     // pilote toute la logique
-  period: number;      // quart-temps
-  gameClock: string;   // AFFICHAGE uniquement, jamais pour l'ordre
-  teamId?: string;     // optionnel selon le type
-  playerId?: string;   // optionnel selon le type
-  descriptionFr?: string; // cosmétique
-  descriptionEn?: string; // cosmétique
+  matchId: string;     // which match the event belongs to
+  sequence: number;    // order in the match
+  type: EventType;     // drives all the logic
+  period: number;      // quarter
+  gameClock: string;   // DISPLAY only, never used for ordering
+  teamId?: string;     // depends on the type
+  playerId?: string;   // depends on the type
+  descriptionFr?: string; // display only
+  descriptionEn?: string; // display only
 }
 
-// L'état DÉRIVÉ. Jamais stocké comme vérité : recalculé en repliant le flux.
+// DERIVED state. Never stored as a source of truth: recomputed by folding the stream.
 export interface MatchState {
   matchId: string;
   scoreByTeam: Record<string, number>;
@@ -33,9 +33,8 @@ export interface MatchState {
 }
 
 // Rally — seed events: France vs Australia, FIBA World Cup 2019 bronze medal game (France won 67–59).
-// Play-by-play complet, attribué à la vidéo. Quart-temps vérifiés : 16-11 / 30-21 / 46-42 / 59-67.
-// Totaux officiels recoupés : De Colo 19, Ingles 17, Mills 15.
-// >>> Colle ce tableau À LA PLACE de ton ancien SEED_EVENTS dans packages/engine/src/events.ts.
+// Full play-by-play, attributed from the video. Verified quarter scores (Australia-France): 16-11 / 30-21 / 46-42 / 59-67.
+// Cross-checked against the official totals: De Colo 19, Ingles 17, Mills 15.
 export const SEED_EVENTS: GameEvent[] = [
   { matchId: "fra_aus_2019", sequence: 1, type: "game_start", period: 1, gameClock: "10:00", descriptionEn: "Tip-off: France vs Australia — FIBA World Cup 2019 bronze medal game.", descriptionFr: "Coup d'envoi : France–Australie, petite finale de la Coupe du Monde FIBA 2019." },
   { matchId: "fra_aus_2019", sequence: 2, type: "period_start", period: 1, gameClock: "10:00", descriptionEn: "Start of Q1.", descriptionFr: "Début du Q1." },

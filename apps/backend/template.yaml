@@ -1,24 +1,24 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  Rally backend — heartbeat (Modèle B, time-anchor).
-  Loop DÉRIVÉE (modulo) côté client : rebouclage instantané, zéro trou.
-  La Lambda ne roll plus — elle garantit juste l'anchor de base (gardien + couture V2).
+  Rally backend — shared time anchor, live presence and relay of picks.
+  Each client DERIVES the loop from the anchor (modulo), so no server clock runs.
+  The scheduled Lambda only guarantees that the base anchor exists.
 
 Globals:
   Function:
     Runtime: nodejs22.x
-    Architectures: [arm64]     # ~20% moins cher, et le SDK AWS v3 est fourni par le runtime
+    Architectures: [arm64]     # ~20% cheaper, and the runtime ships the AWS SDK v3
     Timeout: 10
     MemorySize: 128
 
 Resources:
-  # L'anchor : un seul petit item. La séquence courante n'est JAMAIS stockée, elle se dérive du temps.
+  # The anchor: a single small item. The current sequence is NEVER stored, it is derived from the time.
   RallyStateTable:
     Type: AWS::DynamoDB::Table
     Properties:
       TableName: RallyState
-      BillingMode: PAY_PER_REQUEST     # on-demand : zéro capacity planning, idéal pour une charge minuscule
+      BillingMode: PAY_PER_REQUEST     # on-demand: no capacity planning, ideal for a tiny load
       AttributeDefinitions:
         - AttributeName: pk
           AttributeType: S
@@ -26,7 +26,7 @@ Resources:
         - AttributeName: pk
           KeyType: HASH
 
-  # Le gardien : garantit que l'anchor de base existe (self-heal). Ne pilote plus l'horloge.
+  # The guardian: guarantees that the base anchor exists (self-heal). It does not drive the clock.
   RollFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -37,21 +37,21 @@ Resources:
         Variables:
           TABLE_NAME: !Ref RallyStateTable
           MATCH_PK: "match#fra_aus_2019"
-          LAST_SEQUENCE: "73"     # défauts utilisés UNIQUEMENT à l'amorçage (ensuite l'item fait foi)
+          LAST_SEQUENCE: "73"     # defaults used ONLY for seeding (afterwards the item is the reference)
           TICK_MS: "1500"
           PAUSE_MS: "15000"
       Policies:
-        - DynamoDBCrudPolicy:           # SAM génère la policy IAM minimale sur CETTE table
+        - DynamoDBCrudPolicy:           # SAM generates an IAM policy limited to THIS table
             TableName: !Ref RallyStateTable
       Events:
         Guardian:
-          Type: Schedule               # = règle EventBridge (couture V2 + self-heal)
+          Type: Schedule               # = EventBridge rule (self-heal)
           Properties:
-            Schedule: rate(1 hour)     # plus l'horloge : un simple filet de sécurité
+            Schedule: rate(1 hour)     # not a clock: just a safety net
             Name: rally-guardian
-            Description: Garantit l'anchor de base ; reprendra la transition de match en V2.
+            Description: Guarantees that the base anchor exists.
 
-  # Endpoint public GET : publie l'anchor (+ serverNow pour le calage). Lecture seule.
+  # Public GET endpoint: publishes the anchor (+ serverNow for the clock offset). Read-only.
   StateFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -63,17 +63,17 @@ Resources:
           TABLE_NAME: !Ref RallyStateTable
           MATCH_PK: "match#fra_aus_2019"
       Policies:
-        - DynamoDBReadPolicy:          # least-priv : cette Lambda ne fait que LIRE
+        - DynamoDBReadPolicy:          # least privilege: this Lambda only READS
             TableName: !Ref RallyStateTable
       FunctionUrlConfig:
-        AuthType: NONE                 # endpoint public (donnée non sensible, lecture seule)
+        AuthType: NONE                 # public endpoint (non-sensitive data, read-only)
         Cors:
           AllowOrigins:
             - "https://rally.lucas-attali.me"
-            - "http://localhost:3000"  # ajoute d'autres origines si besoin
+            - "http://localhost:3000"  # add other origins if needed
           AllowMethods: ["GET"]
 
-  # --- WebSocket (sous-tranche A) : présence live + unicité du pseudo ---
+  # --- WebSocket: live presence, unique nicknames and relay of picks ---
 
   ConnectionsTable:
     Type: AWS::DynamoDB::Table
@@ -85,7 +85,7 @@ Resources:
       KeySchema:
         - { AttributeName: connectionId, KeyType: HASH }
 
-  NamesTable:                        # existe uniquement pour la réservation atomique du pseudo
+  NamesTable:                        # only there to reserve nicknames atomically
     Type: AWS::DynamoDB::Table
     Properties:
       TableName: RallyNames
@@ -95,7 +95,7 @@ Resources:
       KeySchema:
         - { AttributeName: name, KeyType: HASH }
 
-  WsFunction:                        # UNE Lambda pour toutes les routes ($connect / join / $disconnect)
+  WsFunction:                        # ONE Lambda for every route ($connect / join / pick / $disconnect)
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: rally-ws
@@ -108,18 +108,18 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConnectionsTable }
         - DynamoDBCrudPolicy: { TableName: !Ref NamesTable }
-        - Statement:                 # droit de POUSSER aux clients connectés (broadcast)
+        - Statement:                 # right to PUSH to connected clients (broadcast)
             - Effect: Allow
               Action: execute-api:ManageConnections
               Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/*/POST/@connections/*"
 
-  # SAM n'a pas de sucre WebSocket → on écrit l'API ApiGatewayV2 à la main.
+  # SAM has no shorthand for WebSocket → the ApiGatewayV2 API is written by hand.
   WebSocketApi:
     Type: AWS::ApiGatewayV2::Api
     Properties:
       Name: rally-ws
       ProtocolType: WEBSOCKET
-      RouteSelectionExpression: "$request.body.action"   # le client envoie {"action":"join", ...}
+      RouteSelectionExpression: "$request.body.action"   # the client sends {"action":"join", ...}
 
   WsIntegration:
     Type: AWS::ApiGatewayV2::Integration
@@ -146,7 +146,7 @@ Resources:
     Type: AWS::ApiGatewayV2::Stage
     Properties: { ApiId: !Ref WebSocketApi, StageName: prod, AutoDeploy: true }
 
-  WsInvokePermission:                # autorise API Gateway à invoquer la Lambda
+  WsInvokePermission:                # allows API Gateway to invoke the Lambda
     Type: AWS::Lambda::Permission
     Properties:
       Action: lambda:InvokeFunction
@@ -160,8 +160,8 @@ Outputs:
   FunctionName:
     Value: !Ref RollFunction
   StateUrl:
-    Description: URL publique de l'anchor (à brancher dans le front)
+    Description: Public URL of the anchor (used by the web app)
     Value: !GetAtt StateFunctionUrl.FunctionUrl
   WebSocketUrl:
-    Description: URL WSS (wscat + front)
+    Description: WSS URL (used by the web app)
     Value: !Sub "wss://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/${WsStage}"

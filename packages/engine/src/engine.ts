@@ -1,14 +1,14 @@
-// engine.ts — LE CERVEAU.
-import type { GameEvent, EventType, MatchState } from "./events.js";
+// engine.ts — folds the event stream into a match state.
+import type { GameEvent, EventType, MatchState } from "./events";
 
-// Tout type ABSENT d'ici = 0 point => NEUTRE PAR DÉFAUT.
+// Any type missing from this table is worth 0 points.
 const POINTS: Partial<Record<EventType, number>> = {
   shot_2pts: 2,
   shot_3pts: 3,
   free_throw: 1,
 };
 
-// Un état vierge, point de départ de tout calcul.
+// Blank state, the starting point of every fold.
 export function blankState(matchId: string): MatchState {
   return {
     matchId,
@@ -22,10 +22,9 @@ export function blankState(matchId: string): MatchState {
 }
 
 /**
- * LA BRIQUE ÉLÉMENTAIRE : applique UN SEUL événement à un état (le mute sur place).
- * - Le snapshot l'appelle en boucle (replier tout le flux).
- * - Le live l'appelle une fois par battement (le nouvel événement).
- * Même cœur, deux usages.
+ * Applies ONE event to a state, in place.
+ * deriveState calls it in a loop; a caller that already holds a state can apply
+ * each new event to it instead.
  */
 export function applyEvent(state: MatchState, e: GameEvent): void {
   state.period = e.period;
@@ -45,8 +44,8 @@ export function applyEvent(state: MatchState, e: GameEvent): void {
 }
 
 /**
- * LE SNAPSHOT : on part de zéro et on applique tout le flux jusqu'à uptoSequence.
- * = blankState + applyEvent en boucle. C'est tout.
+ * Snapshot: folds the stream from a blank state, up to and including uptoSequence.
+ * The events may be given in any order.
  */
 export function deriveState(
   events: GameEvent[],

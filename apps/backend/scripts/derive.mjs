@@ -1,4 +1,4 @@
-// Lecteur : dérive cycle + séquence depuis l'anchor de BASE (modulo). Zéro stockage de l'état.
+// Reader: derives the loop and the sequence from the base anchor (modulo). Neither is stored.
 import { execSync } from "node:child_process";
 
 const REGION = process.env.AWS_REGION || "eu-west-3";
@@ -14,7 +14,7 @@ try {
   );
   item = JSON.parse(raw).Item;
 } catch (e) { console.error("get-item:", e.message.split("\n")[0]); process.exit(1); }
-if (!item) { console.log("Pas d'anchor (invoke la Lambda une fois pour l'amorcer)."); process.exit(0); }
+if (!item) { console.log("No anchor (invoke the Lambda once to seed it)."); process.exit(0); }
 
 const baseStartedAt = Number(item.baseStartedAt.N);
 const tickMs  = Number(item.tickMs.N);
@@ -24,9 +24,9 @@ const pauseMs = Number(item.pauseMs.N);
 const playMs  = lastSeq * tickMs;
 const cycleMs = playMs + pauseMs;
 
-const total = Date.now() - baseStartedAt;   // temps écoulé depuis l'origine fixe
-const cycleIndex = Math.floor(total / cycleMs);  // quel tour de boucle (dérivé)
-const within = total % cycleMs;                  // où on en est DANS ce tour
+const total = Date.now() - baseStartedAt;   // time elapsed since the fixed origin
+const cycleIndex = Math.floor(total / cycleMs);  // which loop (derived, starting at 0)
+const within = total % cycleMs;                  // position WITHIN that loop
 
 let phase, seq;
 if (within < playMs) { phase = "PLAYING";       seq = Math.min(Math.floor(within / tickMs) + 1, lastSeq); }

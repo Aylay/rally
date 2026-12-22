@@ -31,3 +31,8 @@ coverage/
 
 # AWS SAM artifacts
 .aws-sam/
+
+# Local drafts and end-to-end test output
+tmp/
+test-results/
+playwright-report/
