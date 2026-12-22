@@ -1,0 +1,32 @@
+import { defineConfig } from "@playwright/test";
+
+const PORT = 3211;
+
+export default defineConfig({
+  testDir: "./e2e",
+  fullyParallel: true,
+  forbidOnly: true,
+  retries: 0,
+  reporter: "list",
+  use: { baseURL: `http://localhost:${PORT}`, browserName: "chromium" },
+  projects: [
+    {
+      name: "e2e",
+      testMatch: "**/*.spec.ts",
+      // Second barrier behind the request blocking of the tests: no outside host can be resolved.
+      use: { launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"] } },
+    },
+    { name: "screenshots", testMatch: "**/*.capture.ts" },
+  ],
+  webServer: {
+    command: `pnpm run build && pnpm exec next start --port ${PORT}`,
+    url: `http://localhost:${PORT}`,
+    reuseExistingServer: false,
+    timeout: 180_000,
+    // Fictional addresses, inlined at build time. The tests simulate every response.
+    env: {
+      NEXT_PUBLIC_RALLY_STATE_URL: "https://anchor.test/state",
+      NEXT_PUBLIC_RALLY_WS_URL: "wss://room.test",
+    },
+  },
+});
