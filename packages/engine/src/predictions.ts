@@ -20,7 +20,7 @@ export interface UserPick {
  * resolveOn selects the tally: score by team OR points by player.
  * Only the declared options are compared (0 by default), never the keys of the tally.
  */
-export function resolve(prediction: Prediction, state: MatchState): string[] {
+export function resolve(prediction: Pick<Prediction, "options" | "resolveOn">, state: MatchState): string[] {
   const tally = prediction.resolveOn === "player" ? state.pointsByPlayer : state.scoreByTeam;
   const scored = prediction.options.map((o) => ({ option: o, value: tally[o] ?? 0 }));
   const max = Math.max(...scored.map((s) => s.value));
@@ -28,5 +28,5 @@ export function resolve(prediction: Prediction, state: MatchState): string[] {
   return scored.filter((s) => s.value === max).map((s) => s.option);
 }
 // A pick wins if its choice is among the winning options.
-export const isWinningChoice = (p: Prediction, s: MatchState, choice: string) =>
+export const isWinningChoice = (p: Pick<Prediction, "options" | "resolveOn">, s: MatchState, choice: string) =>
   resolve(p, s).includes(choice);

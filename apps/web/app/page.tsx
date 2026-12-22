@@ -3,7 +3,8 @@ import Presence from "./Presence";
 import useRallyRoom from "./useRallyRoom";
 
 import { useState, useEffect } from "react";
-import { SEED_EVENTS, deriveState, resolve, computeStandings, BOTS, botPick } from "@rally/engine";
+import { SEED_EVENTS, PREDICTIONS, deriveClock, deriveState, lifecycle, resolve, computeStandings, BOTS, botPick } from "@rally/engine";
+import type { Phase, PredictionId } from "@rally/engine";
 
 // Points by event type — DISPLAY only (the +2/+3 badge of the feed). The score itself
 // comes from the engine.
@@ -33,19 +34,13 @@ const dotColorOf = (id: string) => (isTeam(id) ? colorOf(id) : colorOf(PLAYER_TE
 
 // The bots live in the engine (@rally/engine): deterministic, seeded by (loop, prediction, bot).
 
-// Queue of predictions: one card at a time, their windows do not overlap.
+// Text of each prediction. The predictions themselves, their windows and their phases come from the engine.
 // The lock (lockAtSequence) is checked on the client only, not by the server.
-const PREDICTIONS = [
-  { id: "pred_q1_leader", question: "Who leads at the end of Q1?", options: ["team_fra", "team_aus"],
-    openAtSequence: 3, lockAtSequence: 11, resolveAtSequence: 16, resolveOn: "team" as const },
-  { id: "pred_h1_topscorer", question: "Top scorer in the first half?", options: ["player_ingles", "player_fournier", "player_mills"],
-    openAtSequence: 17, lockAtSequence: 24, resolveAtSequence: 31, resolveOn: "player" as const },
-  { id: "pred_bronze", question: "Who wins the bronze medal?", options: ["team_fra", "team_aus"],
-    openAtSequence: 32, lockAtSequence: 60, resolveAtSequence: 72, resolveOn: "team" as const },
-];
-type Phase = "hidden" | "open" | "locked" | "resolved";
-const lifecycle = (p: typeof PREDICTIONS[number], seq: number): Phase =>
-  seq < p.openAtSequence ? "hidden" : seq < p.lockAtSequence ? "open" : seq < p.resolveAtSequence ? "locked" : "resolved";
+const QUESTIONS: Record<PredictionId, string> = {
+  pred_q1_leader: "Who leads at the end of Q1?",
+  pred_h1_topscorer: "Top scorer in the first half?",
+  pred_bronze: "Who wins the bronze medal?",
+};
 
 type Result = { winners: string[]; correct: boolean; hadPick: boolean };
 
@@ -87,14 +82,11 @@ export default function Home() {
   // 2a) DERIVED beat: active as soon as the anchor is there. Everything comes from the shared time.
   useEffect(() => {
     if (!anchor) return;
-    const playMs = anchor.lastSequence * anchor.tickMs;
-    const cycleMs = playMs + anchor.pauseMs;
     const tick = () => {
-      const total = Date.now() + offset - anchor.baseStartedAt;
-      const within = ((total % cycleMs) + cycleMs) % cycleMs; // stays positive even if `total` is negative
-      setSeq(within < playMs ? Math.min(Math.floor(within / anchor.tickMs) + 1, anchor.lastSequence) : anchor.lastSequence);
-      setPaused(within >= playMs);
-      setCycle(Math.floor(total / cycleMs) + 1);
+      const clock = deriveClock(anchor, Date.now() + offset);
+      setSeq(clock.seq);
+      setPaused(clock.paused);
+      setCycle(clock.cycleIndex);
     };
     tick();
     const id = setInterval(tick, 200); // does not OWN the state: it repaints from the clock
@@ -325,7 +317,7 @@ export default function Home() {
             </span>
           </div>
 
-          <div style={{ fontWeight: 700, fontSize: 17, marginBottom: 14 }}>{active?.question}</div>
+          <div style={{ fontWeight: 700, fontSize: 17, marginBottom: 14 }}>{active && QUESTIONS[active.id]}</div>
 
           <div style={{ display: "flex", gap: 10 }}>
             {active?.options.map((opt) => {
