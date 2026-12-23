@@ -450,9 +450,9 @@ export async function openSynced(page: Page, start: Position, options: Options =
       goTo(now + step);
       await page.clock.fastForward(step);
     },
-    /** Jumps to the break that follows the last sequence of a loop. */
-    async jumpToBreak(loop: number) {
-      const step = elapsed({ loop, sequence: LAST_SEQUENCE + 1 }) - now;
+    /** Jumps to the break that follows the last sequence of a loop, `ms` after its start. */
+    async jumpToBreak(loop: number, ms = TICK_MS / 2) {
+      const step = elapsed({ loop, sequence: LAST_SEQUENCE + .5 }) + ms - now;
       await settle(page);
       goTo(now + step);
       await page.clock.fastForward(step);
@@ -493,7 +493,7 @@ export async function openLocal(page: Page) {
   await page.goto("/");
   await nextBeatArmed();
 
-  let sequence = 0;
+  let sequence = 0, spentInBreak = 0;
   return {
     async playTo(target: number) {
       for (; sequence < target; sequence++) await beat(TICK_MS);
@@ -501,7 +501,9 @@ export async function openLocal(page: Page) {
     /** From the last sequence to the break. */
     async playToBreak() { await beat(TICK_MS); },
     /** From the break to the start of the next loop. */
-    async playToNextLoop() { await beat(LOCAL_PAUSE_MS); sequence = 0; },
+    async playToNextLoop() { await beat(LOCAL_PAUSE_MS - spentInBreak); sequence = spentInBreak = 0; },
+    /** Lets a part of the break pass. */
+    async runInBreak(ms: number) { spentInBreak += ms; await page.clock.runFor(ms); },
   };
 }
 
@@ -580,11 +582,22 @@ export const localClock = (page: Page) => page.locator("main[data-clock=local]")
 /** Above the clock, during the break only. */
 export const finalLabel = (page: Page) => score(page).getByText("Final", { exact: true });
 
+/** The first line of the panel: which prediction, or the break, and the time that is left. */
+export const panelTop = (page: Page) => panel(page).locator("[data-panel-top]");
+/** The result of the previous prediction, recalled above the current one. */
+export const lastResult = (page: Page) => panel(page).locator("[data-last-result]");
+export const panelTitle = (page: Page) => panel(page).getByRole("heading", { level: 2 });
+/** The three lines of the break. */
+export const recapLines = (page: Page) => panel(page).getByRole("listitem");
+
 export const option = (page: Page, name: string) => panel(page).getByRole("button", { name });
 
-/** The mark on my choice: "check", or "cross" once it is known to be wrong. */
-export async function expectMark(page: Page, name: string, mark: "check" | "cross" = "check") {
-  await expect(option(page, name).locator(`[data-mark=${mark}]`)).toBeVisible();
+type Mark = "check" | "cross" | null;
+
+/** The mark on my choice: "check", "cross" once it is known to be wrong, or null while it is not saved yet. */
+export async function expectMark(page: Page, name: string, mark: Mark = "check") {
+  if (mark) await expect(option(page, name).locator(`[data-mark=${mark}]`)).toBeVisible();
+  await expect(option(page, name).locator("[data-mark]")).toHaveCount(mark ? 1 : 0);
   await expect(option(page, name)).toHaveAttribute("aria-pressed", "true");
 }
 export async function expectNoMark(page: Page, name: string) {
@@ -592,9 +605,10 @@ export async function expectNoMark(page: Page, name: string) {
   await expect(option(page, name)).toHaveAttribute("aria-pressed", "false");
 }
 
-export async function pick(page: Page, name: string) {
+/** `mark`: null when the pick is not saved at once. */
+export async function pick(page: Page, name: string, mark: Mark = "check") {
   await option(page, name).click();
-  await expectMark(page, name);
+  await expectMark(page, name, mark);
 }
 
 // ---------- Reading the screen ----------

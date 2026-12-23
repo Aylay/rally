@@ -24,16 +24,22 @@ export type Scores = {
   answered: ReadonlyMap<string, ReadonlySet<string>>;
   isUpdating: boolean;
   isStale: boolean;
+  /**
+   * The sequence up to which the standings on screen count every result. Infinity: the page computes them, and
+   * nobody has answered, or I play alone. 0: the server has not told yet who has answered.
+   */
+  countsTo: number;
 };
 
 export const blankScores = (round: string): Scores =>
-  ({ round, rows: null, choices: new Map(), answered: new Map(), isUpdating: false, isStale: false });
+  ({ round, rows: null, choices: new Map(), answered: new Map(), isUpdating: false, isStale: false, countsTo: 0 });
 
 export function createScores() {
   const store = createStore(blankScores(""));
   let moment: Moment = { round: "", cycle: 0, seq: 0 };
   let link: Pick<Connection, "send"> | null = null;
   let isOpen = false;
+  let isAlone = true; // no connection yet, or not any more
   let latest: StandingsMessage | null = null;
   let staleBound = 0; // the sequence that the last request without a valid answer had to reach
 
@@ -107,20 +113,30 @@ export function createScores() {
   function forget() {
     cancelAll();
     latest = null;
-    store.set(blankScores(moment.round));
+    // Cut off when the loop starts, the page misses the answers of the others.
+    store.set({ ...blankScores(moment.round), countsTo: isOpen || isAlone ? Infinity : 0 });
   }
 
   function addAnswers(answers: [predictionId: string, name: string][]) {
     const answered = new Map(store.get().answered);
-    for (const [id, name] of answers) answered.set(id, new Set(answered.get(id)).add(name));
-    update({ answered });
+    let { countsTo } = store.get();
+    for (const [id, name] of answers) {
+      answered.set(id, new Set(answered.get(id)).add(name));
+      // The rows that the page computes count the results so far, but not the one of this prediction.
+      const { resolveAtSequence } = PREDICTIONS.find((p) => p.id === id) ?? { resolveAtSequence: 1 };
+      if (!store.get().rows) countsTo = Math.min(countsTo, moment.seq, resolveAtSequence - 1);
+    }
+    update({ answered, countsTo });
   }
 
   return {
     get: store.get,
     subscribe: store.subscribe,
     /** Playing alone: only me and the bots are left. */
-    forget,
+    forget() {
+      isAlone = true;
+      forget();
+    },
 
     attach(connection: Pick<Connection, "send">) { link = connection; },
 
@@ -141,10 +157,13 @@ export function createScores() {
 
     opened() {
       isOpen = true;
+      if (isAlone) update({ countsTo: 0 });
+      isAlone = false;
       ask(0, 0);
     },
 
     closed() {
+      if (isOpen && store.get().countsTo === Infinity) update({ countsTo: moment.seq }); // what comes next is missed
       isOpen = false;
       cancelAll();
     },
@@ -168,6 +187,7 @@ export function createScores() {
       // Without any answer, these rows only have the points of the bots, as they were at `seq`:
       // nothing would refresh them, whereas the page computes them at any time.
       if (answers.length > 0 || store.get().rows) update({ rows, choices: picks });
+      update({ countsTo: store.get().answered.size > 0 ? seq : Infinity });
 
       if (seq >= staleBound && store.get().isStale) update({ isStale: false });
       if (!current) return;

@@ -205,11 +205,13 @@ test.describe("on a phone", () => {
     await expectPanelTop(page, true);
   });
 
-  test("the panel is away until the first question", async ({ page }) => {
-    const { jumpTo } = await openSynced(page, { loop: 1, sequence: 2 });
+  test("the panel is away until the first sequence", async ({ page }) => {
+    const replay = await openLocal(page);
     await expectPanelTop(page, false);
-    await jumpTo({ loop: 1, sequence: 3 });
-    await expectPanelTop(page, true);
+    for (const sequence of [1, 2, 3]) {
+      await replay.playTo(sequence);
+      await expectPanelTop(page, true);
+    }
   });
 });
 

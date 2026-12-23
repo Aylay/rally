@@ -1,9 +1,10 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import {
-  checkConsoleAfterEachTest, expectConnecting, finalLabel, joinAsLee, nameStatus, notice, openLocal, openPage, openSynced, pick, pickStatus,
+  checkConsoleAfterEachTest, expectConnecting, finalLabel, joinAsLee, nameStatus, notice, openLocal, openPage, openSynced, panel, pick, pickStatus,
   submitName,
 } from "./app";
+import { PANEL_STATES } from "./panelStates";
 
 checkConsoleAfterEachTest();
 
@@ -52,6 +53,16 @@ const STATES: Record<string, State> = {
     return () => expect(nameStatus(page)).toHaveText("Use 2 to 20 characters.");
   },
 };
+
+// Those of the panel check by themselves that they are there. Afterwards, the text of the panel must be the same.
+for (const name of ["start", "pick-open-three", "last-result-hit", "last-result-miss", "last-result-none", "pick-sending", "pick-unconfirmed",
+  "pick-late", "pick-late-kept", "unknown-result", "break", "break-equal", "break-no-pick", "unknown-break"]) {
+  STATES[`panel, ${name}`] = async (page) => {
+    await PANEL_STATES[name](page);
+    const shown = await panel(page).innerText();
+    return async () => expect(await panel(page).innerText()).toBe(shown);
+  };
+}
 
 /** Every rule that axe runs by default. */
 async function violationsOf(page: Page) {

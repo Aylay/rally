@@ -115,7 +115,7 @@ main { flex: 1; display: flex; flex-direction: column; }
   html { scroll-padding-bottom: 300px; }
   .below { grid-template-rows: auto 1fr; padding-bottom: 300px; }
   .prediction { position: fixed; inset: auto 0 0; z-index: 1; transition: transform var(--settle) var(--ease); }
-  /* It steps aside while there is no question, and while it would hide the nickname field. */
+  /* It steps aside before the match starts, and while it would hide the nickname field. */
   .prediction[data-empty], .below:has(input:focus) > .prediction { transform: translateY(105%); }
 }
 

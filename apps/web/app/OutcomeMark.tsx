@@ -1,10 +1,11 @@
 import type { Outcome } from "./outcome";
 import styles from "./OutcomeMark.module.css";
 
-/** How a pick went, without words: they are up to the place that shows it. "unknown": my picks are not back yet. */
-export default function OutcomeMark({ outcome }: { outcome: Outcome | "unknown" }) {
+/** How a pick went. `label`: for a screen reader, when no text next to the mark says it. */
+export default function OutcomeMark({ outcome, label }: { outcome: Outcome; label?: string }) {
   return (
-    <svg className={styles.mark} viewBox="0 0 18 18" aria-hidden="true" data-mark={outcome}>
+    <svg className={styles.mark} viewBox="0 0 18 18" data-mark={outcome}
+         {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}>
       {outcome === "correct" && <>
         <rect className={styles.full} width="18" height="18" rx="2" />
         <path className={styles.check} d="M4 9.5l3.4 3.4L14 5.6" />

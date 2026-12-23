@@ -10,9 +10,8 @@ import Score from "./Score";
 import useMatchClock, { TICK_MS } from "./useMatchClock";
 import useRallyRoom from "./useRallyRoom";
 
-import { boardOf, chipOf, isMine } from "./board";
-import { choiceOf, isRosterLive, pickTextOf } from "./pickText";
-import { winnersOf } from "./outcome";
+import { boardOf, chipOf, isMine, myRankSince } from "./board";
+import { choiceOf, isRosterLive } from "./pickText";
 import { SEED_EVENTS, PREDICTIONS, deriveState, lifecycle } from "@rally/engine";
 import type { Phase } from "@rally/engine";
 
@@ -21,7 +20,7 @@ import type { Phase } from "@rally/engine";
 const PTS: Record<string, number> = { shot_2pts: 2, shot_3pts: 3, free_throw: 1 };
 
 export default function Home() {
-  const { seq, cycle, paused, synced, isLocalReplay } = useMatchClock();
+  const { seq, cycle, paused, synced, isLocalReplay, secondsLeft, breakShare } = useMatchClock();
 
   // THE shared room: identity, presence, picks and scores, a single connection for everything.
   const room = useRallyRoom({ cycle, seq, isSynced: synced, isLocalReplay });
@@ -41,7 +40,6 @@ export default function Home() {
   const lastResolved = [...PREDICTIONS].reverse().find((p) => lifecycle(p, seq) === "resolved");
   const active = inFlight ?? lastResolved ?? null;
   const phase: Phase = active ? lifecycle(active, seq) : "hidden";
-  const winners = active && phase === "resolved" ? winnersOf(active) : [];
   const secondsToLock = active ? Math.max(0, Math.ceil((active.lockAtSequence - seq) * TICK_MS / 1000)) : 0;
   const lockFraction = active ? Math.max(0, Math.min(1, (active.lockAtSequence - seq) / (active.lockAtSequence - active.openAtSequence))) : 0;
 
@@ -51,11 +49,12 @@ export default function Home() {
   const mine = standings.find((row) => isMine(row, me));
   // Until the server gives my spot back, neither my rank nor my points are known. A visitor has no rank.
   const isWaiting = view === "rejoining";
-  const isRanked = me !== null && lastResolved !== undefined && !isWaiting;
+  const rank = me === null ? null : myRankSince(PREDICTIONS[0], standings, board, isWaiting)?.rank ?? null;
+  const finalRank = scores.isStale ? null : myRankSince(PREDICTIONS[PREDICTIONS.length - 1], standings, board, isWaiting);
 
   return (
     <>
-      <Header name={me} rank={isRanked ? mine?.rank ?? null : null} points={isWaiting ? null : mine?.points ?? 0} />
+      <Header name={me} rank={rank} points={isWaiting ? null : mine?.points ?? 0} />
       <Notice view={view} isReplaced={room.isReplaced} />
       <main data-loop={cycle} data-clock={synced ? "shared" : "local"}>
         {/* The key: another loop, or the shared clock taking over, is a new score and a new line, not a basket. */}
@@ -64,9 +63,10 @@ export default function Home() {
         <Line key={`line:${synced}:${cycle}`} seq={seq} isBreak={paused} choices={choices} isWaiting={isWaiting}
               playing={isRosterLive(view) && roster.length > 0 ? roster.length : null} />
         <div className="below">
-          <Prediction active={active} phase={phase} pick={active ? choices[active.id] ?? null : null}
-                      pickText={active ? pickTextOf(room.picks.get(active.id) ?? {}, phase, room.mode) : null}
-                      winners={winners} secondsToLock={secondsToLock} lockFraction={lockFraction}
+          <Prediction seq={seq} active={active} phase={phase} choices={choices} isWaiting={isWaiting}
+                      entry={(active && room.picks.get(active.id)) ?? {}} mode={room.mode}
+                      secondsToLock={secondsToLock} lockFraction={lockFraction}
+                      breakLeft={paused ? { seconds: secondsLeft, share: breakShare } : null} finalRank={finalRank}
                       room={{ view, hasOthers: roster.some((name) => name !== me) }} onPick={room.click} />
           <Leaderboard rows={standings} me={me} pickOf={(row) => active && chipOf(row, active, board)}
                        isUpdating={room.isOpen && scores.isUpdating} isStale={room.isOpen && scores.isStale}>

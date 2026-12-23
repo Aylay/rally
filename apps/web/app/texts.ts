@@ -23,3 +23,9 @@ export function aroundOf(id: TextId, name: string, values: TextValues): [before:
   const [before, after] = text(id, { ...values, [name]: mark }).split(mark);
   return [before, String(values[name]), after];
 }
+
+/** 1st, 2nd, 3rd, 4th, 11th, 21st. */
+export function ordinalOf(n: number): string {
+  const isTeen = n % 100 >= 11 && n % 100 <= 13;
+  return `${n}${(!isTeen && ["", "st", "nd", "rd"][n % 10]) || "th"}`;
+}
