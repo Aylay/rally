@@ -47,14 +47,19 @@ export default function Home() {
   // Leaderboard OF THE LOOP: the rows of the server as soon as a player has answered. My points are those of my row.
   const board = { cycle, seq, scores, roster, me, choices };
   const standings = boardOf(board);
-  const points = standings.find((row) => isMine(row, me))?.points ?? 0;
+  const mine = standings.find((row) => isMine(row, me));
+  // Until the server gives my spot back, neither my rank nor my points are known. A visitor has no rank.
+  const isWaiting = view === "rejoining";
+  const isRanked = me !== null && lastResolved !== undefined && !isWaiting;
 
   return (
     <>
-      <Header points={points} />
+      <Header name={me} rank={isRanked ? mine?.rank ?? null : null} points={isWaiting ? null : mine?.points ?? 0} />
       <Notice view={view} isReplaced={room.isReplaced} />
       <main data-loop={cycle} data-clock={synced ? "shared" : "local"}>
-        <Score score={score} period={match.period} gameClock={match.gameClock} isBreak={paused} />
+        {/* The key: another loop, or the shared clock taking over, is a new score and not a basket. */}
+        <Score key={`${synced}:${cycle}`} score={score} period={match.period} gameClock={match.gameClock} isBreak={paused}
+               plays={plays} seq={seq} />
         <Line lead={score.team_fra - score.team_aus} playing={isRosterLive(view) && roster.length > 0 ? roster.length : null} />
         <div className="below">
           <Prediction active={active} phase={phase} pick={active ? choices[active.id] ?? null : null}

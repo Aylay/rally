@@ -16,3 +16,10 @@ export function partsOf(id: TextId, values: TextValues = {}): string[] {
 }
 
 export const text = (id: TextId, values?: TextValues) => partsOf(id, values).join(" ");
+
+/** The text around one of its values, which gets a style of its own: before, the value, after. */
+export function aroundOf(id: TextId, name: string, values: TextValues): [before: string, value: string, after: string] {
+  const mark = `{${name}}`;
+  const [before, after] = text(id, { ...values, [name]: mark }).split(mark);
+  return [before, String(values[name]), after];
+}

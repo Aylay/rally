@@ -1,11 +1,17 @@
 .header { min-height: var(--head); padding-inline: var(--gutter); display: flex; align-items: center; gap: var(--s-3); }
-.name { font-size: 32px; font-weight: 900; }
+.title { font-size: 32px; font-weight: 900; }
 .replay { padding: 3px 7px 2px; border: 2px solid var(--ink); border-radius: 3px; font: 800 18px/1 var(--display); }
 .game { display: none; color: var(--ink-2); }
-.points { margin-left: auto; font: 800 26px/1 var(--display); white-space: nowrap; }
+
+.me { margin-left: auto; display: flex; align-items: baseline; gap: var(--s-3); font-weight: 600; }
+.name { display: none; line-height: 1.1; text-align: right; overflow-wrap: anywhere; }
+.rank { flex: none; color: var(--ink-2); }
+.points { flex: none; }
+.points b { font: 800 26px/1 var(--display); }
 
 @media (min-width: 900px) {
-  .name { font-size: 40px; }
+  .title { font-size: 40px; }
   .replay { font-size: 20px; }
-  .game { display: block; }
+  .game { display: block; flex: none; margin-left: var(--s-2); }
+  .name { display: block; }
 }

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { wordsOf } from "../app/pickText";
-import { partsOf, text } from "../app/texts";
+import { playTextOf } from "../app/playText";
+import { aroundOf, partsOf, text } from "../app/texts";
 
 test("a text is filled with its values", () => {
   expect(text("score.lead", { team: "France", margin: 0 })).toBe("France by 0");
@@ -27,4 +28,17 @@ test("a visitor who has picked is invited to join only when it is possible", () 
   for (const view of ["form", "joining"] as const) {
     expect(wordsOf("pick-solo", { view, hasOthers: false })).toBe("pick.soloVisitor");
   }
+});
+
+test("the text around a value", () => {
+  expect(aroundOf("header.points", "points", { points: 10 })).toEqual(["", "10", " pts"]);
+  expect(aroundOf("score.lastPlay", "player", { points: 1, player: "De Colo" })).toEqual(["+1 ", "De Colo", ""]);
+});
+
+test("the dash of a basket is displayed as a comma, and nothing else changes", () => {
+  for (const shown of ["Kay, 2 pts", "Mills, 3 pts", "Mills, free throw", "Labeyrie, dunk", "Kay, 2 pts (and-one)",
+    "Ingles, layup", "Fournier, floater", "Kay, tip-in", "Mills, three from the corner"]) {
+    expect(playTextOf(shown.replace(", ", " \u2014 "))).toBe(shown);
+  }
+  for (const same of ["a\u2014b", "a \u2013 b", "a - b", "M'Baye"]) expect(playTextOf(same)).toBe(same);
 });

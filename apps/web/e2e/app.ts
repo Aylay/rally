@@ -602,8 +602,13 @@ const shown = (pattern: string) => new RegExp(pattern.replaceAll(" ", "\\s+"));
 
 export async function expectScore(page: Page, france: number, australia: number) {
   await expect(score(page))
-    .toHaveText(shown(`^France ${france} Q\\d \\d\\d:\\d\\d Australia ${australia} `), { useInnerText: true });
+    .toHaveText(shown(`^France ${france} (${LAST_PLAY})?Australia ${australia} (${LAST_PLAY})?Q\\d \\d\\d:\\d\\d `), { useInnerText: true });
 }
+const LAST_PLAY = "\\+[123] [A-Z][A-Za-z' ]+ "; // on a desktop, once the team has scored
+
+/** My side of the header, as it is read: the name, the rank and the points that are displayed. */
+export const expectMe = (page: Page, shownText: string) =>
+  expect(page.getByRole("banner").getByRole("paragraph")).toHaveText(shown(`^${shownText}$`), { useInnerText: true });
 
 export const expectPoints = (page: Page, points: number) =>
   expect(page.getByRole("banner").getByText(`${points} pts`, { exact: true })).toBeVisible();
