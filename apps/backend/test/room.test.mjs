@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { ORIGIN, START, allMessages, createWorld, secrets } from "./world.mjs";
+import { describe, expect, test } from "vitest";
+import { watchLogs } from "./logs.mjs";
+import { ORIGIN, START, createWorld } from "./world.mjs";
 
 const TOKEN = "0b9f6a52-3c1d-4e8a-9f27-5d6c7b8a9e01";
 const OTHER_TOKEN = "7d1e2f30-4a5b-4c6d-8e9f-a0b1c2d3e4f5";
@@ -9,39 +10,7 @@ const LEASE = 7_800_000; // 2 h 10
 const roster = (...players) => ({ type: "roster", players, count: players.length });
 const joined = (name) => ({ type: "joined", name, cycleIndex: 1, seq: 11, picks: {} }); // 15 s after the anchor
 
-// ----- Logs and messages: checked after every test -----
-
-let logs;
-beforeEach(() => {
-  logs = [];
-  for (const method of ["log", "info", "warn", "error", "debug"]) {
-    vi.spyOn(console, method).mockImplementation((...args) => { logs.push(args.map(String).join(" ")); });
-  }
-});
-
-const REASONS = [
-  "origin", "full", "malformed", "length", "charset", "reserved", "unknown-connection", "already-joined", "taken",
-  "closed-during-join", "replaced", "not-joined", "anchor-missing", "send-failed", "failed",
-];
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  for (const line of logs) {
-    const { route, reason, error, ...others } = JSON.parse(line);
-    expect(others).toEqual({});
-    expect(["$connect", "$disconnect", "join", "pick"]).toContain(route);
-    expect(REASONS).toContain(reason);
-    expect([undefined, "LimitExceededException", "TestError"]).toContain(error);
-    for (const secret of [...secrets.tokens, ...secrets.playerIds]) expect(line).not.toContain(secret);
-    for (const name of secrets.names) if (name.length > 2) expect(line.toLowerCase()).not.toContain(name.toLowerCase());
-  }
-  for (const message of allMessages) {
-    expect(message).not.toContain("playerId");
-    for (const secret of [...secrets.tokens, ...secrets.playerIds]) expect(message).not.toContain(secret);
-  }
-});
-
-const logged = () => logs.map((line) => JSON.parse(line));
+const { logged } = watchLogs();
 
 async function room(...ids) {
   const world = createWorld();
@@ -283,7 +252,7 @@ describe("join: the lease", () => {
 });
 
 describe("join: two tabs", () => {
-  test("the older connection is told, leaves the roster, and its picks are ignored", async () => {
+  test("the older connection is told, leaves the roster, and its picks are refused", async () => {
     const world = await room("c1", "c2");
     await world.join("c1", "Ada", TOKEN);
     world.clear();
@@ -296,7 +265,11 @@ describe("join: two tabs", () => {
 
     world.clear();
     await world.pick("c1");
-    expect(world.sent).toEqual([]);
+    expect(world.sent).toEqual([{ to: "c1", message: {
+      type: "pick_rejected", predictionId: "pred_q1_leader", cycleIndex: 1, reason: "not_joined", kept: null,
+    } }]);
+    expect(world.tables.Picks.size).toBe(0);
+    world.clear();
     await world.disconnect("c1");
     expect(world.sent).toEqual([]);
     expect(lease(world, "ada")).toEqual({ connectionId: "c2", heldUntil: START + LEASE });
@@ -476,13 +449,14 @@ describe("departures", () => {
     await world.join("c2", "Bob", OTHER_TOKEN);
     world.clear();
     world.dead.add("c1");
-    world.now = START + 1_000;
-    await world.pick("c2");
-    const pick = { type: "pick", name: "Bob", predictionId: "p1", choice: "a", cycleIndex: 3 };
-    expect(world.received("c2")).toEqual([pick, roster("Bob")]);
-    expect(world.received("c3")).toEqual([pick, roster("Bob")]);
+    world.now = START + 9_000; // the second prediction opens
+    await world.pick("c2", { predictionId: "pred_h1_topscorer", choice: "player_mills" });
+    const picked = { type: "picked", name: "Bob", predictionId: "pred_h1_topscorer", cycleIndex: 1 };
+    const accepted = { type: "pick_ok", predictionId: "pred_h1_topscorer", choice: "player_mills", cycleIndex: 1 };
+    expect(world.received("c2")).toEqual([accepted, picked, roster("Bob")]);
+    expect(world.received("c3")).toEqual([picked, roster("Bob")]);
     expect(world.tables.Connections.has("c1")).toBe(false);
-    expect(lease(world, "ada")).toEqual({ connectionId: "c1", heldUntil: START + 1_000 + FIVE_MINUTES });
+    expect(lease(world, "ada")).toEqual({ connectionId: "c1", heldUntil: START + 9_000 + FIVE_MINUTES });
   });
 
   test("a dead spectator is removed without another roster", async () => {
@@ -524,49 +498,10 @@ describe("departures", () => {
   });
 });
 
-describe("pick", () => {
-  test("is relayed to everyone with the name of the table, for a client without version or token", async () => {
-    const world = await room("c1", "c2");
-    await world.legacyJoin("c1", "Ada");
-    expect(world.received("c1")).toEqual([joined("Ada"), roster("Ada")]);
-    expect(world.tables.Names.get("ada").playerId.S).toMatch(/^[0-9a-f]{32}$/);
-    world.clear();
-    await world.pick("c1", { name: "Someone" });
-    const pick = { type: "pick", name: "Ada", predictionId: "p1", choice: "a", cycleIndex: 3 };
-    expect(world.sent).toEqual([{ to: "c1", message: pick }, { to: "c2", message: pick }]);
-  });
-
-  test("a token without a version is ignored: the identity is random", async () => {
-    const world = await room("c1");
-    await world.rawJoin("c1", { action: "join", name: "Ada", token: TOKEN });
-    expect(world.tables.Names.get("ada").playerId.S).not.toBe("73be186472f0868207faffe2f4fcbe6d");
-  });
-
-  test("is ignored from a spectator, when malformed, or over 512 bytes", async () => {
-    const world = await room("c1", "c2");
-    await world.join("c1", "Ada", TOKEN);
-    world.clear();
-    logs.length = 0;
-    await world.pick("c2");
-    await world.pick("c1", { cycleIndex: "3" });
-    await world.pick("c1", { pad: "é".repeat(250) });
-    expect(world.sent).toEqual([]);
-    expect(logged()).toEqual([
-      { route: "pick", reason: "not-joined" }, { route: "pick", reason: "malformed" }, { route: "pick", reason: "malformed" },
-    ]);
-  });
-
-  test("neither comes from an expired connection, nor reaches one", async () => {
-    const world = await room("c1");
-    await world.join("c1", "Ada", TOKEN);
-    world.now = START + 1_000;
-    await world.connect("c2");
-    await world.join("c2", "Bob", TOKEN);
-    world.clear();
-    world.now = START + LEASE;
-    await world.pick("c1");
-    expect(world.sent).toEqual([]);
-    await world.pick("c2");
-    expect(world.sent.map((s) => s.to)).toEqual(["c2"]);
-  });
+test("a token without a version is ignored: the identity is random", async () => {
+  const world = await room("c1");
+  await world.rawJoin("c1", { action: "join", name: "Ada", token: TOKEN });
+  expect(world.received("c1")).toEqual([joined("Ada"), roster("Ada")]);
+  expect(world.tables.Names.get("ada").playerId.S).toMatch(/^[0-9a-f]{32}$/);
+  expect(world.tables.Names.get("ada").playerId.S).not.toBe("73be186472f0868207faffe2f4fcbe6d");
 });

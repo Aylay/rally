@@ -16,7 +16,19 @@ async function attempt(write) {
   }
 }
 
-export function createStore({ send, connectionsTable, namesTable, stateTable, matchPk }) {
+/** Reads every page of a Scan or of a Query. */
+async function readAll(send, operation, input) {
+  const items = [];
+  let start;
+  do {
+    const page = await send(operation, { ...input, ...(start && { ExclusiveStartKey: start }) });
+    items.push(...(page.Items ?? []).map(read));
+    start = page.LastEvaluatedKey;
+  } while (start);
+  return items;
+}
+
+export function createStore({ send, connectionsTable, namesTable, picksTable, stateTable, matchPk }) {
   return {
     /** The shared anchor, or undefined if it has not been seeded yet. */
     async getAnchor() {
@@ -40,18 +52,8 @@ export function createStore({ send, connectionsTable, namesTable, stateTable, ma
     },
 
     /** Every item of the table, expired ones included. */
-    async listConnections({ consistent }) {
-      const items = [];
-      let start;
-      do {
-        const page = await send("Scan", {
-          TableName: connectionsTable, ConsistentRead: consistent, ...(start && { ExclusiveStartKey: start }),
-        });
-        items.push(...(page.Items ?? []).map(read));
-        start = page.LastEvaluatedKey;
-      } while (start);
-      return items;
-    },
+    listConnections: ({ consistent }) =>
+      readAll(send, "Scan", { TableName: connectionsTable, ConsistentRead: consistent }),
 
     /** Deletes a connection and gives what it was, or undefined if it was already gone. */
     async removeConnection(connectionId) {
@@ -124,6 +126,39 @@ export function createStore({ send, connectionsTable, namesTable, stateTable, ma
       ExpressionAttributeValues: {
         ":connectionId": text(connectionId), ":heldUntil": number(heldUntil), ":expiresAt": ttl(heldUntil),
       },
+    })),
+
+    /** The picks of a player in a loop: an attribute per prediction. Undefined before the first one. */
+    async getPicks(cycleIndex, playerId) {
+      const { Item } = await send("GetItem", {
+        TableName: picksTable, Key: { cycleIndex: number(cycleIndex), playerId: text(playerId) }, ConsistentRead: true,
+      });
+      return read(Item);
+    },
+
+    /** The picks of every player in a loop. */
+    listPicks: (cycleIndex) => readAll(send, "Query", {
+      TableName: picksTable,
+      KeyConditionExpression: "cycleIndex = :cycleIndex",
+      ExpressionAttributeValues: { ":cycleIndex": number(cycleIndex) },
+      ConsistentRead: true,
+    }),
+
+    /**
+     * Writes a choice and counts it, in a single write, unless the player has reached `maxWrites`.
+     * Gives the previous item, which tells whether the prediction already had a choice.
+     */
+    writePick: ({ cycleIndex, playerId, name, predictionId, choice, maxWrites, expiresAt }) => attempt(send("UpdateItem", {
+      TableName: picksTable,
+      Key: { cycleIndex: number(cycleIndex), playerId: text(playerId) },
+      UpdateExpression: "SET #prediction = :choice, #name = :name, expiresAt = :expiresAt ADD writes :one",
+      ConditionExpression: "attribute_not_exists(writes) OR writes < :maxWrites",
+      ExpressionAttributeNames: { "#prediction": predictionId, "#name": "name" },
+      ExpressionAttributeValues: {
+        ":choice": text(choice), ":name": text(name), ":expiresAt": ttl(expiresAt), ":one": number(1), ":maxWrites": number(maxWrites),
+      },
+      ReturnValues: "ALL_OLD",
+      ReturnValuesOnConditionCheckFailure: "ALL_OLD",
     })),
   };
 }

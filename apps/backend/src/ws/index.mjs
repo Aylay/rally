@@ -1,7 +1,7 @@
-// Rally — WebSocket Lambda: presence, nicknames and relay of picks, for every route.
-// This file only connects the room to AWS. The rules are in room.mjs.
+// Rally — WebSocket Lambda: presence, nicknames, picks and standings, for every route.
+// This file only connects the room to AWS. The rules are in room.mjs and referee.mjs.
 import {
-  DynamoDBClient, DeleteItemCommand, GetItemCommand, PutItemCommand, ScanCommand, UpdateItemCommand,
+  DynamoDBClient, DeleteItemCommand, GetItemCommand, PutItemCommand, QueryCommand, ScanCommand, UpdateItemCommand,
 } from "@aws-sdk/client-dynamodb";
 import {
   ApiGatewayManagementApiClient, PostToConnectionCommand,
@@ -13,7 +13,8 @@ import { createStore } from "./store.mjs";
 const env = process.env;
 const ddb = new DynamoDBClient({});
 const COMMANDS = {
-  DeleteItem: DeleteItemCommand, GetItem: GetItemCommand, PutItem: PutItemCommand, Scan: ScanCommand, UpdateItem: UpdateItemCommand,
+  DeleteItem: DeleteItemCommand, GetItem: GetItemCommand, PutItem: PutItemCommand,
+  Query: QueryCommand, Scan: ScanCommand, UpdateItem: UpdateItemCommand,
 };
 
 const handle = createRoom({
@@ -21,6 +22,7 @@ const handle = createRoom({
     send: (operation, input) => ddb.send(new COMMANDS[operation](input)),
     connectionsTable: env.CONNECTIONS_TABLE,
     namesTable: env.NAMES_TABLE,
+    picksTable: env.PICKS_TABLE,
     stateTable: env.STATE_TABLE,
     matchPk: env.MATCH_PK,
   }),

@@ -26,6 +26,8 @@ parameter_overrides = [
   "ConnectionsReadCapacity=2",
   "ConnectionsWriteCapacity=1",
   "NamesWriteCapacity=1",
+  "PicksReadCapacity=2",
+  "PicksWriteCapacity=2",
 ]
 
 [preview.global.parameters]

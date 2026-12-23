@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  Rally backend — shared time anchor, live presence and relay of picks.
+  Rally backend — shared time anchor, live presence and referee of the picks.
   Each client DERIVES the loop from the anchor (modulo), so no server clock runs.
   The scheduled Lambda only guarantees that the base anchor exists.
 
@@ -48,6 +48,14 @@ Parameters:
     Type: Number
     Default: 3
     Description: Write capacity units of the nicknames table.
+  PicksReadCapacity:
+    Type: Number
+    Default: 6
+    Description: Read capacity units of the picks table, queried for every leaderboard.
+  PicksWriteCapacity:
+    Type: Number
+    Default: 4
+    Description: Write capacity units of the picks table.
 
 Globals:
   Function:
@@ -125,7 +133,7 @@ Resources:
           AllowOrigins: !Ref AllowedOrigins
           AllowMethods: ["GET"]
 
-  # --- WebSocket: live presence, protected nicknames and relay of picks ---
+  # --- WebSocket: live presence, protected nicknames, picks and standings ---
 
   ConnectionsTable:
     Type: AWS::DynamoDB::Table
@@ -155,7 +163,23 @@ Resources:
         - { AttributeName: name, KeyType: HASH }
       TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
 
-  WsFunction:                        # ONE Lambda for every route ($connect / join / pick / $disconnect)
+  PicksTable:                        # one item per player and per loop: the choices, nothing that can be derived
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "RallyPicks${Suffix}"
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: !Ref PicksReadCapacity
+        WriteCapacityUnits: !Ref PicksWriteCapacity
+      AttributeDefinitions:
+        - { AttributeName: cycleIndex, AttributeType: N }
+        - { AttributeName: playerId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: cycleIndex, KeyType: HASH }
+        - { AttributeName: playerId, KeyType: RANGE }
+      TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
+
+  WsFunction:                        # ONE Lambda for every route ($connect / join / pick / sync / $disconnect)
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub "rally-ws${Suffix}"
@@ -166,6 +190,7 @@ Resources:
         Variables:
           CONNECTIONS_TABLE: !Ref ConnectionsTable
           NAMES_TABLE: !Ref NamesTable
+          PICKS_TABLE: !Ref PicksTable
           STATE_TABLE: !Ref RallyStateTable
           MATCH_PK: "match#fra_aus_2019"
           ALLOWED_ORIGINS: !Join [",", !Ref AllowedOrigins]
@@ -188,6 +213,12 @@ Resources:
               Action:
                 - dynamodb:UpdateItem
               Resource: !GetAtt NamesTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+                - dynamodb:Query
+              Resource: !GetAtt PicksTable.Arn
             - Effect: Allow          # sends messages; `prod` is written out, a !Ref would be circular
               Action:
                 - execute-api:ManageConnections
@@ -221,10 +252,13 @@ Resources:
   PickRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties: { ApiId: !Ref WebSocketApi, RouteKey: "pick", Target: !Sub "integrations/${WsIntegration}" }
+  SyncRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref WebSocketApi, RouteKey: "sync", Target: !Sub "integrations/${WsIntegration}" }
 
   WsStage:
     Type: AWS::ApiGatewayV2::Stage
-    DependsOn: [ConnectRoute, JoinRoute, PickRoute]   # a route must exist before its settings
+    DependsOn: [ConnectRoute, JoinRoute, PickRoute, SyncRoute]   # a route must exist before its settings
     Properties:
       ApiId: !Ref WebSocketApi
       StageName: prod
@@ -233,6 +267,7 @@ Resources:
         $connect: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 20 }
         join: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 20 }
         pick: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 }
+        sync: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 100 }
 
   WsInvokePermission:                # allows API Gateway to invoke the Lambda
     Type: AWS::Lambda::Permission

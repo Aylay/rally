@@ -5,6 +5,7 @@ const names = ({ resources: r }) => ({
   stateTable: r.RallyStateTable.Properties.TableName,
   connectionsTable: r.ConnectionsTable.Properties.TableName,
   namesTable: r.NamesTable.Properties.TableName,
+  picksTable: r.PicksTable.Properties.TableName,
   stateFunction: r.StateFunction.Properties.FunctionName,
   rollFunction: r.RollFunction.Properties.FunctionName,
   wsFunction: r.WsFunction.Properties.FunctionName,
@@ -20,6 +21,7 @@ describe("names", () => {
       stateTable: "RallyState",
       connectionsTable: "RallyConnections",
       namesTable: "RallyNames",
+      picksTable: "RallyPicks",
       stateFunction: "rally-state",
       rollFunction: "rally-roll",
       wsFunction: "rally-ws",
@@ -33,6 +35,7 @@ describe("names", () => {
       stateTable: "RallyState-preview",
       connectionsTable: "RallyConnections-preview",
       namesTable: "RallyNames-preview",
+      picksTable: "RallyPicks-preview",
       stateFunction: "rally-state-preview",
       rollFunction: "rally-roll-preview",
       wsFunction: "rally-ws-preview",
@@ -74,6 +77,7 @@ describe("resources that must not be recreated", () => {
       StateFunction: "AWS::Serverless::Function",
       ConnectionsTable: "AWS::DynamoDB::Table",
       NamesTable: "AWS::DynamoDB::Table",
+      PicksTable: "AWS::DynamoDB::Table",
       WsFunction: "AWS::Serverless::Function",
       WebSocketApi: "AWS::ApiGatewayV2::Api",
       WsIntegration: "AWS::ApiGatewayV2::Integration",
@@ -81,6 +85,7 @@ describe("resources that must not be recreated", () => {
       DisconnectRoute: "AWS::ApiGatewayV2::Route",
       JoinRoute: "AWS::ApiGatewayV2::Route",
       PickRoute: "AWS::ApiGatewayV2::Route",
+      SyncRoute: "AWS::ApiGatewayV2::Route",
       WsStage: "AWS::ApiGatewayV2::Stage",
       WsInvokePermission: "AWS::Lambda::Permission",
     });
@@ -94,6 +99,25 @@ describe("resources that must not be recreated", () => {
     const { KeySchema, AttributeDefinitions } = template.Resources[id].Properties;
     expect(KeySchema).toEqual([{ AttributeName: key, KeyType: "HASH" }]);
     expect(AttributeDefinitions).toEqual([{ AttributeName: key, AttributeType: "S" }]);
+  });
+});
+
+test("PicksTable has an item per loop and per player", () => {
+  const { KeySchema, AttributeDefinitions } = template.Resources.PicksTable.Properties;
+  expect(KeySchema).toEqual([
+    { AttributeName: "cycleIndex", KeyType: "HASH" }, { AttributeName: "playerId", KeyType: "RANGE" },
+  ]);
+  expect(AttributeDefinitions).toEqual([
+    { AttributeName: "cycleIndex", AttributeType: "N" }, { AttributeName: "playerId", AttributeType: "S" },
+  ]);
+});
+
+test.each([
+  { id: "ConnectRoute", key: "$connect" }, { id: "DisconnectRoute", key: "$disconnect" },
+  { id: "JoinRoute", key: "join" }, { id: "PickRoute", key: "pick" }, { id: "SyncRoute", key: "sync" },
+])("$id sends $key to the WebSocket function", ({ id, key }) => {
+  expect(template.Resources[id].Properties).toEqual({
+    ApiId: { Ref: "WebSocketApi" }, RouteKey: key, Target: { "Fn::Sub": "integrations/${WsIntegration}" },
   });
 });
 
@@ -113,14 +137,16 @@ describe("capacity", () => {
     expect(units.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(25);
   });
 
-  const capacities = ({ resources }) => ["RallyStateTable", "ConnectionsTable", "NamesTable"].map((id) => {
+  const capacities = ({ resources }) => ["RallyStateTable", "ConnectionsTable", "NamesTable", "PicksTable"].map((id) => {
     const { ReadCapacityUnits, WriteCapacityUnits } = resources[id].Properties.ProvisionedThroughput;
     return [ReadCapacityUnits, WriteCapacityUnits];
   });
 
   test("is shared between the tables as planned", () => {
-    expect(capacities(production)).toEqual([[1, 1], [5, 3], [1, 3]]);
-    expect(capacities(preview)).toEqual([[1, 1], [2, 1], [1, 1]]);
+    expect(capacities(production)).toEqual([[1, 1], [5, 3], [1, 3], [6, 4]]);
+    expect(capacities(preview)).toEqual([[1, 1], [2, 1], [1, 1], [2, 2]]);
+    const total = [...capacities(production), ...capacities(preview)].reduce(([r, w], [read, write]) => [r + read, w + write]);
+    expect(total).toEqual([19, 16]);
   });
 });
 
@@ -132,7 +158,7 @@ describe("WebSocket limits", () => {
 
   test("the routes are throttled, once they exist", () => {
     const { DependsOn, Properties } = template.Resources.WsStage;
-    expect(DependsOn).toEqual(["ConnectRoute", "JoinRoute", "PickRoute"]);
+    expect(DependsOn).toEqual(["ConnectRoute", "JoinRoute", "PickRoute", "SyncRoute"]);
     expect(Properties).toEqual({
       ApiId: { Ref: "WebSocketApi" },
       StageName: "prod",
@@ -141,11 +167,12 @@ describe("WebSocket limits", () => {
         $connect: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 20 },
         join: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 20 },
         pick: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 },
+        sync: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 100 },
       },
     });
   });
 
-  test.each(["ConnectionsTable", "NamesTable"])("%s forgets its expired items", (id) => {
+  test.each(["ConnectionsTable", "NamesTable", "PicksTable"])("%s forgets its expired items", (id) => {
     expect(template.Resources[id].Properties.TimeToLiveSpecification).toEqual({ AttributeName: "expiresAt", Enabled: true });
   });
 });
@@ -206,6 +233,7 @@ describe("functions", () => {
         { "Fn::GetAtt": "ConnectionsTable.Arn" },
       ),
       allow(["dynamodb:UpdateItem"], { "Fn::GetAtt": "NamesTable.Arn" }),
+      allow(["dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Query"], { "Fn::GetAtt": "PicksTable.Arn" }),
       allow(["execute-api:ManageConnections"], {
         "Fn::Sub": "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/prod/POST/@connections/*",
       }),
@@ -218,6 +246,7 @@ describe("functions", () => {
     expect(Environment.Variables).toEqual({
       CONNECTIONS_TABLE: { Ref: "ConnectionsTable" },
       NAMES_TABLE: { Ref: "NamesTable" },
+      PICKS_TABLE: { Ref: "PicksTable" },
       STATE_TABLE: { Ref: "RallyStateTable" },
       MATCH_PK: "match#fra_aus_2019",
       ALLOWED_ORIGINS: { "Fn::Join": [",", { Ref: "AllowedOrigins" }] },

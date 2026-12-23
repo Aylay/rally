@@ -1,39 +1,22 @@
-// The rules of the room: who may connect, who owns a nickname, who receives what.
+// The rules of the room: who may connect, who owns a nickname, who receives what. The picks are
+// judged by referee.mjs.
 // No AWS here: the store, the channel, the clock and the configuration are given.
 import { createHash, randomBytes } from "node:crypto";
 import { canonicalNickname, checkNickname, deriveClock } from "../../../../packages/engine/src/index.ts";
+import { parseJoin, parsePick } from "./messages.mjs";
+import { choicesOf, judgePick, standingsMessage } from "./referee.mjs";
 
 const MINUTE = 60_000;
 const LEASE_MS = 130 * MINUTE; // 2 h 10: longer than API Gateway keeps a connection open (2 h)
 const GRACE_MS = 5 * MINUTE;   // how long a nickname is kept after its connection is gone
-const MAX_BODY_BYTES = 512;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PICKS_TTL_MS = 60 * MINUTE; // the picks are only read during their loop
+const MAX_WRITES = 10;         // picks that a player may send in a loop, changes included
 
 const reply = (statusCode) => ({ statusCode });
 
-// Logs say what happened, never who: no body, token, nickname or full error message.
+// Logs say what happened, never who: no body, token, nickname, choice or full error message.
 const logRefusal = (route, reason) => console.log(JSON.stringify({ route, reason }));
 const logError = (route, reason, error) => console.error(JSON.stringify({ route, reason, error: error?.name }));
-
-/** The message as an object, or null if it is too long or is not a JSON object. */
-function parseBody(body) {
-  if (typeof body !== "string" || Buffer.byteLength(body, "utf8") > MAX_BODY_BYTES) return null;
-  try {
-    const message = JSON.parse(body);
-    return message !== null && typeof message === "object" ? message : null;
-  } catch {
-    return null;
-  }
-}
-
-/** `{ name, token }`, or null if the message must be ignored. Clients without `v` have no token. */
-function parseJoin(body) {
-  const message = parseBody(body);
-  if (typeof message?.name !== "string") return null;
-  if (!Object.hasOwn(message, "v")) return { name: message.name, token: null };
-  if (message.v !== 2 || typeof message.token !== "string" || !UUID.test(message.token)) return null;
-  return { name: message.name, token: message.token };
-}
 
 // The token itself is never stored. Without one, the identity is random and cannot be resumed.
 const playerIdOf = (token, canonical) => token === null
@@ -50,21 +33,32 @@ const header = (headers, name) =>
 export function createRoom({ store, now, config }) {
   let anchor; // fixed once seeded, so it is read once per instance
 
-  // Items without `expiresAt` were created before it existed.
-  const isValid = (connection) => connection !== undefined && (connection.expiresAt === undefined
-    ? now() - connection.joinedAt <= LEASE_MS
-    : connection.expiresAt * 1000 > now());
-
-  const validConnections = async (options) => (await store.listConnections(options)).filter(isValid);
-
   return async function handle({ route, connectionId, headers, body }, channel) {
+    // The time of the event, read once, before anything else: a slow table must not make a pick late.
+    const at = now();
+
+    // Items without `expiresAt` were created before it existed.
+    const isValid = (connection) => connection !== undefined && (connection.expiresAt === undefined
+      ? at - connection.joinedAt <= LEASE_MS
+      : connection.expiresAt * 1000 > at);
+
+    const validConnections = async (options) => (await store.listConnections(options)).filter(isValid);
+
+    /** The position of the match at the time of the event, or null if the anchor is missing. */
+    async function getClock() {
+      anchor ??= await store.getAnchor();
+      if (anchor) return deriveClock(anchor, at);
+      logError(route, "anchor-missing");
+      return null;
+    }
+
     // ----- Departures and messages -----
 
     /** The single rule for "this connection is gone". Tells whether a player left the roster. */
     async function leave(id) {
       const connection = await store.removeConnection(id);
       if (!connection?.name) return false; // spectator, or already gone
-      await store.shortenLease(canonicalNickname(connection.name), id, now() + GRACE_MS);
+      await store.shortenLease(canonicalNickname(connection.name), id, at + GRACE_MS);
       return true;
     }
 
@@ -110,7 +104,7 @@ export function createRoom({ store, now, config }) {
         logRefusal(route, "full");
         return reply(503);
       }
-      await store.addConnection(connectionId, now(), now() + LEASE_MS);
+      await store.addConnection(connectionId, at, at + LEASE_MS);
       return reply(200);
     }
 
@@ -133,21 +127,24 @@ export function createRoom({ store, now, config }) {
       const isOtherName = (named) => canonicalNickname(named.name) !== canonical;
       if (connection.name && isOtherName(connection)) return logRefusal(route, "already-joined");
 
-      anchor ??= await store.getAnchor();
-      if (!anchor) return logError(route, "anchor-missing");
-      const joined = (displayed) => {
-        const { cycleIndex, seq } = deriveClock(anchor, now());
-        return { type: "joined", name: displayed, cycleIndex, seq, picks: {} };
-      };
-      if (connection.name) return answer(joined(connection.name));
+      const clock = await getClock();
+      if (!clock) return;
+      // Gives the player their own picks back, the open prediction included.
+      const joined = async (displayed, id) => ({
+        type: "joined", name: displayed, cycleIndex: clock.cycleIndex, seq: clock.seq,
+        picks: choicesOf(await store.getPicks(clock.cycleIndex, id)),
+      });
+      if (connection.name) return answer(await joined(connection.name, connection.playerId));
 
       const playerId = playerIdOf(request.token, canonical);
       const lease = await store.reserveName({
-        canonical, display: name, playerId, connectionId, now: now(), heldUntil: now() + LEASE_MS,
+        canonical, display: name, playerId, connectionId, now: at, heldUntil: at + LEASE_MS,
       });
       if (!lease.ok) {
         // Held by this very connection: a simultaneous join, without the same token, came first.
-        if (lease.current?.connectionId === connectionId) return answer(joined(lease.current.display));
+        if (lease.current?.connectionId === connectionId) {
+          return answer(await joined(lease.current.display, lease.current.playerId));
+        }
         logRefusal(route, "taken");
         return answer({ type: "name_taken", name });
       }
@@ -166,7 +163,7 @@ export function createRoom({ store, now, config }) {
         // so without replacing it. The lease tells which one came last. It is never shortened
         // here: it belongs to the other connection.
         if ((await store.confirmLease(canonical, connectionId)).ok) {
-          await deliver(connectionId, joined(name));
+          await deliver(connectionId, await joined(name, playerId));
           return broadcastRoster();
         }
         logRefusal(route, "replaced");
@@ -179,26 +176,62 @@ export function createRoom({ store, now, config }) {
 
       if (naming.current && !isOtherName(naming.current)) {
         // A simultaneous join of the same name came first: the lease is this connection's own.
-        await answer(joined(naming.current.name));
+        await answer(await joined(naming.current.name, naming.current.playerId));
       } else {
         // The connection closed during its join, or a simultaneous join gave it another name.
         logRefusal(route, naming.current ? "already-joined" : "closed-during-join");
-        await store.shortenLease(canonical, connectionId, now() + GRACE_MS);
+        await store.shortenLease(canonical, connectionId, at + GRACE_MS);
       }
       if (replaced) await broadcastRoster();
     }
 
-    // Pure relay: the nickname comes from the table, never from the message.
+    // Only the author ever receives a choice before the lock. The others learn who has picked.
     async function onPick() {
-      const { predictionId, choice, cycleIndex } = parseBody(body) ?? {};
-      if (typeof predictionId !== "string" || typeof choice !== "string" || typeof cycleIndex !== "number") {
-        return logRefusal(route, "malformed");
-      }
-      const connection = await store.getConnection(connectionId);
-      if (!isValid(connection) || !connection.name) return logRefusal(route, "not-joined");
+      const pick = parsePick(body);
+      if (!pick) return logRefusal(route, "malformed");
+      const { predictionId, choice, cycleIndex } = pick;
 
-      const message = { type: "pick", name: connection.name, predictionId, choice, cycleIndex };
-      if (await deliverToAll(await validConnections({ consistent: false }), message)) await sendRoster();
+      const reject = (reason, kept = null) => {
+        logRefusal(route, reason);
+        return answer({ type: "pick_rejected", predictionId, cycleIndex, reason, kept });
+      };
+
+      const connection = await store.getConnection(connectionId);
+      if (!isValid(connection)) return logRefusal(route, "unknown-connection");
+      const { name, playerId } = connection;
+      if (!playerId) return reject("not_joined");
+
+      const clock = await getClock();
+      if (!clock) return;
+      const { prediction, reason } = judgePick(pick, clock);
+      if (reason) {
+        return reject(reason, prediction && (await store.getPicks(cycleIndex, playerId))?.[predictionId]);
+      }
+
+      const written = await store.writePick({
+        cycleIndex, playerId, name, predictionId, choice, maxWrites: MAX_WRITES, expiresAt: at + PICKS_TTL_MS,
+      });
+      if (!written.ok) return reject("rate_limited", written.current?.[predictionId]);
+
+      const accepted = { type: "pick_ok", predictionId, choice, cycleIndex };
+      if (written.previous?.[predictionId] !== undefined) return answer(accepted); // a change: nothing new for the others
+
+      const senderLeft = await deliver(connectionId, accepted);
+      const picked = { type: "picked", name, predictionId, cycleIndex };
+      const playerLeft = await deliverToAll(await validConnections({ consistent: false }), picked);
+      if (senderLeft || playerLeft) await sendRoster();
+    }
+
+    // Open to spectators. Computed on demand: nothing runs between two requests.
+    async function onSync() {
+      const sender = await store.getConnection(connectionId);
+      if (!isValid(sender)) return logRefusal(route, "unknown-connection");
+      const clock = await getClock();
+      if (!clock) return;
+      const [items, connections] = await Promise.all([
+        store.listPicks(clock.cycleIndex), validConnections({ consistent: false }),
+      ]);
+      await answer(standingsMessage({ clock, items, connections, sender }));
     }
 
     async function onDisconnect() {
@@ -210,6 +243,7 @@ export function createRoom({ store, now, config }) {
         case "$connect": return await onConnect();
         case "join": await onJoin(); break;
         case "pick": await onPick(); break;
+        case "sync": await onSync(); break;
         case "$disconnect": await onDisconnect(); break;
       }
       return reply(200);
