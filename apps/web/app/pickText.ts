@@ -1,6 +1,8 @@
 // pickText.ts — what the screen says about my pick, derived from its entry.
 import type { Phase } from "@rally/engine";
 import type { PickRefusal } from "./messages";
+import type { TextId } from "./texts";
+import type { RoomView } from "./useRallyRoom";
 
 /** My pick on one prediction. On screen: `wanted` if there is one, otherwise `confirmed`. */
 export type PickEntry = {
@@ -18,17 +20,16 @@ export const choiceOf = (entry: PickEntry | undefined) => entry?.wanted ?? entry
 export type PlayMode = "visitor" | "offline" | "joined";
 
 const TEXTS = {
-  "pick-prompt": "Tap an option — picks close soon",
-  "pick-solo": "You can still change until picks close",
-  "pick-sending": "Saving your pick…",
-  "pick-unconfirmed": "Not saved yet. We'll retry if picks are still open.",
-  "pick-late": "Too late. Picks were already closed.",
-  "pick-late-kept": "Too late to change. Your earlier pick stands.",
-  "pick-limit": "Too many changes. Your last saved pick stands.",
-  "pick-failed": "That pick didn't go through. Try again.",
-  "pick-saved": "Pick saved. You can change it until picks close.",
-};
-export type PickText = keyof typeof TEXTS;
+  "pick-sending": "pick.sending",
+  "pick-unconfirmed": "pick.unconfirmed",
+  "pick-late": "pick.late",
+  "pick-late-kept": "pick.lateKept",
+  "pick-limit": "pick.limit",
+  "pick-failed": "pick.failed",
+  "pick-saved": "pick.saved",
+} as const satisfies Record<string, TextId>;
+/** "pick-prompt": nothing picked yet. "pick-solo": picked by a visitor. Their words depend on the room. */
+export type PickText = keyof typeof TEXTS | "pick-prompt" | "pick-solo";
 
 const OPEN_ONLY: PickText[] = ["pick-prompt", "pick-solo", "pick-limit", "pick-failed", "pick-saved"];
 
@@ -54,4 +55,9 @@ export function pickTextOf(entry: PickEntry, phase: Phase, mode: PlayMode): Pick
   return phase === "locked" && OPEN_ONLY.includes(text) ? null : text;
 }
 
-export const wordsOf = (text: PickText | null) => text && TEXTS[text];
+/** `hasOthers`: at least one other player is in the room. */
+export function wordsOf(text: PickText, { view, hasOthers }: { view: RoomView; hasOthers: boolean }): TextId {
+  if (text === "pick-prompt") return hasOthers && (view === "joined" || view === "form") ? "pick.open" : "pick.openAlone";
+  if (text === "pick-solo") return view === "solo-offline" || view === "local-replay" ? "pick.soloOnly" : "pick.soloVisitor";
+  return TEXTS[text];
+}

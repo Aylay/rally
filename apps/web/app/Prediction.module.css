@@ -1,0 +1,41 @@
+.panel { padding: var(--s-4) var(--gutter); background: var(--panel); color: var(--on-panel); }
+.panel :focus-visible { outline-color: var(--on-panel); box-shadow: 0 0 0 2px var(--panel); }
+
+.bar { position: absolute; inset: 0 0 auto; height: 5px; background: var(--bar); }
+.left { height: 100%; background: var(--on-panel); transition: width var(--tick) linear; }
+
+.top { display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); color: var(--ink-soft); font-size: 15px; font-weight: 600; }
+.state { color: var(--on-panel); font: 800 32px/1 var(--display); }
+.question { margin: var(--s-1) 0 var(--s-3); font-size: 32px; text-wrap: balance; }
+
+.options { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: var(--s-2); }
+.option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-1) var(--s-2);
+  min-height: 60px;
+  padding: var(--s-1);
+  border: 2px solid var(--ink-edge);
+  border-radius: 4px;
+  background: transparent;
+  font: 800 23px/1 var(--display);
+  cursor: pointer;
+}
+.option:disabled { cursor: default; color: var(--on-panel); }
+.mine { border-color: var(--on-panel); }
+.option.winner { border-color: var(--on-panel); background: var(--on-panel); color: var(--panel); }
+.choice { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 4; }
+
+.status { min-height: 21px; margin-top: var(--s-2); color: var(--ink-soft); font-size: 15px; }
+.status b { color: var(--on-panel); }
+.status.error { color: var(--error-on-panel); font-weight: 600; }
+
+@media (min-width: 900px) {
+  .panel { min-height: 236px; padding-block: var(--s-5); }
+  .top, .status { font-size: 17px; }
+  .state, .question { font-size: 38px; }
+  .option { min-height: 72px; font-size: 28px; }
+  .status { margin-top: var(--s-3); }
+}

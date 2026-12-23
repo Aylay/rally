@@ -1,0 +1,6 @@
+.line { padding: 0 var(--gutter) var(--s-3); text-align: center; color: var(--ink-2); font-size: 15px; font-weight: 600; }
+.gap { position: relative; height: 16px; margin-bottom: var(--s-2); border: 1.5px solid var(--ink); background: var(--court); }
+.gap::after { content: ""; position: absolute; inset: 0 auto 0 50%; width: 2px; margin-left: -1px; background: var(--ink); }
+.lead { position: absolute; inset-block: 0; transition: left var(--settle) var(--ease), width var(--settle) var(--ease); }
+.fra { background: var(--fra); }
+.aus { background: var(--aus); }

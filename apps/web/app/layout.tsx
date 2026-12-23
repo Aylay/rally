@@ -1,5 +1,20 @@
 import type { Metadata } from "next";
+import localFont from "next/font/local";
 import "./globals.css";
+
+// Served by the site. The fallback fonts are those of --display and --text, in globals.css.
+const display = localFont({
+  src: "./fonts/sofia-sans-extra-condensed-latin-wght-normal.woff2",
+  weight: "1 1000",
+  variable: "--font-display",
+  adjustFontFallback: false,
+});
+const text = localFont({
+  src: "./fonts/sofia-sans-latin-wght-normal.woff2",
+  weight: "1 1000",
+  variable: "--font-text",
+  adjustFontFallback: false,
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://rally.lucas-attali.me"),
@@ -29,8 +44,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="h-full antialiased">
-      <body className="min-h-full flex flex-col" suppressHydrationWarning>{children}</body>
+    <html lang="en-AU" className={`${display.variable} ${text.variable}`}>
+      <body suppressHydrationWarning>{children}</body>
     </html>
   );
   }

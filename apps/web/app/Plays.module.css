@@ -1,0 +1,26 @@
+.plays { padding: var(--s-4) var(--gutter); background: var(--court); }
+.head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-3); margin-bottom: var(--s-2); }
+.title { font-size: 24px; }
+.note { color: var(--ink-2); font-size: 14px; }
+.empty { padding-block: var(--s-3); border-top: 1px solid var(--rule); color: var(--ink-2); }
+
+.play {
+  display: grid;
+  grid-template-columns: 72px 12px minmax(0, 1fr) auto;
+  gap: var(--s-2);
+  align-items: center;
+  min-height: 36px;
+  padding-block: var(--s-1);
+  border-top: 1px solid var(--rule);
+  line-height: 1.1;
+}
+.latest { font-weight: 700; }
+.time { color: var(--ink-2); font-size: 15px; font-weight: 500; }
+.points { font: 800 22px/1 var(--display); }
+
+@media (min-width: 900px) {
+  .title { font-size: 30px; }
+}
+@media (min-width: 1200px) {
+  .plays { padding-left: var(--s-5); }
+}

@@ -1,0 +1,6 @@
+.notice { background: var(--court); font-size: 15px; font-weight: 600; line-height: 1.2; }
+.notice:not(:empty) { padding: var(--s-2) var(--gutter); }
+
+@media (min-width: 900px) {
+  .notice { font-size: 17px; }
+}

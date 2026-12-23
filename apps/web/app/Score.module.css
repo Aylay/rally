@@ -1,0 +1,31 @@
+.score {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  min-height: var(--score);
+  padding: var(--s-3) var(--gutter);
+  border-top: 1px solid var(--rule);
+  font-family: var(--display);
+  line-height: 1;
+}
+.team:last-of-type { text-align: right; }
+.name { font-size: 25px; font-weight: 800; }
+.name > span { margin-right: var(--s-2); }
+.points { font-size: 80px; font-weight: 900; line-height: .9; }
+.clock { text-align: center; font-size: 19px; font-weight: 800; }
+.time { font-size: 32px; }
+.lead { grid-column: 1 / -1; text-align: center; font-size: 19px; font-weight: 800; }
+
+@media (min-width: 900px) {
+  .name { font-size: 34px; }
+  .points { font-size: 120px; }
+  .clock, .lead { font-size: 28px; }
+  .time { font-size: 60px; }
+}
+
+@media (min-width: 900px) and (max-height: 840px) {
+  .points { font-size: 80px; }
+  .clock, .lead { font-size: 23px; }
+  .time { font-size: 44px; }
+}

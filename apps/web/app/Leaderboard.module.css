@@ -1,0 +1,30 @@
+.board { --side: var(--gutter); padding: var(--s-4) var(--side); }
+.head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-3); margin-bottom: var(--s-2); }
+.title { font-size: 24px; }
+.note { color: var(--ink-2); font-size: 14px; }
+.stale { color: var(--error); font-weight: 600; }
+
+.row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto 32px;
+  gap: var(--s-2);
+  align-items: center;
+  min-height: 38px;
+  margin-inline: calc(-1 * var(--side));
+  padding: var(--s-1) var(--side);
+  border-top: 1px solid var(--rule);
+}
+.me { background: var(--court); }
+.rank { color: var(--ink-2); font-weight: 600; }
+.name { display: flex; align-items: center; gap: var(--s-2); font-weight: 600; line-height: 1.1; overflow-wrap: anywhere; }
+.tag { flex: none; padding: 2px 4px 1px; border: 1.5px solid var(--ink-2); border-radius: 3px; color: var(--ink-2); font: 800 15px/1 var(--display); }
+.me .tag { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+.pick { display: flex; align-items: center; gap: var(--s-1); font-size: 14px; }
+.points { text-align: right; font: 800 24px/1 var(--display); }
+
+@media (min-width: 900px) {
+  .title { font-size: 30px; }
+}
+@media (min-width: 1200px) {
+  .board { --side: var(--s-5); }
+}

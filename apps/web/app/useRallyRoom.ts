@@ -1,7 +1,7 @@
 "use client";
 // useRallyRoom — the shared room: who I am and who is there, on a single connection
 // (connection.ts). It passes the messages about the game to picks.ts and scores.ts.
-// Presence.tsx and page.tsx only display.
+// The components only display.
 //
 // - "Am I in?" has one answer: the server said `joined`. The roster never tells.
 // - A known player joins again on their own, with the same name and token, each time the
@@ -37,7 +37,7 @@ export type RoomView =
   | "waiting" | "joining" | "form";
 export type NameError = "taken" | NameRefusal;
 
-/** The single state that the banner shows. The order matters: the first that fits wins. */
+/** The single state that the page shows. The order matters: the first that fits wins. */
 function viewOf(link: Link, player: Player | null, isSynced: boolean, isLocalReplay: boolean): RoomView {
   if (isLocalReplay) return "local-replay";
   if (isSynced && !WS_URL) return "hidden";

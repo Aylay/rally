@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 import {
-  HIDDEN, SYNC, bannersSeen, checkConsoleAfterEachTest, expectNoTokenLeak, expectPicks, expectRetryAfter, expectStandings, joinAsLee,
-  openPage, openSynced, option, pick, savedPlayer, status, submitName,
+  HIDDEN, SYNC, checkConsoleAfterEachTest, expectJoined, expectNoMark, expectNoTokenLeak, expectPicks,
+  expectRetryAfter, expectStandings, invite, joinAsLee, joinButton, joiningButton, line, myRow, nameField, nameStatus,
+  notice, noticesSeen, openPage, openSynced, pick, pickStatus, savedPlayer, submitName, textsSeen,
 } from "./app";
 
 checkConsoleAfterEachTest();
@@ -10,7 +11,7 @@ const START = { loop: 1, sequence: 5 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TOKEN = "0b5f1c52-6b0e-4c0f-9a57-3f1f0f6f5d11";
 const LEE_SAVED = JSON.stringify({ name: "Lee", token: TOKEN });
-const TAKEN = "that name is taken — try another.";
+const TAKEN = "That name is taken. Try another.";
 const REPLACED = "You're now playing in another tab.";
 
 test.describe("joining", () => {
@@ -18,31 +19,31 @@ test.describe("joining", () => {
     const { room } = await openSynced(page, START);
     room.joinAnswer = "silent";
     await submitName(page, "Lee");
-    await expect(page.getByRole("button", { name: "Joining…" })).toBeDisabled();
+    await expect(joiningButton(page)).toBeDisabled();
     await expect.poll(() => room.received).toEqual([SYNC, { action: "join", v: 2, name: "Lee", token: expect.stringMatching(UUID) }]);
 
     // The roster never tells that I am in.
     room.sendRoster(["Zed", "Lee"]);
     await expectStandings(page, ["1 Chalk 0", "1 Flip 0", "1 Lee 0", "1 Rebel 0", "1 You 0", "1 Zed 0"]);
-    await expect(page.getByRole("button", { name: "Joining…" })).toBeVisible();
-    await expect(page.getByText("WATCHING")).toHaveCount(0);
+    await expect(joiningButton(page)).toBeVisible();
+    await expect(line(page)).toHaveText("Now");
     expect(await savedPlayer(page)).toBeNull();
 
     room.sendJoined("Lee");
-    await expect(page.getByText("2 WATCHING")).toBeVisible();
-    await expect(status(page)).toHaveText("");
+    await expectJoined(page);
+    await expect(notice(page)).toHaveText("");
     expect(await savedPlayer(page)).toEqual({ name: "Lee", token: room.token });
-    expect(await bannersSeen(page)).not.toContain("Getting your spot back…");
+    expect(await noticesSeen(page)).not.toContain("Getting your spot back…");
     expect(room.received).toHaveLength(2);
     expect(room.connections).toBe(1);
   });
 
   test("a roster with my name does not let a visitor in", async ({ page }) => {
     const { room } = await openSynced(page, START);
-    await page.getByPlaceholder("your name").fill("Lee");
+    await nameField(page).fill("Lee");
     room.sendRoster(["Zed", "Lee"]);
     await room.handled();
-    await expect(page.getByText("JOIN THE GAME")).toBeVisible();
+    await expect(invite(page)).toBeVisible();
     expect(room.received).toEqual([SYNC]);
   });
 
@@ -64,13 +65,13 @@ test.describe("joining", () => {
       '{"type":"standings","cycleIndex":1,"seq":5,"rows":[null],"picks":{},"picked":null}',
       '{"type":"pick","name":"Zed","predictionId":"pred_q1_leader","choice":"team_aus","cycleIndex":1}']) room.send(message);
     await room.handled();
-    await expect(page.getByText("2 WATCHING")).toBeVisible();
+    await expectJoined(page);
 
     // No valid roster follows these ones: it would hide what they did.
     room.send('{"type":"roster"}');
     room.send('{"type":"roster","players":[1]}');
     room.replace();
-    await expect(status(page)).toHaveText(REPLACED);
+    await expect(notice(page)).toHaveText(REPLACED);
     await expectStandings(page, ["1 Chalk 0", "1 Flip 0", "1 Lee 0", "1 Rebel 0", "1 You 0", "1 Zed 0"]);
     expect(room.connections).toBe(1);
   });
@@ -81,7 +82,7 @@ test.describe("joining", () => {
     expect(room.token).toMatch(UUID);
     await expectNoTokenLeak(page);
     room.replace();
-    await expect(status(page)).toHaveText(REPLACED);
+    await expect(notice(page)).toHaveText(REPLACED);
     await expectNoTokenLeak(page);
   });
 });
@@ -97,11 +98,11 @@ test.describe("nicknames", () => {
     test(`"${name}" is explained and not sent`, async ({ page }) => {
       const { room } = await openSynced(page, START);
       await submitName(page, name);
-      await expect(status(page)).toHaveText(text);
-      await expect(page.getByPlaceholder("your name")).toHaveValue(name);
-      await page.getByPlaceholder("your name").press("End");
-      await page.getByPlaceholder("your name").pressSequentially("x");
-      await expect(status(page)).toHaveText("");
+      await expect(nameStatus(page)).toHaveText(text);
+      await expect(nameField(page)).toHaveValue(name);
+      await nameField(page).press("End");
+      await nameField(page).pressSequentially("x");
+      await expect(nameStatus(page)).toHaveText("");
       await room.handled();
       expect(room.received).toEqual([SYNC]);
     });
@@ -111,7 +112,7 @@ test.describe("nicknames", () => {
     test(`"${typed}" is sent as "${sent}"`, async ({ page }) => {
       const { room } = await openSynced(page, START);
       await submitName(page, typed);
-      await expect(page.getByText("2 WATCHING")).toBeVisible();
+      await expectJoined(page);
       expect(room.joins.map((m) => m.name)).toEqual([sent]);
       expect(await savedPlayer(page)).toEqual({ name: sent, token: room.token });
     });
@@ -122,30 +123,31 @@ test.describe("nicknames", () => {
       const { room } = await openSynced(page, START);
       room.joinAnswer = { type: "name_invalid", reason };
       await submitName(page, "Lee");
-      await expect(status(page)).toHaveText(text);
-      await expect(page.getByPlaceholder("your name")).toHaveValue("Lee");
+      await expect(nameStatus(page)).toHaveText(text);
+      await expect(nameField(page)).toHaveValue("Lee");
       const { token } = room;
 
       room.joinAnswer = "joined";
       await submitName(page, "Lea");
-      await expect(page.getByText("2 WATCHING")).toBeVisible();
+      await expectJoined(page);
       expect(room.joins.map((m) => [m.name, m.token])).toEqual([["Lee", token], ["Lea", token]]);
       expect(room.connections).toBe(1);
     });
   }
 
-  test("only one text is shown under the form, the refusal first", async ({ page }) => {
+  test("only a refusal is shown under the form", async ({ page }) => {
     const { room } = await openSynced(page, START);
-    await expect(status(page)).toHaveText("");
+    await expect(nameStatus(page)).toHaveText("");
     await pick(page, "Australia");
-    await expect(status(page)).toHaveText("Playing solo. Join to get on the shared board.");
+    await expect(pickStatus(page)).toHaveText("Playing solo. Join to get on the shared board.");
+    await expect(nameStatus(page)).toHaveText(""); // said once, in the panel
     await joinAsLee(page);
-    await expect(status(page)).toHaveText("");
+    await expect(notice(page)).toHaveText("");
     room.replace();
-    await expect(status(page)).toHaveText(REPLACED);
-    await page.getByPlaceholder("your name").fill("a");
-    await page.getByRole("button", { name: "Join" }).click();
-    await expect(status(page)).toHaveText("Use 2 to 20 characters.");
+    await expect(notice(page)).toHaveText(REPLACED);
+    await expect(nameStatus(page)).toHaveText("");
+    await submitName(page, "a");
+    await expect(nameStatus(page)).toHaveText("Use 2 to 20 characters.");
   });
 });
 
@@ -154,25 +156,25 @@ test.describe("resuming", () => {
     const { room } = await openSynced(page, START);
     await joinAsLee(page);
     await page.reload();
-    await expect(page.getByText("2 WATCHING")).toBeVisible();
+    await expectJoined(page);
     expect(room.joins).toEqual([1, 2].map(() => ({ action: "join", v: 2, name: "Lee", token: room.joins[0].token })));
     expect(room.connections).toBe(2);
-    const banners = await bannersSeen(page);
+    const banners = await noticesSeen(page);
     expect(banners).toContain("Getting your spot back…");
-    expect(banners.join()).not.toContain("JOIN THE GAME");
+    expect((await textsSeen(page, "join")).join()).not.toContain("Add a nickname");
   });
 
   test("shows that the spot is on its way until the server answers", async ({ page }) => {
     const room = await openPage(page, START, { storage: LEE_SAVED, door: "stuck" });
     await expect.poll(() => room.connections).toBe(1);
-    await expect(status(page)).toHaveText("Getting your spot back…");
+    await expect(notice(page)).toHaveText("Getting your spot back…");
     room.joinAnswer = "silent";
     room.unblock("open");
     await expect.poll(() => room.joins).toEqual([{ action: "join", v: 2, name: "Lee", token: TOKEN }]);
-    await expect(status(page)).toHaveText("Getting your spot back…");
-    await expect(page.getByText("Lee (you)")).toBeVisible();
+    await expect(notice(page)).toHaveText("Getting your spot back…");
+    await expect(myRow(page, "Lee")).toBeVisible();
     room.sendJoined("Lee");
-    await expect(page.getByText("2 WATCHING")).toBeVisible();
+    await expectJoined(page);
   });
 
   for (const [title, answer, text] of [
@@ -184,15 +186,15 @@ test.describe("resuming", () => {
       await joinAsLee(page);
       room.joinAnswer = answer;
       await page.reload();
-      await expect(status(page)).toHaveText(text);
-      await expect(page.getByPlaceholder("your name")).toHaveValue("Lee");
-      await expect(page.getByPlaceholder("your name")).toBeEnabled();
+      await expect(nameStatus(page)).toHaveText(text);
+      await expect(nameField(page)).toHaveValue("Lee");
+      await expect(nameField(page)).toBeEnabled();
       expect(await savedPlayer(page)).toBeNull();
       await expectStandings(page, ["1 Chalk 0", "1 Flip 0", "1 Rebel 0", "1 You 0", "1 Zed 0"]);
 
       room.joinAnswer = "joined";
-      await page.getByRole("button", { name: "Join" }).click();
-      await expect(page.getByText("2 WATCHING")).toBeVisible();
+      await joinButton(page).click();
+      await expectJoined(page);
       expect(new Set(room.joins.map((m) => m.token)).size).toBe(1);
       expect(room.joins).toHaveLength(3);
     });
@@ -206,33 +208,33 @@ test.describe("duplicated tab", () => {
     await pick(page, "Australia");
     const { token } = room;
     room.replace();
-    await expect(status(page)).toHaveText(REPLACED);
-    await expect(page.getByPlaceholder("your name")).toHaveValue("Lee");
-    await expect(page.getByText("JOIN THE GAME")).toBeVisible();
-    await expect(option(page, "Australia")).not.toContainText("✓"); // the pick belongs to the nickname
+    await expect(notice(page)).toHaveText(REPLACED);
+    await expect(nameField(page)).toHaveValue("Lee");
+    await expect(invite(page)).toBeVisible();
+    await expectNoMark(page, "Australia"); // the pick belongs to the nickname
     await room.handled();
-    await expectPicks(page, { You: HIDDEN, Zed: "…", Chalk: "…", Flip: "…", Rebel: "…" });
+    await expectPicks(page, { You: HIDDEN, Zed: HIDDEN, Chalk: HIDDEN, Flip: HIDDEN, Rebel: HIDDEN });
     expect(await savedPlayer(page)).toBeNull();
     expect(room.closedByPage).toBe(0);
 
     await test.step("a late `joined` changes nothing", async () => {
       room.send({ type: "joined", name: "Lee", cycleIndex: 1, seq: 5, picks: {} });
       await room.handled();
-      await expect(status(page)).toHaveText(REPLACED);
+      await expect(notice(page)).toHaveText(REPLACED);
       expect(await savedPlayer(page)).toBeNull();
     });
 
     await test.step("neither does a new connection", async () => {
       await room.cutConnection();
       await expectRetryAfter(page, "socket", 2000);
-      await expect(status(page)).toHaveText(REPLACED);
+      await expect(notice(page)).toHaveText(REPLACED);
       await room.handled();
       expect(room.joins).toHaveLength(1);
       expect(room.connections).toBe(2);
     });
 
-    await page.getByRole("button", { name: "Join" }).click();
-    await expect(page.getByText("2 WATCHING")).toBeVisible();
+    await joinButton(page).click();
+    await expectJoined(page);
     expect(room.joins).toEqual([1, 2].map(() => ({ action: "join", v: 2, name: "Lee", token })));
     expect(await savedPlayer(page)).toEqual({ name: "Lee", token });
   });
@@ -241,10 +243,10 @@ test.describe("duplicated tab", () => {
     const { room } = await openSynced(page, START);
     room.joinAnswer = { type: "replaced" };
     await submitName(page, "Lee");
-    await expect(status(page)).toHaveText(REPLACED);
+    await expect(notice(page)).toHaveText(REPLACED);
     room.send({ type: "joined", name: "Lee", cycleIndex: 1, seq: 5, picks: {} });
     await room.handled();
-    await expect(status(page)).toHaveText(REPLACED);
+    await expect(notice(page)).toHaveText(REPLACED);
     await page.clock.runFor(20_000); // no answer is awaited any more
     expect(room.connections).toBe(1);
   });
@@ -256,17 +258,17 @@ test.describe("storage", () => {
     await joinAsLee(page);
     await room.cutConnection();
     await expectRetryAfter(page, "socket", 2000);
-    await expect(page.getByText("2 WATCHING")).toBeVisible();
+    await expectJoined(page);
     expect(new Set(room.joins.map((m) => m.token)).size).toBe(1);
     room.replace();
-    await expect(status(page)).toHaveText(REPLACED);
+    await expect(notice(page)).toHaveText(REPLACED);
   });
 
   for (const entry of ["{", "null", "3", '"Lee"', "[]", '{"name":"Lee"}', '{"name":"Lee","token":"1234"}',
     `{"name":"Chalk","token":"${TOKEN}"}`, `{"name":3,"token":"${TOKEN}"}`]) {
     test(`ignores the entry ${entry}`, async ({ page }) => {
       const { room } = await openSynced(page, START, { storage: entry });
-      await expect(page.getByPlaceholder("your name")).toHaveValue("");
+      await expect(nameField(page)).toHaveValue("");
       await room.handled();
       expect(room.received).toEqual([SYNC]);
       await joinAsLee(page);
