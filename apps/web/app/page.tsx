@@ -3,15 +3,14 @@ import Presence from "./Presence";
 import useMatchClock, { TICK_MS } from "./useMatchClock";
 import useRallyRoom from "./useRallyRoom";
 
-import { useState } from "react";
-import { SEED_EVENTS, PREDICTIONS, deriveState, lifecycle, resolve, computeStandings, BOTS, botPick } from "@rally/engine";
+import { PICKED, WIN_POINTS, boardOf, chipOf, isMine } from "./board";
+import { choiceOf, pickTextOf, wordsOf } from "./pickText";
+import { SEED_EVENTS, PREDICTIONS, deriveState, lifecycle, resolve } from "@rally/engine";
 import type { Phase, PredictionId } from "@rally/engine";
 
 // Points by event type — DISPLAY only (the +2/+3 badge of the feed). The score itself
 // comes from the engine.
 const PTS: Record<string, number> = { shot_2pts: 2, shot_3pts: 3, free_throw: 1 };
-
-const WIN_POINTS = 10;
 
 const C = { bg: "#0a0d12", panel: "#10151d", line: "#202a38", ink: "#f1efe9", muted: "#828c9c",
             fra: "#3b74ff", aus: "#f5c518", live: "#ff5640", win: "#34e29a" };
@@ -33,70 +32,23 @@ const dotColorOf = (id: string) => (isTeam(id) ? colorOf(id) : colorOf(PLAYER_TE
 // The bots live in the engine (@rally/engine): deterministic, seeded by (loop, prediction, bot).
 
 // Text of each prediction. The predictions themselves, their windows and their phases come from the engine.
-// The lock (lockAtSequence) is checked on the client only, not by the server.
+// The server judges each pick; the page only closes the options when the lock comes.
 const QUESTIONS: Record<PredictionId, string> = {
   pred_q1_leader: "Who leads at the end of Q1?",
   pred_h1_topscorer: "Top scorer in the first half?",
   pred_bronze: "Who wins the bronze medal?",
 };
 
-type Result = { winners: string[]; correct: boolean; hadPick: boolean };
-
 export default function Home() {
   const { seq, cycle, paused, synced, isLocalReplay } = useMatchClock();
-  const [picks, setPicks] = useState<Record<string, string>>({});
-  const [results, setResults] = useState<Record<string, Result>>({});
-  const [points, setPoints] = useState(0);
-  const [done, setDone] = useState<Record<string, boolean>>({});
-  const [roundCycle, setRoundCycle] = useState(cycle); // loop that `picks` and `results` belong to
-  const [wasSynced, setWasSynced] = useState(synced);
 
-  // THE shared room: identity, presence + relay of picks, a single connection for everything.
-  // canAcceptPick is the lock rule, checked on the client:
-  // a pick received from lockAtSequence on is ignored.
-  const room = useRallyRoom({
-    cycle, isSynced: synced, isLocalReplay,
-    canAcceptPick: (pid) => {
-      const p = PREDICTIONS.find((x) => x.id === pid);
-      return !!p && lifecycle(p, seq) === "open";
-    },
-  });
+  // THE shared room: identity, presence, picks and scores, a single connection for everything.
+  const room = useRallyRoom({ cycle, seq, isSynced: synced, isLocalReplay });
+  const { me, scores } = room;
 
-  // State is adjusted during render, not in an effect: React re-renders before painting.
-  // Local replay → shared clock: start from scratch, even if the loop has the same number.
-  // New loop: clear my picks and results (`done` is keyed by loop, no need to clear it).
-  // Otherwise settle my PERSONAL result (card + PTS counter), once per prediction and per loop.
-  // Next values are computed from the rendered state, so a repeated render cannot score twice.
-  if (wasSynced !== synced) {
-    setWasSynced(synced);
-    setRoundCycle(cycle);
-    setPicks({});
-    setResults({});
-    setPoints(0);
-    setDone({});
-  } else if (roundCycle !== cycle) {
-    setRoundCycle(cycle);
-    setPicks({});
-    setResults({});
-  } else {
-    const due = PREDICTIONS.filter((p) => lifecycle(p, seq) === "resolved" && !done[`${cycle}:res:${p.id}`]);
-    if (due.length > 0) {
-      const nextResults = { ...results };
-      const nextDone = { ...done };
-      let nextPoints = points;
-      for (const p of due) {
-        const winners = resolve(p, deriveState(SEED_EVENTS, p.resolveAtSequence));
-        const mine = picks[p.id] ?? null;
-        const correct = mine != null && winners.includes(mine);
-        nextResults[p.id] = { winners, correct, hadPick: mine != null };
-        nextDone[`${cycle}:res:${p.id}`] = true;
-        if (correct) nextPoints += WIN_POINTS;
-      }
-      setResults(nextResults);
-      setDone(nextDone);
-      setPoints(nextPoints);
-    }
-  }
+  // The choices on screen: confirmed by the server or not yet.
+  const choices: Record<string, string> = {};
+  for (const [id, entry] of room.picks) { const choice = choiceOf(entry); if (choice) choices[id] = choice; }
 
   const view = deriveState(SEED_EVENTS, seq);
   const score = { team_fra: view.scoreByTeam.team_fra ?? 0, team_aus: view.scoreByTeam.team_aus ?? 0 };
@@ -112,37 +64,19 @@ export default function Home() {
   const lastResolved = [...PREDICTIONS].reverse().find((p) => lifecycle(p, seq) === "resolved");
   const active = inFlight ?? lastResolved ?? null;
   const phase: Phase = active ? lifecycle(active, seq) : "hidden";
-  const aPick = active ? picks[active.id] ?? null : null;
-  const aRes = active ? results[active.id] ?? null : null;
+  const aPick = active ? choices[active.id] ?? null : null;
+  const aText = active ? pickTextOf(room.picks.get(active.id) ?? {}, phase, room.mode) : null;
+  const winners = active && phase === "resolved" ? resolve(active, deriveState(SEED_EVENTS, active.resolveAtSequence)) : [];
+  const isCorrect = aPick !== null && winners.includes(aPick);
   const aIndex = active ? PREDICTIONS.indexOf(active) + 1 : 0;
   const secsToLock = active ? Math.max(0, Math.ceil((active.lockAtSequence - seq) * TICK_MS / 1000)) : 0;
   const lockFraction = active ? Math.max(0, Math.min(1, (active.lockAtSequence - seq) / (active.lockAtSequence - active.openAtSequence))) : 0;
 
-  // Leaderboard OF THE LOOP — the engine's SHARED fold. Inputs: the loop, the human picks
-  // (mine, local + those received from the relay) and the fixed event stream. Bots and correct
-  // answers are derived inside → same inputs, same leaderboard on every client.
-  const myName = room.me ?? "You";
-  const humanPicks: Record<string, Record<string, string>> = { ...room.remotePicks };
-  for (const n of room.roster) humanPicks[n] = humanPicks[n] ?? {};   // present → listed, even with 0 points
-  humanPicks[myName] = { ...humanPicks[myName], ...picks };           // my picks, immediate (the echo of the relay has no effect)
-  const standings = computeStandings({ cycleIndex: cycle, seq, events: SEED_EVENTS, predictions: PREDICTIONS, humanPicks, pointsPerHit: WIN_POINTS });
-
-  // Pick shown next to each player for the active prediction: MINE is visible right away;
-  // those of the OTHERS (humans AND bots) are revealed at the lock, to prevent copying.
-  const revealed = phase === "locked" || phase === "resolved";
-  const aTallyLock = active && revealed
-    ? (active.resolveOn === "player" ? deriveState(SEED_EVENTS, active.lockAtSequence).pointsByPlayer
-                                     : deriveState(SEED_EVENTS, active.lockAtSequence).scoreByTeam)
-    : null;
-  const chipFor = (s: { id: string; name: string; isBot: boolean }): string | null => {
-    if (!active) return null;
-    if (s.isBot) {
-      const bot = BOTS.find((b) => b.id === s.id);
-      return revealed && bot && aTallyLock ? botPick(cycle, active.id, bot, active.options, aTallyLock) : null;
-    }
-    if (s.name === myName) return aPick;
-    return revealed ? room.remotePicks[s.name]?.[active.id] ?? null : null;
-  };
+  // Leaderboard OF THE LOOP: the rows of the server as soon as a player has answered. My points are those of my row.
+  const board = { cycle, seq, scores, roster: room.roster, me, choices };
+  const standings = boardOf(board);
+  const points = standings.find((row) => isMine(row, me))?.points ?? 0;
+  const scoresText = !room.isOpen ? "" : scores.isUpdating ? "Updating scores…" : scores.isStale ? "Scores may be out of date." : "";
 
   return (
     <main style={{ background: `radial-gradient(130% 90% at 50% -15%, #18263b 0%, transparent 55%), ${C.bg}`,
@@ -174,7 +108,7 @@ export default function Home() {
         </header>
 
         <Presence view={room.view} roster={room.roster} name={room.name} setName={room.setName} nameError={room.nameError}
-                  isReplaced={room.isReplaced} hasPick={Object.keys(picks).length > 0} me={room.me} join={room.join} />
+                  isReplaced={room.isReplaced} hasPick={Object.keys(choices).length > 0} me={me} join={room.join} />
 
         <section style={{ background: C.panel, border: `1px solid ${C.line}`, borderRadius: 16, padding: "26px 28px 30px" }}>
           <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 14 }}>
@@ -212,15 +146,17 @@ export default function Home() {
           </div>
         </section>
 
-        {/* SHARED leaderboard: you + connected players + CPU bots, derived the same way everywhere */}
+        {/* SHARED leaderboard: you + the players + CPU bots */}
         <section style={{ marginTop: 22 }}>
           <div className="mono" style={{ fontSize: 11, letterSpacing: "0.22em", color: C.muted, marginBottom: 10, display: "flex", justifyContent: "space-between" }}>
             <span>STANDINGS · THIS LOOP</span><span style={{ opacity: 0.7 }}>🤖 = CPU</span>
           </div>
+          {/* Always rendered, so that a change is announced. Empty, it leaves the layout untouched. */}
+          <div role="status" style={{ position: scoresText ? "static" : "absolute", fontSize: 12, color: C.muted, marginBottom: 10 }}>{scoresText}</div>
           <div style={{ background: C.panel, border: `1px solid ${C.line}`, borderRadius: 12, overflow: "hidden" }}>
             {standings.map((s, idx) => {
-              const isYou = !s.isBot && s.name === myName;
-              const chip = chipFor(s);
+              const isYou = isMine(s, me);
+              const chip = active && chipOf(s, active, board);
               return (
                 <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 14px",
                                          background: isYou ? "#141d2b" : "transparent", borderTop: idx === 0 ? "none" : `1px solid ${C.line}` }}>
@@ -229,7 +165,8 @@ export default function Home() {
                   <span style={{ flex: 1, fontWeight: isYou ? 700 : 600, fontSize: 14, color: isYou ? C.ink : "#c3c9d4" }}>
                     {s.isBot ? `CPU · ${s.name}` : s.name}{isYou && s.name !== "You" && <span style={{ color: C.muted, fontWeight: 500 }}> (you)</span>}
                   </span>
-                  {chip
+                  {chip === PICKED ? <span className="mono" style={{ fontSize: 11, color: C.muted }}>{chip}</span>
+                    : chip
                     ? <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
                         <span style={{ width: 8, height: 8, borderRadius: 2, background: dotColorOf(chip) }} />
                         <span className="mono" style={{ fontSize: 11, color: C.muted }}>{shortOf(chip)}</span>
@@ -274,7 +211,7 @@ export default function Home() {
 
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span className="mono" style={{ fontSize: 11, letterSpacing: "0.22em", color: phase === "resolved" ? (aRes?.correct ? C.win : C.live) : phase === "locked" ? C.muted : C.live }}>
+              <span className="mono" style={{ fontSize: 11, letterSpacing: "0.22em", color: phase === "resolved" ? (isCorrect ? C.win : C.live) : phase === "locked" ? C.muted : C.live }}>
                 {phase === "resolved" ? "RESULT" : "PREDICTION"}
               </span>
               <span className="mono" style={{ fontSize: 10, letterSpacing: "0.12em", color: C.muted, opacity: 0.7 }}>{aIndex}/{PREDICTIONS.length}</span>
@@ -289,17 +226,14 @@ export default function Home() {
           <div style={{ display: "flex", gap: 10 }}>
             {active?.options.map((opt) => {
               const isPick = aPick === opt;
-              const isWinner = aRes?.winners?.includes(opt) ?? false;
+              const isWinner = winners.includes(opt);
               let border = C.line, bg = "transparent", col = C.muted, tag: string | null = null;
               if (phase === "open") { if (isPick) { border = dotColorOf(opt); bg = dotColorOf(opt) + "22"; col = C.ink; } }
               else if (phase === "locked") { if (isPick) { border = dotColorOf(opt); bg = dotColorOf(opt) + "14"; col = C.ink; tag = "YOUR PICK"; } }
               else { if (isWinner) { border = C.win; col = C.ink; tag = "WINNER"; } else if (isPick) { border = C.live; col = C.muted; }
                      if (isPick && !isWinner) tag = "YOUR PICK"; if (isPick && isWinner) tag = "YOUR PICK ✓"; }
               return (
-                <button key={opt} onClick={() => { if (phase !== "open" || !active) return;
-                    setPicks((prev) => ({ ...prev, [active.id]: opt }));  // local, immediate
-                    room.sendPick(active.id, opt);                        // relay to the others (no-op without a socket)
-                  }} disabled={phase !== "open"}
+                <button key={opt} onClick={() => room.click(active.id, opt)} disabled={phase !== "open"}
                   style={{ flex: 1, padding: "13px 14px", borderRadius: 12, border: `1.5px solid ${border}`, background: bg, color: col,
                            fontFamily: "inherit", fontWeight: 700, fontSize: 14, cursor: phase === "open" ? "pointer" : "default",
                            transition: "all .2s", display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
@@ -313,12 +247,11 @@ export default function Home() {
             })}
           </div>
 
-          <div className="mono" style={{ marginTop: 12, fontSize: 11.5, letterSpacing: "0.04em", color: C.muted, textAlign: "center" }}>
-            {phase === "open" && (aPick ? "You can still change until picks close" : "Tap an option — picks close soon")}
-            {phase === "locked" && (aPick ? <span>Locked: {labelOf(aPick)} — waiting for the result…</span> : "Picks closed — no pick this round")}
-            {phase === "resolved" && (aRes?.correct ? <span style={{ color: C.win }}>Nailed it · +{WIN_POINTS} pts</span>
-              : aRes?.hadPick ? <span>Missed — {(aRes?.winners ?? []).map(labelOf).join(" & ")}</span>
-              : <span>No pick — {(aRes?.winners ?? []).map(labelOf).join(" & ")}</span>)}
+          <div role="status" className="mono" style={{ marginTop: 12, fontSize: 11.5, letterSpacing: "0.04em", color: C.muted, textAlign: "center" }}>
+            {wordsOf(aText)}
+            {phase === "locked" && !aText && (aPick ? <span>Locked: {labelOf(aPick)} — waiting for the result…</span> : "Picks closed — no pick this round")}
+            {phase === "resolved" && (isCorrect ? <span style={{ color: C.win }}>Nailed it · +{WIN_POINTS} pts</span>
+              : <span>{aPick ? "Missed" : "No pick"} — {winners.map(labelOf).join(" & ")}</span>)}
           </div>
         </div>
       </div>

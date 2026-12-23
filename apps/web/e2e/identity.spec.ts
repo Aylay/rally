@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
-  bannersSeen, checkConsoleAfterEachTest, expectNoTokenLeak, expectPicks, expectRetryAfter, expectStandings, joinAsLee,
+  HIDDEN, SYNC, bannersSeen, checkConsoleAfterEachTest, expectNoTokenLeak, expectPicks, expectRetryAfter, expectStandings, joinAsLee,
   openPage, openSynced, option, pick, savedPlayer, status, submitName,
 } from "./app";
 
@@ -19,7 +19,7 @@ test.describe("joining", () => {
     room.joinAnswer = "silent";
     await submitName(page, "Lee");
     await expect(page.getByRole("button", { name: "Joining…" })).toBeDisabled();
-    await expect.poll(() => room.received).toEqual([{ action: "join", v: 2, name: "Lee", token: expect.stringMatching(UUID) }]);
+    await expect.poll(() => room.received).toEqual([SYNC, { action: "join", v: 2, name: "Lee", token: expect.stringMatching(UUID) }]);
 
     // The roster never tells that I am in.
     room.sendRoster(["Zed", "Lee"]);
@@ -33,7 +33,7 @@ test.describe("joining", () => {
     await expect(status(page)).toHaveText("");
     expect(await savedPlayer(page)).toEqual({ name: "Lee", token: room.token });
     expect(await bannersSeen(page)).not.toContain("Getting your spot back…");
-    expect(room.received).toHaveLength(1);
+    expect(room.received).toHaveLength(2);
     expect(room.connections).toBe(1);
   });
 
@@ -43,7 +43,7 @@ test.describe("joining", () => {
     room.sendRoster(["Zed", "Lee"]);
     await room.handled();
     await expect(page.getByText("JOIN THE GAME")).toBeVisible();
-    expect(room.received).toEqual([]);
+    expect(room.received).toEqual([SYNC]);
   });
 
   test("shows the name given by the server", async ({ page }) => {
@@ -59,7 +59,10 @@ test.describe("joining", () => {
   test("ignores unreadable and unknown messages", async ({ page }) => {
     const { room } = await openSynced(page, START);
     await joinAsLee(page);
-    for (const message of ["{", "null", "3", "[]", '{"type":"party"}', '{"type":"joined"}', '{"type":"pick"}']) room.send(message);
+    for (const message of ["{", "null", "3", "[]", '{"type":"party"}', '{"type":"joined"}',
+      '{"type":"pick_ok"}', '{"type":"pick_rejected"}', '{"type":"picked"}', '{"type":"standings"}',
+      '{"type":"standings","cycleIndex":1,"seq":5,"rows":[null],"picks":{},"picked":null}',
+      '{"type":"pick","name":"Zed","predictionId":"pred_q1_leader","choice":"team_aus","cycleIndex":1}']) room.send(message);
     await room.handled();
     await expect(page.getByText("2 WATCHING")).toBeVisible();
 
@@ -100,7 +103,7 @@ test.describe("nicknames", () => {
       await page.getByPlaceholder("your name").pressSequentially("x");
       await expect(status(page)).toHaveText("");
       await room.handled();
-      expect(room.received).toEqual([]);
+      expect(room.received).toEqual([SYNC]);
     });
   }
 
@@ -206,9 +209,9 @@ test.describe("duplicated tab", () => {
     await expect(status(page)).toHaveText(REPLACED);
     await expect(page.getByPlaceholder("your name")).toHaveValue("Lee");
     await expect(page.getByText("JOIN THE GAME")).toBeVisible();
-    await expect(option(page, "Australia")).toContainText("✓");
+    await expect(option(page, "Australia")).not.toContainText("✓"); // the pick belongs to the nickname
     await room.handled();
-    await expectPicks(page, { You: "AUS", Lee: "…", Zed: "…", Chalk: "…", Flip: "…", Rebel: "…" });
+    await expectPicks(page, { You: HIDDEN, Zed: "…", Chalk: "…", Flip: "…", Rebel: "…" });
     expect(await savedPlayer(page)).toBeNull();
     expect(room.closedByPage).toBe(0);
 
@@ -265,7 +268,7 @@ test.describe("storage", () => {
       const { room } = await openSynced(page, START, { storage: entry });
       await expect(page.getByPlaceholder("your name")).toHaveValue("");
       await room.handled();
-      expect(room.received).toEqual([]);
+      expect(room.received).toEqual([SYNC]);
       await joinAsLee(page);
       expect(await savedPlayer(page)).toEqual({ name: "Lee", token: room.token });
       expect(room.token).not.toBe(TOKEN);

@@ -1,7 +1,10 @@
 // Screenshots for review, written to tmp/captures/ at the root of the repository. Never committed.
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { checkConsoleAfterEachTest, joinAsLee, openLocal, openPage, openSynced, pick, status, submitName } from "./app";
+import {
+  checkConsoleAfterEachTest, expectPicks, joinAsLee, openLocal, openPage, openSynced, option, pick, pickStatus, scoresStatus, standings, status, submitName,
+  untilArmed,
+} from "./app";
 
 checkConsoleAfterEachTest();
 
@@ -27,6 +30,30 @@ async function refuseName(page: Page, name: string, message: string) {
   await openSynced(page, EARLY, FONTS);
   await submitName(page, name);
   await expect(status(page)).toHaveText(message);
+}
+
+/** Lee has France saved, or nothing, then clicks on Australia: the server refuses. */
+async function refusePick(page: Page, reason: string, kept: string | null, message: string) {
+  const { room } = await openSynced(page, { loop: 1, sequence: 5 }, FONTS);
+  await joinAsLee(page);
+  if (kept) await pick(page, "France");
+  room.pickAnswer = "silent";
+  await option(page, "Australia").click();
+  await expect.poll(() => room.picks.length).toBe(kept ? 2 : 1);
+  room.refuse(reason, kept);
+  await expect(pickStatus(page)).toHaveText(message);
+}
+
+/** The first question resolves, and the server does not answer the request for the scores. */
+async function openSilentSync(page: Page, message: string, silence: number) {
+  const { room, jumpTo, run } = await openSynced(page, { loop: 1, sequence: 5 }, FONTS);
+  await joinAsLee(page);
+  await pick(page, "Australia");
+  await expect(pickStatus(page)).toHaveText("Pick saved. You can change it until picks close.");
+  room.syncAnswer = "silent";
+  await untilArmed(page, 400, () => jumpTo({ loop: 1, sequence: 16 }));
+  await run(400 + silence);
+  await expect(scoresStatus(page)).toHaveText(message);
 }
 
 const STATES: Record<string, (page: Page) => Promise<unknown>> = {
@@ -79,10 +106,49 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
     await submitName(page, "Zed");
     await expect(page.getByText("that name is taken — try another.")).toBeVisible();
   },
-  "pick-open": async (page) => {
+  "pick-saved": async (page) => {
     await openSynced(page, { loop: 1, sequence: 5 }, FONTS);
     await joinAsLee(page);
     await pick(page, "Australia");
+    await expect(pickStatus(page)).toHaveText("Pick saved. You can change it until picks close.");
+  },
+  "pick-sending": async (page) => {
+    const { room, run } = await openSynced(page, { loop: 1, sequence: 5 }, FONTS);
+    await joinAsLee(page);
+    room.pickAnswer = "silent";
+    await pick(page, "Australia");
+    await run(400);
+    await expect(pickStatus(page)).toHaveText("Saving your pick…");
+  },
+  "pick-unconfirmed": async (page) => {
+    const { room } = await openSynced(page, { loop: 1, sequence: 5 }, FONTS);
+    await joinAsLee(page);
+    await room.cutConnection();
+    await expect(status(page)).toHaveText("Connection lost. Reconnecting…");
+    await pick(page, "Australia");
+    await expect(pickStatus(page)).toHaveText("Not saved yet. We'll retry if picks are still open.");
+  },
+  "pick-late": (page) => refusePick(page, "locked", null, "Too late. Picks were already closed."),
+  "pick-late-kept": (page) => refusePick(page, "locked", "team_fra", "Too late to change. Your earlier pick stands."),
+  "pick-limit": (page) => refusePick(page, "rate_limited", "team_fra", "Too many changes. Your last saved pick stands."),
+  "pick-failed": (page) => refusePick(page, "not_open", null, "That pick didn't go through. Try again."),
+  "scores-updating": (page) => openSilentSync(page, "Updating scores…", 400),
+  "scores-stale": (page) => openSilentSync(page, "Scores may be out of date.", 12_000),
+  "others-picked": async (page) => {
+    const { room } = await openSynced(page, { loop: 1, sequence: 5 }, FONTS);
+    await joinAsLee(page);
+    room.sendPicked("Zed", "pred_q1_leader");
+    await expectPicks(page, { Lee: "…", Zed: "Picked", Chalk: "…", Flip: "…", Rebel: "…" });
+    await page.evaluate(() => scrollTo(0, 300)); // on a phone, the card hides the last rows
+  },
+  "others-revealed": async (page) => {
+    const { room, jumpTo } = await openSynced(page, { loop: 1, sequence: 5 }, FONTS);
+    await joinAsLee(page);
+    await jumpTo({ loop: 1, sequence: 12 });
+    room.send(standings({ loop: 1, sequence: 12 }, ["1 Chalk 0", "1 Flip 0", "1 Rebel 0", "1 Zed 0"],
+      { picks: { Zed: { pred_q1_leader: "team_aus" } } }));
+    await expectPicks(page, { Lee: "…", Zed: "AUS", Chalk: "FRA", Flip: "FRA", Rebel: "AUS" });
+    await page.evaluate(() => scrollTo(0, 300)); // on a phone, the card hides the last rows
   },
   "pick-locked": async (page) => {
     const { jumpTo } = await openSynced(page, { loop: 1, sequence: 5 }, FONTS);
@@ -111,6 +177,9 @@ for (const viewport of SIZES) {
           ["Archivo", "IBM Plex Mono"].every((family) =>
             [...document.fonts].some((f) => f.family.replaceAll('"', "") === family && f.status === "loaded"))
           && document.fonts.status === "loaded");
+        // No text goes past the edge of its element, nor of the screen.
+        expect(await page.locator("[role=status]").evaluateAll((texts) =>
+          texts.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > innerWidth).length)).toBe(0);
         await page.screenshot({ path: path.join(OUTPUT, `${state}-${viewport.width}.png`), animations: "disabled" });
       });
     }

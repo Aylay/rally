@@ -1,6 +1,7 @@
 "use client";
-// useRallyRoom — the shared room: who I am, who is there, and the relay of picks, on a single
-// connection (connection.ts). Presence.tsx only displays; page.tsx consumes the picks.
+// useRallyRoom — the shared room: who I am and who is there, on a single connection
+// (connection.ts). It passes the messages about the game to picks.ts and scores.ts.
+// Presence.tsx and page.tsx only display.
 //
 // - "Am I in?" has one answer: the server said `joined`. The roster never tells.
 // - A known player joins again on their own, with the same name and token, each time the
@@ -9,6 +10,9 @@ import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } fro
 import { checkNickname } from "@rally/engine";
 import { createConnection, type Connection } from "./connection";
 import { parseServerMessage, type NameRefusal } from "./messages";
+import { createPicks } from "./picks";
+import type { PlayMode } from "./pickText";
+import { blankScores, createScores } from "./scores";
 import { forgetPlayer, playerAtLoad, savePlayer } from "./playerStorage";
 
 const WS_URL = process.env.NEXT_PUBLIC_RALLY_WS_URL;
@@ -26,6 +30,7 @@ type Player = {
 
 const resumed = (name: string): Player => ({ name, isConfirmed: true, stage: "rejoining" });
 const neverChanges = () => () => {};
+const NO_ENTRIES: ReturnType<ReturnType<typeof createPicks>["get"]>["entries"] = new Map();
 
 export type RoomView =
   | "local-replay" | "hidden" | "joined" | "rejoining" | "reconnecting" | "solo-offline"
@@ -42,12 +47,12 @@ function viewOf(link: Link, player: Player | null, isSynced: boolean, isLocalRep
 }
 
 export default function useRallyRoom(opts: {
-  cycle: number;                                    // current loop: tags outgoing picks, filters incoming ones
-  canAcceptPick: (predictionId: string) => boolean; // lock rule, checked on the client
-  isSynced: boolean;                                // the anchor is there: the connection may open
+  cycle: number; // current loop: a message about another one is ignored
+  seq: number;
+  isSynced: boolean; // the anchor is there: the connection may open
   isLocalReplay: boolean;
 }) {
-  const { isSynced, isLocalReplay } = opts;
+  const { cycle, seq, isSynced, isLocalReplay } = opts;
   const [link, setLink] = useState<Link>("connecting");
   // The player saved by this tab, unknown to the server render. It counts until something changes.
   const saved = useSyncExternalStore(neverChanges, playerAtLoad, () => null);
@@ -58,24 +63,17 @@ export default function useRallyRoom(opts: {
   const name = input ?? saved?.name ?? "";
   const [nameError, setNameError] = useState<NameError | null>(null);
   const [isReplaced, setIsReplaced] = useState(false);
-  // nickname → { predictionId → choice } — current loop ONLY (cleared when it changes)
-  const [remotePicks, setRemotePicks] = useState<Record<string, Record<string, string>>>({});
+
+  // The picks and the scores of another round are never shown, not even while the new one starts.
+  const round = `${isSynced ? "shared" : "local"}:${cycle}`;
+  const [picks] = useState(createPicks);
+  const [scores] = useState(createScores);
+  const picksState = useSyncExternalStore(picks.subscribe, picks.get, picks.get);
+  const scoresState = useSyncExternalStore(scores.subscribe, scores.get, scores.get);
 
   const connectionRef = useRef<Connection | null>(null);
   const playerRef = useRef<Player | null>(null); // the same player, for the callbacks of the connection
   const tokenRef = useRef<string | null>(null);  // never displayed, never logged
-
-  // New loop: picks from the previous one no longer count. Adjusted during render, before paint.
-  const [picksCycle, setPicksCycle] = useState(opts.cycle);
-  if (picksCycle !== opts.cycle) {
-    setPicksCycle(opts.cycle);
-    setRemotePicks({});
-  }
-
-  // Effect event: the socket callbacks ALWAYS see the current loop and lock rule,
-  // without making them dependencies that would reopen the connection.
-  const shouldAcceptPick = useEffectEvent((cycleIndex: number, predictionId: string) =>
-    cycleIndex === opts.cycle && opts.canAcceptPick(predictionId));
 
   function changePlayer(next: Player | null) {
     playerRef.current = next;
@@ -92,23 +90,33 @@ export default function useRallyRoom(opts: {
     setLink("open");
     if (playerRef.current) sendJoin({ ...playerRef.current, stage: "rejoining" });
     else connectionRef.current?.settle();
+    scores.opened();
   });
 
   const onLost = useEffectEvent((isExhausted: boolean) => {
+    picks.left();
+    scores.closed();
     setLink(isExhausted ? "down" : "retrying");
     if (playerRef.current) changePlayer({ ...playerRef.current, stage: "rejoining" });
     if (playerRef.current && !isExhausted) return;
     setRoster([]); // solo: only me and the bots are left on the leaderboard
-    setRemotePicks({});
+    scores.forget();
   });
 
   const onAsleep = useEffectEvent(() => {
+    picks.left();
+    scores.closed();
     setLink((previous) => (previous === "open" ? "connecting" : previous));
     if (playerRef.current) changePlayer({ ...playerRef.current, stage: "rejoining" });
   });
 
-  /** Back to visitor, on the same connection. The token stays, for the next click on "Join". */
+  /**
+   * Back to visitor, on the same connection. The token stays, for the next click on "Join".
+   * The picks belong to the nickname that is lost. Someone who never had one keeps theirs.
+   */
   function leave() {
+    picks.left();
+    if (playerRef.current?.isConfirmed) picks.clear();
     connectionRef.current?.settle();
     forgetPlayer();
     changePlayer(null);
@@ -122,13 +130,17 @@ export default function useRallyRoom(opts: {
       case "roster":
         setRoster(message.players);
         break;
-      case "joined":
+      case "joined": {
         if (!isJoinAwaited || !tokenRef.current) return; // late answer: another tab has taken the place since
+        const saved = message.cycleIndex === cycle ? message.picks : {};
         connectionRef.current?.settle();
         savePlayer({ name: message.name, token: tokenRef.current });
         changePlayer({ name: message.name, isConfirmed: true, stage: "joined" });
         setInput(message.name);
+        picks.joined(saved, current.isConfirmed);
+        scores.joined(message.name, Object.keys(saved).length > 0);
         break;
+      }
       case "name_taken":
       case "name_invalid":
         if (!isJoinAwaited) return;
@@ -141,14 +153,19 @@ export default function useRallyRoom(opts: {
         setInput(current.name);
         setIsReplaced(true);
         break;
-      case "pick": {
-        // Filters on RECEPTION, on the client: other loop or after the lock → ignored
-        const { name: author, predictionId, choice, cycleIndex } = message;
-        if (!shouldAcceptPick(cycleIndex, predictionId)) return;
-        setRemotePicks((previous) => ({ ...previous, [author]: { ...previous[author], [predictionId]: choice } }));
-      }
+      case "pick_ok": picks.accepted(message); break;
+      case "pick_rejected": picks.refused(message); break;
+      case "picked": scores.picked(message); break;
+      case "standings": scores.received(message);
     }
   });
+
+  // Declared first: a message is judged at the position on screen.
+  useEffect(() => {
+    const moment = { round, cycle, seq };
+    picks.setMoment(moment);
+    scores.setMoment(moment, picks.isConfirmed);
+  }, [picks, scores, round, cycle, seq]);
 
   // Declared before the effect that starts the connection: the saved player must be known when it opens.
   useEffect(() => {
@@ -163,8 +180,14 @@ export default function useRallyRoom(opts: {
       asleep: () => onAsleep(),
     });
     connectionRef.current = connection;
-    return () => connection.stop();
-  }, []);
+    picks.attach(connection);
+    scores.attach(connection);
+    return () => {
+      connection.stop();
+      picks.left();
+      scores.closed();
+    };
+  }, [picks, scores]);
 
   useEffect(() => {
     if (isSynced) connectionRef.current?.start();
@@ -186,13 +209,16 @@ export default function useRallyRoom(opts: {
     sendJoin({ name: nickname.name, isConfirmed: false, stage: "joining" });
   }
 
-  // Sends MY pick to the relay. The server attaches my nickname (read from its table) and
-  // broadcasts it to everyone, me included (the echo has no effect: same key, same value).
-  // Without a connection the game is solo: the pick stays local.
-  function sendPick(predictionId: string, choice: string) {
-    connectionRef.current?.send({ action: "pick", predictionId, choice, cycleIndex: opts.cycle });
-  }
-
   const me = player?.isConfirmed ? player.name : null;
-  return { view, roster, name, setName, nameError, isReplaced, me, join, remotePicks, sendPick };
+  const mode: PlayMode = me === null || view === "local-replay" || view === "hidden" ? "visitor"
+    : view === "joined" ? "joined" : "offline";
+  return {
+    view, name, setName, nameError, isReplaced, me, join, mode,
+    // A player always counts themselves: the roster can arrive after `joined`.
+    roster: me === null || roster.includes(me) ? roster : [...roster, me],
+    picks: picksState.round === round ? picksState.entries : NO_ENTRIES,
+    scores: scoresState.round === round ? scoresState : blankScores(round),
+    isOpen: link === "open",
+    click: picks.click,
+  };
 }
