@@ -6,7 +6,7 @@ import { deriveState } from "./engine";
 import { resolve } from "./predictions";
 import { BOTS, botPick } from "./bots";
 
-// The minimum the leaderboard needs (the web app adds a question and an opening sequence).
+// The minimum the leaderboard needs (match.ts adds the opening sequence).
 export interface ScorablePrediction {
   id: string;
   options: string[];
@@ -19,6 +19,19 @@ export interface Standing { rank: number; id: string; name: string; isBot: boole
 
 const tallyOf = (s: MatchState, on: "team" | "player") =>
   on === "player" ? s.pointsByPlayer : s.scoreByTeam;
+
+// Sorts and ranks the rows in place. The rows must belong to the caller.
+function rankRows(rows: Standing[]): Standing[] {
+  // Sort by points, descending, then by nickname in code units (locale-independent).
+  rows.sort((a, b) => b.points - a.points || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+  // Standard competition ranking (1224): ties share a rank, the next ranks are skipped.
+  rows.forEach((row, i) => {
+    row.rank = i > 0 && row.points === rows[i - 1].points ? rows[i - 1].rank : i + 1;
+  });
+
+  return rows;
+}
 
 /**
  * Leaderboard of loop `cycleIndex` at sequence `seq`.
@@ -46,10 +59,7 @@ export function computeStandings(opts: {
   for (const p of predictions) {
     if (seq < p.resolveAtSequence) continue; // not resolved yet → no points
     // resolve() returns an array: every tied option wins.
-    const winners = resolve(
-      { id: p.id, question: "", options: p.options, resolveAtSequence: p.resolveAtSequence, resolveOn: p.resolveOn },
-      deriveState(events, p.resolveAtSequence),
-    );
+    const winners = resolve(p, deriveState(events, p.resolveAtSequence));
     const tallyAtLock = tallyOf(deriveState(events, p.lockAtSequence), p.resolveOn);
 
     for (const h of humans) {
@@ -61,18 +71,22 @@ export function computeStandings(opts: {
     }
   }
 
-  const rows: Standing[] = [
+  return rankRows([
     ...humans.map((h) => ({ rank: 0, id: h, name: h, isBot: false, points: points[h] })),
     ...BOTS.map((b) => ({ rank: 0, id: b.id, name: b.name, isBot: true, points: points[b.id] })),
-  ];
+  ]);
+}
 
-  // Sort by points, descending, then by nickname in code units (locale-independent).
-  rows.sort((a, b) => b.points - a.points || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-
-  // Standard competition ranking (1224): ties share a rank, the next ranks are skipped.
-  rows.forEach((row, i) => {
-    row.rank = i > 0 && row.points === rows[i - 1].points ? rows[i - 1].rank : i + 1;
-  });
-
-  return rows;
+/**
+ * Adds the players of `roster` who have no row yet, with 0 points, and ranks everyone again.
+ * Only human rows count as present: a bot never stands for a player. `rows` is left untouched.
+ */
+export function withPresent(rows: Standing[], roster: string[]): Standing[] {
+  const ranked = new Set(rows.filter((r) => !r.isBot).map((r) => r.name));
+  const missing = [...new Set(roster)].filter((name) => !ranked.has(name));
+  // Humans first, as in computeStandings: the sort keeps that order between identical names.
+  return rankRows([
+    ...missing.map((name) => ({ rank: 0, id: name, name, isBot: false, points: 0 })),
+    ...rows.map((r) => ({ ...r })),
+  ]);
 }

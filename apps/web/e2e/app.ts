@@ -1,36 +1,70 @@
 // Shared helpers: the simulated backend, the controlled clock and the reading of the screen.
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 
-const LAST_SEQUENCE = 73, TICK_MS = 1500, SYNCED_PAUSE_MS = 15000, LOCAL_PAUSE_MS = 5000;
+const LAST_SEQUENCE = 73, TICK_MS = 1500, SYNCED_PAUSE_MS = 15000, LOCAL_PAUSE_MS = 15000;
 const LOOP_MS = LAST_SEQUENCE * TICK_MS + SYNCED_PAUSE_MS;
 const SERVER_NOW = 1_800_000_000_000; // the server clock, unrelated to the clock of the page
 const FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
+
+const BOT_NAMES = ["Chalk", "Flip", "Rebel"];
 
 type Message = { action: string; [key: string]: unknown };
 type Position = { loop: number; sequence: number };
 type Options = {
   clockError?: number; // how far the clock of the page is from the server clock, in ms
   allowFonts?: boolean;
+  /** Answers to the requests for the anchor, in order. The last one is repeated. */
+  anchor?: AnchorReply[];
+  /** Entry of sessionStorage when the page opens, or "refused" if the browser denies the access. */
+  storage?: string;
+  /** How the room receives the first connection. */
+  door?: Room["door"];
+  /** What Math.random gives, always. 0 by default. */
+  random?: number;
 };
 
 // ---------- Console and network, checked after every test ----------
 
 const problems: string[] = [];
+const consoleTexts: string[] = []; // every message, whatever its level
+const requestedUrls: string[] = [];
+const tokens = new Set<string>();  // those received by the simulated room
 
 /** To call once at the top of each test file. */
 export function checkConsoleAfterEachTest() {
-  test.beforeEach(() => { problems.length = 0; });
-  test.afterEach(() => { expect(problems).toEqual([]); });
+  test.beforeEach(() => {
+    problems.length = consoleTexts.length = requestedUrls.length = 0;
+    tokens.clear();
+  });
+  test.afterEach(async ({ page }) => {
+    expect(problems).toEqual([]);
+    await expectNoLive(page);
+    await expectNoTokenLeak(page);
+  });
+}
+
+export async function expectNoLive(page: Page) {
+  expect(await page.locator("body").innerText()).not.toMatch(/\blive\b/i);
+}
+
+/** The token is only allowed in the messages to the room. */
+export async function expectNoTokenLeak(page: Page) {
+  const html = await page.content();
+  for (const token of tokens) {
+    for (const text of [html, ...consoleTexts, ...requestedUrls]) expect(text).not.toContain(token);
+  }
 }
 
 const isLocal = (url: string) => new URL(url).hostname === "localhost";
 
 function watchConsole(page: Page) {
   page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
+  page.on("request", (request) => requestedUrls.push(request.url()));
   page.on("console", (message) => {
+    consoleTexts.push(message.text());
     if (message.type() !== "error" && message.type() !== "warning") return;
     const { url } = message.location();
-    const isBlockedRequest = message.text().startsWith("Failed to load resource: net::ERR_") && !!url && !isLocal(url);
+    const isBlockedRequest = message.text().startsWith("Failed to load resource: ") && !!url && !isLocal(url);
     if (!isBlockedRequest) problems.push(`${message.type()}: ${message.text()}`);
   });
 }
@@ -48,66 +82,295 @@ async function blockOutsideHosts(page: Page, allowFonts: boolean) {
   });
 }
 
+// ---------- Simulated anchor ----------
+
+const ANCHOR_FIELDS = ["baseStartedAt", "lastSequence", "tickMs", "pauseMs", "serverNow"] as const;
+export type AnchorReply = "ok" | "network" | "status-500" | "unreadable" | "silent" | `without ${(typeof ANCHOR_FIELDS)[number]}`;
+export const ANCHOR_FAILURES: AnchorReply[] =
+  ["network", "status-500", "unreadable", ...ANCHOR_FIELDS.map((field) => `without ${field}` as const)];
+
+/** The highest value that Math.random can give. */
+export const MAX_RANDOM = 1 - 2 ** -53;
+
+const elapsed = ({ loop, sequence }: Position) => (loop - 1) * LOOP_MS + (sequence - 0.5) * TICK_MS;
+
+function positionAt(ms: number): Position {
+  const within = ms % LOOP_MS;
+  return { loop: Math.floor(ms / LOOP_MS) + 1, sequence: Math.min(Math.floor(within / TICK_MS) + 1, LAST_SEQUENCE) };
+}
+
+/** The match is at `start` when the anchor is received, whatever the time spent before. */
+async function simulateAnchor(page: Page, start: Position, replies: AnchorReply[]) {
+  const headers = { "access-control-allow-origin": "*" };
+  let requests = 0;
+  await page.route("https://anchor.test/state", (route) => {
+    const reply = replies[Math.min(requests, replies.length - 1)];
+    requests += 1;
+    if (reply === "silent") return;
+    if (reply === "network") return route.abort();
+    if (reply === "unreadable") return route.fulfill({ headers, body: "{" });
+    const json: Record<string, unknown> = {
+      matchId: "fra_aus_2019",
+      baseStartedAt: SERVER_NOW - elapsed(start),
+      lastSequence: LAST_SEQUENCE,
+      tickMs: TICK_MS,
+      pauseMs: SYNCED_PAUSE_MS,
+      status: "playing",
+      serverNow: SERVER_NOW,
+    };
+    if (reply.startsWith("without ")) delete json[reply.slice("without ".length)];
+    return route.fulfill({ headers, json, status: reply === "status-500" ? 500 : 200 });
+  });
+}
+
 // ---------- Simulated room ----------
+
+type Choices = Record<string, string>;
+type Standings = { type: "standings"; cycleIndex: number; seq: number; rows: object[]; picks: object; picked: object | null };
+
+/**
+ * The message `standings`. `rows`: "rank name points", as on screen. `picks`: the choices already
+ * revealed. `picked`: who has answered the open prediction.
+ */
+export function standings(at: Position, rows: string[], known: { picks?: Record<string, Choices>; picked?: [string, ...string[]] } = {}): Standings {
+  const [predictionId, ...names] = known.picked ?? [];
+  return {
+    type: "standings", cycleIndex: at.loop, seq: at.sequence,
+    rows: rows.map((row) => {
+      const [rank, name, points] = row.split(" ");
+      const isBot = BOT_NAMES.includes(name);
+      return { rank: Number(rank), id: isBot ? `cpu_${name.toLowerCase()}` : name, name, isBot, points: Number(points) };
+    }),
+    picks: known.picks ?? {},
+    picked: known.picked ? { predictionId, names } : null,
+  };
+}
+
+type JoinAnswer = "joined" | "silent" | { type: string; [key: string]: unknown };
 
 export class Room {
   /** Every message sent by the page, in order. */
   readonly received: Message[] = [];
-  /** Number of connections opened since the page was loaded. */
+  /** Number of connections asked by the page. */
   connections = 0;
-  private socket: WebSocketRoute | null = null;
+  /** Number of connections closed by the page itself. */
+  closedByPage = 0;
+  /** "refused": closed at once. "stuck": neither opened nor refused, until `unblock`. */
+  door: "open" | "refused" | "stuck" = "open";
+  joinAnswer: JoinAnswer = "joined";
+  /** The picks given back by `joined`, and the loop they belong to: the current one by default. */
+  savedPicks: Choices = {};
+  savedLoop: number | null = null;
+  pickAnswer: "ok" | "silent" = "ok";
+  /** "empty": nobody has answered yet. */
+  syncAnswer: "empty" | "silent" | Standings = "empty";
+  sendsRosterOnOpen = true;
+  /** Where the match is, for the server. */
+  position: Position = { loop: 1, sequence: 1 };
+  private readonly sockets: WebSocketRoute[] = [];
   private player: string | null = null;
+  private unblockDoor = () => {};
 
   constructor(private readonly page: Page) {}
 
   async start() {
-    await this.page.routeWebSocket("wss://room.test", (ws) => {
+    await this.page.routeWebSocket("wss://room.test", async (ws) => {
       this.connections += 1;
-      this.socket = ws;
+      this.sockets.push(ws);
+      this.player = null;
+      // With this handler, the page does not hear of the end of the connection it closes: see `endLate`.
+      ws.onClose(() => { this.closedByPage += 1; });
       ws.onMessage((data) => this.answer(JSON.parse(String(data))));
-      this.sendRoster();
+      if (this.door === "stuck") await new Promise<void>((resolve) => { this.unblockDoor = resolve; });
+      if (this.door === "refused") return ws.close();
+      if (this.sendsRosterOnOpen) this.sendRoster();
     });
+  }
+
+  /** Decides what happens to the connection that is stuck, and to the next ones. */
+  unblock(door: "open" | "refused") {
+    this.door = door;
+    this.unblockDoor();
   }
 
   private get players() { return this.player ? ["Zed", this.player] : ["Zed"]; }
 
-  private send(message: object) {
-    if (!this.socket) throw new Error("The page is not connected");
-    this.socket.send(JSON.stringify(message));
+  send(message: object | string) {
+    const socket = this.sockets.at(-1);
+    if (!socket) throw new Error("The page is not connected");
+    socket.send(typeof message === "string" ? message : JSON.stringify(message));
   }
 
-  private sendRoster(players = this.players) { this.send({ type: "roster", players }); }
+  sendRoster(players = this.players) { this.send({ type: "roster", players, count: players.length }); }
+
+  sendJoined(name: string) {
+    this.player = name;
+    const { loop, sequence } = this.position;
+    this.send({ type: "joined", name, cycleIndex: this.savedLoop ?? loop, seq: sequence, picks: this.savedPicks });
+    this.sendRoster();
+  }
 
   private answer(message: Message) {
     this.received.push(message);
     if (message.action === "join") {
-      if (message.name === "Zed") return this.send({ type: "name_taken" });
-      this.player = String(message.name);
-      this.sendRoster();
-    } else if (message.action === "pick" && this.player) {
-      const { predictionId, choice, cycleIndex } = message;
-      this.send({ type: "pick", name: this.player, predictionId, choice, cycleIndex });
+      tokens.add(String(message.token));
+      if (this.joinAnswer === "silent") return;
+      if (this.joinAnswer !== "joined") return this.send(this.joinAnswer);
+      if (message.name === "Zed") return this.send({ type: "name_taken", name: "Zed" });
+      this.sendJoined(String(message.name));
+    } else if (message.action === "pick" && this.pickAnswer === "ok") {
+      this.accept(message);
+      if (this.player) this.sendPicked(this.player, String(message.predictionId), Number(message.cycleIndex));
+    } else if (message.action === "sync" && this.syncAnswer !== "silent") {
+      this.send(this.syncAnswer === "empty" ? standings(this.position, []) : this.syncAnswer);
     }
   }
 
-  /** Sends picks from Zed, and returns once the page has handled them. */
-  async zedPicks(...picks: { predictionId: string; choice: string; cycleIndex: number }[]) {
-    for (const pick of picks) this.send({ type: "pick", name: "Zed", ...pick });
-    // An ignored pick leaves no trace on screen. Messages are handled in order, so a visitor
-    // who comes and goes proves that the picks sent before have been handled.
-    this.sendRoster([...this.players, "Kim"]);
-    await expect(this.page.getByText(`${this.players.length + 1} WATCHING`)).toBeVisible();
-    this.sendRoster();
-    await expect(this.page.getByText(`${this.players.length} WATCHING`)).toBeVisible();
+  /** Confirms a pick: the last one received, unless it is given. */
+  accept({ predictionId, choice, cycleIndex }: Message = this.picks.at(-1)!) {
+    this.send({ type: "pick_ok", predictionId, choice, cycleIndex });
   }
 
-  async cutConnection() {
-    this.player = null;
-    await this.socket?.close();
+  /** Refuses the last pick received. */
+  refuse(reason: string, kept: string | null = null) {
+    const { predictionId, cycleIndex } = this.picks.at(-1)!;
+    this.send({ type: "pick_rejected", predictionId, cycleIndex, reason, kept });
   }
+
+  /** Someone has answered. Their choice is not told. */
+  sendPicked(name: string, predictionId: string, cycleIndex = this.position.loop) {
+    this.send({ type: "picked", name, predictionId, cycleIndex });
+  }
+
+  /** The same player joined in another tab: this one becomes a spectator. */
+  replace() {
+    this.player = null;
+    this.send({ type: "replaced" });
+  }
+
+  /** Waits until the page has handled every message sent before, some of which leave no trace on screen. */
+  async handled() {
+    const mark = `Mark${this.sockets.length}x${this.marks++}`;
+    this.sendRoster([...this.players, mark]);
+    await expect(standingRows(this.page).filter({ hasText: mark })).toBeVisible();
+    this.sendRoster();
+    await expect(standingRows(this.page).filter({ hasText: mark })).toHaveCount(0);
+  }
+  private marks = 0;
+
+  async cutConnection() { await this.sockets.at(-1)?.close(); }
+
+  /** Tells the page, late, that a connection it has given up is closed. The first one is number 1. */
+  async endLate(connection: number) { await this.sockets[connection - 1].close(); }
 
   get joins() { return this.received.filter((m) => m.action === "join"); }
   get picks() { return this.received.filter((m) => m.action === "pick"); }
+  get syncs() { return this.received.filter((m) => m.action === "sync").length; }
+  /** Token of the last `join`. */
+  get token() { return String(this.joins.at(-1)?.token); }
+}
+
+// ---------- Probe: what the page starts, recorded inside the page ----------
+
+type Attempt = "fetch" | "socket";
+type Probe = { log: (Attempt | number)[]; banners: string[]; timers: number[] };
+declare const window: Window & typeof globalThis & { probe: Probe };
+
+// Delays of the retries and of the time limits. The beats of the match are left out.
+const PROBED_DELAYS = [2000, 4000, 5000, 8000, 10000, 15000, 60000];
+
+/** To install after the clock and the simulated room: it wraps their functions. */
+async function installProbe(page: Page) {
+  await page.addInitScript((delays) => {
+    const probe: Probe = { log: [], banners: [], timers: [] };
+    window.probe = probe;
+    window.setTimeout = new Proxy(window.setTimeout, {
+      apply(target, _self, args) {
+        probe.timers.push(args[1]);
+        if (delays.includes(args[1])) probe.log.push(args[1]);
+        return Reflect.apply(target, window, args);
+      },
+    });
+    window.fetch = new Proxy(window.fetch, {
+      apply(target, _self, args) {
+        if (String(args[0]).includes("anchor.test")) probe.log.push("fetch");
+        return Reflect.apply(target, window, args);
+      },
+    });
+    window.WebSocket = new Proxy(window.WebSocket, {
+      construct(target, args) {
+        probe.log.push("socket");
+        return Reflect.construct(target, args);
+      },
+    });
+    new MutationObserver(() => {
+      const text = document.querySelector("[role=status]")?.parentElement?.textContent;
+      if (text != null && text !== probe.banners.at(-1)) probe.banners.push(text);
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  }, PROBED_DELAYS);
+}
+
+/** Every text shown by the presence banner since the page was loaded, in order. */
+export const bannersSeen = (page: Page) => page.evaluate(() => window.probe.banners);
+
+const countTimers = (page: Page, delay: number) =>
+  page.evaluate((d) => window.probe.timers.filter((timer) => timer === d).length, delay);
+
+/** Does `action`, and waits until it has started a timer of `delay`. */
+export async function untilArmed(page: Page, delay: number, action: () => Promise<unknown> | void) {
+  const before = await countTimers(page, delay);
+  await action();
+  await page.waitForFunction(([d, n]) => window.probe.timers.filter((timer) => timer === d).length > n, [delay, before] as const);
+}
+
+export const countAttempts = (page: Page, kind: Attempt) =>
+  page.evaluate((k) => window.probe.log.filter((entry) => entry === k).length, kind);
+
+/** Checks that the next attempt starts after exactly `delay`, and that it is alone. */
+export async function expectRetryAfter(page: Page, kind: Attempt, delay: number) {
+  // The previous failure must have been handled. Only the anchor has a time limit equal to a
+  // delay: the retry is the timer that follows the request.
+  await page.waitForFunction(([k, d]) => {
+    const { log } = window.probe;
+    return log.at(-1) === d && (k === "socket" || log.at(-2) === "fetch");
+  }, [kind, delay] as const);
+  const before = await countAttempts(page, kind);
+  await page.clock.runFor(delay - 1);
+  expect(await countAttempts(page, kind)).toBe(before);
+  await page.clock.runFor(1);
+  expect(await countAttempts(page, kind)).toBe(before + 1);
+}
+
+/** Waits until the last timer started is a retry after `delay`. */
+export const waitForRetryArmed = (page: Page, delay: number) =>
+  page.waitForFunction((d) => window.probe.log.at(-1) === d, delay);
+
+/** Lets the match run until the text is shown. Each beat of the local replay is armed by the previous render. */
+export async function runUntilShown(page: Page, text: string) {
+  await expect.poll(async () => {
+    await page.clock.runFor(500);
+    return page.getByText(text).first().isVisible();
+  }, { intervals: [20], timeout: 15_000 }).toBe(true);
+}
+
+// ---------- Tab ----------
+
+export async function setTabHidden(page: Page, hidden: boolean) {
+  await page.evaluate((isHidden) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => isHidden });
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (isHidden ? "hidden" : "visible") });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+}
+
+export const savedPlayer = (page: Page) =>
+  page.evaluate(() => JSON.parse(sessionStorage.getItem("rally.player") ?? "null"));
+
+async function prepareStorage(page: Page, storage: string) {
+  await page.addInitScript((entry) => {
+    if (entry !== "refused") return sessionStorage.setItem("rally.player", entry);
+    Object.defineProperty(window, "sessionStorage", { get() { throw new DOMException("Access denied", "SecurityError"); } });
+  }, storage);
 }
 
 // ---------- Opening the page ----------
@@ -117,58 +380,77 @@ async function stopClock(page: Page, now: number) {
   await page.clock.pauseAt(now);
 }
 
-/** Opens the page on the shared clock, in the middle of a sequence. */
-export async function openSynced(page: Page, start: Position, options: Options = {}) {
+/** Opens the page in front of a simulated backend, and waits for nothing. */
+export async function openPage(page: Page, start: Position, options: Options = {}) {
   watchConsole(page);
   await blockOutsideHosts(page, options.allowFonts ?? false);
   await stopClock(page, SERVER_NOW + (options.clockError ?? 0));
-
-  const elapsed = ({ loop, sequence }: Position) => (loop - 1) * LOOP_MS + (sequence - 0.5) * TICK_MS;
-  await page.route("https://anchor.test/state", (route) => route.fulfill({
-    headers: { "access-control-allow-origin": "*" },
-    json: {
-      matchId: "fra_aus_2019",
-      baseStartedAt: SERVER_NOW - elapsed(start),
-      lastSequence: LAST_SEQUENCE,
-      tickMs: TICK_MS,
-      pauseMs: SYNCED_PAUSE_MS,
-      status: "playing",
-      serverNow: SERVER_NOW,
-    },
-  }));
+  await simulateAnchor(page, start, options.anchor ?? ["ok"]);
   const room = new Room(page);
+  room.door = options.door ?? "open";
+  room.position = start;
   await room.start();
-
+  await installProbe(page);
+  await page.addInitScript((value) => { Math.random = () => value; }, options.random ?? 0);
+  if (options.storage !== undefined) await prepareStorage(page, options.storage);
   await page.goto("/");
+  return room;
+}
+
+/**
+ * Lets the messages already sent, and their answers, arrive. The clock of the page is controlled but
+ * the messages take real time: without this, a time limit could pass before an answer on its way.
+ */
+async function settle(page: Page) {
+  for (let i = 0; i < 3; i++) await page.evaluate(() => document.readyState);
+}
+
+/** Opens the page on the shared clock, in the middle of a sequence. */
+export async function openSynced(page: Page, start: Position, options: Options = {}) {
+  const room = await openPage(page, start, options);
   await expect(page.getByText(`LOOP #${start.loop} · SERVER-SYNCED`)).toBeVisible();
-  await expect(page.getByText("JOIN THE LIVE GAME")).toBeVisible();
+  await expect(page.getByText("JOIN THE GAME")).toBeVisible();
 
   let now = elapsed(start);
+  const goTo = (target: number) => {
+    now = target;
+    room.position = positionAt(target);
+  };
   return {
     room,
+    /** Lets the time pass, without skipping anything. */
+    async run(ms: number) {
+      for (let left = ms; left > 0; left -= 1000) {
+        const step = Math.min(left, 1000);
+        await settle(page);
+        goTo(now + step);
+        await page.clock.runFor(step);
+      }
+    },
     /** Jumps straight to the middle of a sequence, like a tab that was suspended. */
     async jumpTo(position: Position) {
-      const target = elapsed(position);
-      await page.clock.fastForward(target - now);
-      now = target;
+      const step = elapsed(position) - now;
+      await settle(page);
+      goTo(now + step);
+      await page.clock.fastForward(step);
     },
     /** Jumps to the break that follows the last sequence of a loop. */
     async jumpToBreak(loop: number) {
-      const target = elapsed({ loop, sequence: LAST_SEQUENCE + 1 });
-      await page.clock.fastForward(target - now);
-      now = target;
+      const step = elapsed({ loop, sequence: LAST_SEQUENCE + 1 }) - now;
+      await settle(page);
+      goTo(now + step);
+      await page.clock.fastForward(step);
       await expect(page.getByText("BREAK", { exact: true })).toBeVisible();
     },
   };
 }
 
-/** Opens the page with a backend that does not answer: the anchor fails and the socket closes. */
+/** Opens the page with a backend that does not answer: the anchor fails. A WebSocket would be a problem. */
 export async function openLocal(page: Page, options: Options = {}) {
   watchConsole(page);
   await blockOutsideHosts(page, options.allowFonts ?? false);
   await stopClock(page, SERVER_NOW);
   await page.route("https://anchor.test/state", (route) => route.abort());
-  await page.routeWebSocket("wss://room.test", (ws) => ws.close());
 
   // Each beat of the local replay is armed by the previous render, and two sequences can look
   // the same on screen. Counting the armed beats tells when the next one is ready to run.
@@ -219,6 +501,13 @@ export async function joinAsLee(page: Page) {
   await expect(page.getByText("2 WATCHING")).toBeVisible();
 }
 
+/** Text of the banner, or under the form. */
+export const status = (page: Page) => page.getByRole("status").nth(0);
+/** Text under the title of the leaderboard. */
+export const scoresStatus = (page: Page) => page.getByRole("status").nth(1);
+/** Text under the options. */
+export const pickStatus = (page: Page) => page.getByRole("status").nth(2);
+
 export const option = (page: Page, name: string) => page.getByRole("button", { name });
 
 export async function pick(page: Page, name: string) {
@@ -239,10 +528,8 @@ export async function expectScore(page: Page, france: number, australia: number)
 export const expectPoints = (page: Page, points: number) =>
   expect(page.getByText(`${points} PTS`, { exact: true })).toBeVisible();
 
-const standingRows = (page: Page) =>
+export const standingRows = (page: Page) =>
   page.locator("section").filter({ hasText: "STANDINGS · THIS LOOP" }).locator("> div:last-child > div");
-
-const BOT_NAMES = ["Chalk", "Flip", "Rebel"];
 
 /** Checks the whole leaderboard: "rank name points" for each row, in order. */
 export async function expectStandings(page: Page, rows: string[]) {
@@ -254,6 +541,7 @@ export async function expectStandings(page: Page, rows: string[]) {
 }
 
 export const HIDDEN = "…";
+export const SYNC = { action: "sync" };
 
 /** Checks the pick displayed on the row of each player. */
 export async function expectPicks(page: Page, picks: Record<string, string>) {

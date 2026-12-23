@@ -1,13 +1,65 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  Rally backend — shared time anchor, live presence and relay of picks.
+  Rally backend — shared time anchor, live presence and referee of the picks.
   Each client DERIVES the loop from the anchor (modulo), so no server clock runs.
   The scheduled Lambda only guarantees that the base anchor exists.
 
+# One template, two stacks. The defaults are those of production; the preview stack takes its
+# values from the `preview` section of samconfig.toml.
+Parameters:
+  Suffix:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(-[a-z0-9]+)?$"
+    ConstraintDescription: empty, or a hyphen followed by lowercase letters and digits
+    Description: Added to every resource name, so that two stacks can share an account. Empty in production.
+  AllowedOrigins:
+    Type: CommaDelimitedList
+    Default: "https://rally.lucas-attali.me"
+    Description: Origins whose pages may read the anchor and connect to the WebSocket API.
+  MaxConnections:
+    Type: Number
+    Default: 50
+    MinValue: 0
+    Description: Connections accepted at the same time by the WebSocket API. 0 closes the room.
+  # Provisioned capacity: at most 25 read and 25 write units for all the tables of both stacks.
+  StateReadCapacity:
+    Type: Number
+    Default: 1
+    Description: Read capacity units of the anchor table.
+  StateWriteCapacity:
+    Type: Number
+    Default: 1
+    Description: Write capacity units of the anchor table.
+  ConnectionsReadCapacity:
+    Type: Number
+    Default: 5
+    Description: Read capacity units of the connections table, scanned on every broadcast.
+  ConnectionsWriteCapacity:
+    Type: Number
+    Default: 3
+    Description: Write capacity units of the connections table.
+  NamesReadCapacity:
+    Type: Number
+    Default: 1
+    Description: Read capacity units of the nicknames table.
+  NamesWriteCapacity:
+    Type: Number
+    Default: 3
+    Description: Write capacity units of the nicknames table.
+  PicksReadCapacity:
+    Type: Number
+    Default: 10
+    Description: Read capacity units of the picks table, queried for every leaderboard.
+  PicksWriteCapacity:
+    Type: Number
+    Default: 4
+    Description: Write capacity units of the picks table.
+
 Globals:
   Function:
-    Runtime: nodejs22.x
+    Runtime: nodejs24.x
     Architectures: [arm64]     # ~20% cheaper, and the runtime ships the AWS SDK v3
     Timeout: 10
     MemorySize: 128
@@ -17,8 +69,11 @@ Resources:
   RallyStateTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: RallyState
-      BillingMode: PAY_PER_REQUEST     # on-demand: no capacity planning, ideal for a tiny load
+      TableName: !Sub "RallyState${Suffix}"
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: !Ref StateReadCapacity
+        WriteCapacityUnits: !Ref StateWriteCapacity
       AttributeDefinitions:
         - AttributeName: pk
           AttributeType: S
@@ -30,7 +85,7 @@ Resources:
   RollFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: rally-roll
+      FunctionName: !Sub "rally-roll${Suffix}"
       CodeUri: roll/
       Handler: index.handler
       Environment:
@@ -41,21 +96,25 @@ Resources:
           TICK_MS: "1500"
           PAUSE_MS: "15000"
       Policies:
-        - DynamoDBCrudPolicy:           # SAM generates an IAM policy limited to THIS table
-            TableName: !Ref RallyStateTable
+        - Statement:                   # reads the anchor, and writes it when it is missing
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource: !GetAtt RallyStateTable.Arn
       Events:
         Guardian:
           Type: Schedule               # = EventBridge rule (self-heal)
           Properties:
             Schedule: rate(1 hour)     # not a clock: just a safety net
-            Name: rally-guardian
+            Name: !Sub "rally-guardian${Suffix}"
             Description: Guarantees that the base anchor exists.
 
   # Public GET endpoint: publishes the anchor (+ serverNow for the clock offset). Read-only.
   StateFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: rally-state
+      FunctionName: !Sub "rally-state${Suffix}"
       CodeUri: state/
       Handler: index.handler
       Environment:
@@ -63,61 +122,113 @@ Resources:
           TABLE_NAME: !Ref RallyStateTable
           MATCH_PK: "match#fra_aus_2019"
       Policies:
-        - DynamoDBReadPolicy:          # least privilege: this Lambda only READS
-            TableName: !Ref RallyStateTable
+        - Statement:                   # least privilege: this Lambda only reads one item
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt RallyStateTable.Arn
       FunctionUrlConfig:
         AuthType: NONE                 # public endpoint (non-sensitive data, read-only)
         Cors:
-          AllowOrigins:
-            - "https://rally.lucas-attali.me"
-            - "http://localhost:3000"  # add other origins if needed
+          AllowOrigins: !Ref AllowedOrigins
           AllowMethods: ["GET"]
 
-  # --- WebSocket: live presence, unique nicknames and relay of picks ---
+  # --- WebSocket: live presence, protected nicknames, picks and standings ---
 
   ConnectionsTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: RallyConnections
-      BillingMode: PAY_PER_REQUEST
+      TableName: !Sub "RallyConnections${Suffix}"
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: !Ref ConnectionsReadCapacity
+        WriteCapacityUnits: !Ref ConnectionsWriteCapacity
       AttributeDefinitions:
         - { AttributeName: connectionId, AttributeType: S }
       KeySchema:
         - { AttributeName: connectionId, KeyType: HASH }
+      TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
 
-  NamesTable:                        # only there to reserve nicknames atomically
+  NamesTable:                        # one lease per nickname, kept for a while after a disconnection
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: RallyNames
-      BillingMode: PAY_PER_REQUEST
+      TableName: !Sub "RallyNames${Suffix}"
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: !Ref NamesReadCapacity
+        WriteCapacityUnits: !Ref NamesWriteCapacity
       AttributeDefinitions:
         - { AttributeName: name, AttributeType: S }
       KeySchema:
         - { AttributeName: name, KeyType: HASH }
+      TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
 
-  WsFunction:                        # ONE Lambda for every route ($connect / join / pick / $disconnect)
+  PicksTable:                        # one item per player and per loop: the choices, nothing that can be derived
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "RallyPicks${Suffix}"
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: !Ref PicksReadCapacity
+        WriteCapacityUnits: !Ref PicksWriteCapacity
+      AttributeDefinitions:
+        - { AttributeName: cycleIndex, AttributeType: N }
+        - { AttributeName: playerId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: cycleIndex, KeyType: HASH }
+        - { AttributeName: playerId, KeyType: RANGE }
+      TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
+
+  WsFunction:                        # ONE Lambda for every route ($connect / join / pick / sync / $disconnect)
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: rally-ws
-      CodeUri: ws/
+      FunctionName: !Sub "rally-ws${Suffix}"
+      CodeUri: dist/ws/              # built from src/ws/ by `pnpm backend:build`
       Handler: index.handler
+      MemorySize: 256
       Environment:
         Variables:
           CONNECTIONS_TABLE: !Ref ConnectionsTable
           NAMES_TABLE: !Ref NamesTable
+          PICKS_TABLE: !Ref PicksTable
+          STATE_TABLE: !Ref RallyStateTable
+          MATCH_PK: "match#fra_aus_2019"
+          ALLOWED_ORIGINS: !Join [",", !Ref AllowedOrigins]
+          MAX_CONNECTIONS: !Ref MaxConnections
       Policies:
-        - DynamoDBCrudPolicy: { TableName: !Ref ConnectionsTable }
-        - DynamoDBCrudPolicy: { TableName: !Ref NamesTable }
-        - Statement:                 # right to PUSH to connected clients (broadcast)
+        - Statement:
+            - Effect: Allow          # the anchor, to tell a player where the match stands
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt RallyStateTable.Arn
             - Effect: Allow
-              Action: execute-api:ManageConnections
-              Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/*/POST/@connections/*"
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Scan
+              Resource: !GetAtt ConnectionsTable.Arn
+            - Effect: Allow          # a lease is taken and shortened by conditional updates only
+              Action:
+                - dynamodb:UpdateItem
+              Resource: !GetAtt NamesTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+                - dynamodb:Query
+              Resource: !GetAtt PicksTable.Arn
+            - Effect: Allow          # sends messages; `prod` is written out, a !Ref would be circular
+              Action:
+                - execute-api:ManageConnections
+              Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/prod/POST/@connections/*"
 
   # SAM has no shorthand for WebSocket → the ApiGatewayV2 API is written by hand.
   WebSocketApi:
     Type: AWS::ApiGatewayV2::Api
     Properties:
-      Name: rally-ws
+      Name: !Sub "rally-ws${Suffix}"
       ProtocolType: WEBSOCKET
       RouteSelectionExpression: "$request.body.action"   # the client sends {"action":"join", ...}
 
@@ -141,10 +252,22 @@ Resources:
   PickRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties: { ApiId: !Ref WebSocketApi, RouteKey: "pick", Target: !Sub "integrations/${WsIntegration}" }
+  SyncRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref WebSocketApi, RouteKey: "sync", Target: !Sub "integrations/${WsIntegration}" }
 
   WsStage:
     Type: AWS::ApiGatewayV2::Stage
-    Properties: { ApiId: !Ref WebSocketApi, StageName: prod, AutoDeploy: true }
+    DependsOn: [ConnectRoute, JoinRoute, PickRoute, SyncRoute]   # a route must exist before its settings
+    Properties:
+      ApiId: !Ref WebSocketApi
+      StageName: prod
+      AutoDeploy: true
+      RouteSettings:                 # requests per second, then burst, for the whole API
+        $connect: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 20 }
+        join: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 20 }
+        pick: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 }
+        sync: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 100 }
 
   WsInvokePermission:                # allows API Gateway to invoke the Lambda
     Type: AWS::Lambda::Permission
