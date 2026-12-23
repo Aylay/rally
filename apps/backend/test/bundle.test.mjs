@@ -31,6 +31,34 @@ const importWithoutSdk = `
   console.log(JSON.stringify({ handler: typeof handler, others: Object.keys(others) }));
 `;
 
+// The same, with classes that print the requests, and a few events.
+const runWithoutSdk = importWithoutSdk
+  .replace('" {}"', '" extends globalThis.Fake {}"')
+  .replace(/const \{ handler[\s\S]*$/, `
+    const print = (value) => console.log(JSON.stringify(value));
+    globalThis.Fake = class {
+      constructor(input) {
+        this.input = input;
+        if (input.endpoint) print([this.constructor.name, input.endpoint]);
+      }
+      async send({ constructor, input }) {
+        print([constructor.name, input.TableName ?? input.ConnectionId, input.Data && JSON.parse(input.Data).type]
+          .filter((value) => value !== undefined));
+        const item = input.TableName === "S"
+          ? { baseStartedAt: { N: "0" }, lastSequence: { N: "73" }, tickMs: { N: "1500" }, pauseMs: { N: "15000" } }
+          : { connectionId: { S: "c1" }, joinedAt: { N: String(Date.now()) } };
+        return constructor.name === "GetItemCommand" ? { Item: item } : {};
+      }
+    };
+    const { handler } = await import(bundle);
+    const event = (routeKey, rest) => handler({
+      requestContext: { routeKey, connectionId: "c1", domainName: "api.test", stage: "prod" }, ...rest,
+    });
+    print(await event("$connect", { headers: { Origin: "https://b.test" } }));
+    print(await event("join", { body: JSON.stringify({ action: "join", name: "Ada" }) }));
+    print(await event("$disconnect"));
+  `);
+
 describe("WebSocket bundle", () => {
   test("is a single module, with its package.json", () => {
     expect(readdirSync(dist).sort()).toEqual(["index.mjs", "package.json"]);
@@ -40,6 +68,32 @@ describe("WebSocket bundle", () => {
   test("can be imported and exposes the handler", () => {
     const output = execFileSync(process.execPath, ["--input-type=module", "-e", importWithoutSdk, bundle.href], { encoding: "utf8" });
     expect(JSON.parse(output)).toEqual({ handler: "function", others: [] });
+  });
+
+  test("connects the room to AWS", () => {
+    const output = execFileSync(process.execPath, ["--input-type=module", "-e", runWithoutSdk, bundle.href], {
+      encoding: "utf8",
+      env: {
+        CONNECTIONS_TABLE: "C", NAMES_TABLE: "N", STATE_TABLE: "S", MATCH_PK: "match#x",
+        ALLOWED_ORIGINS: "https://a.test,https://b.test", MAX_CONNECTIONS: "1",
+      },
+    });
+    const lines = output.trim().split("\n").map((line) => JSON.parse(line));
+    expect(lines).toEqual([
+      ["ApiGatewayManagementApiClient", "https://api.test/prod"],
+      ["ScanCommand", "C"],
+      ["PutItemCommand", "C"],
+      { statusCode: 200 },
+      ["GetItemCommand", "C"],
+      ["GetItemCommand", "S"],
+      ["UpdateItemCommand", "N"],
+      ["UpdateItemCommand", "C"],
+      ["PostToConnectionCommand", "c1", "joined"],
+      ["ScanCommand", "C"],
+      { statusCode: 200 },
+      ["DeleteItemCommand", "C"],
+      { statusCode: 200 },
+    ]);
   });
 
   test("only imports the AWS SDK and Node modules", async () => {

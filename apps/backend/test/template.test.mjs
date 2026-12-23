@@ -124,11 +124,45 @@ describe("capacity", () => {
   });
 });
 
+describe("WebSocket limits", () => {
+  test("both stacks accept 50 connections, and the maximum can be 0", () => {
+    expect(template.Parameters.MaxConnections).toMatchObject({ Type: "Number", Default: 50, MinValue: 0 });
+    expect([production, preview].map(({ parameters }) => parameters.MaxConnections)).toEqual([50, 50]);
+  });
+
+  test("the routes are throttled, once they exist", () => {
+    const { DependsOn, Properties } = template.Resources.WsStage;
+    expect(DependsOn).toEqual(["ConnectRoute", "JoinRoute", "PickRoute"]);
+    expect(Properties).toEqual({
+      ApiId: { Ref: "WebSocketApi" },
+      StageName: "prod",
+      AutoDeploy: true,
+      RouteSettings: {
+        $connect: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 20 },
+        join: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 20 },
+        pick: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 },
+      },
+    });
+  });
+
+  test.each(["ConnectionsTable", "NamesTable"])("%s forgets its expired items", (id) => {
+    expect(template.Resources[id].Properties.TimeToLiveSpecification).toEqual({ AttributeName: "expiresAt", Enabled: true });
+  });
+});
+
 describe("allowed origins", () => {
   const origins = (stack) => stack.resources.StateFunction.Properties.FunctionUrlConfig.Cors.AllowOrigins;
 
   test("come from the parameter", () => {
     expect(origins({ resources: template.Resources })).toEqual({ Ref: "AllowedOrigins" });
+  });
+
+  test("are given to the WebSocket function, separated by commas", () => {
+    const given = (stack) => stack.resources.WsFunction.Properties.Environment.Variables.ALLOWED_ORIGINS;
+    expect(given(production)).toBe("https://rally.lucas-attali.me");
+    expect(given(preview)).toBe(
+      "https://preview.rally.lucas-attali.me,https://staging.rally.lucas-attali.me,http://localhost:3210,http://localhost:3211",
+    );
   });
 
   test("are only the site in production", () => {
@@ -160,6 +194,38 @@ describe("functions", () => {
     expect(functions.length).toBeGreaterThan(0);
     for (const [id, { Properties }] of functions) {
       expect(Properties.Runtime ?? template.Globals.Function.Runtime, id).toBe("nodejs24.x");
+    }
+  });
+
+  test("the WebSocket function only has the rights it uses, one resource at a time", () => {
+    const allow = (Action, Resource) => ({ Effect: "Allow", Action, Resource });
+    expect(statements(production, "WsFunction")).toEqual([[
+      allow(["dynamodb:GetItem"], { "Fn::GetAtt": "RallyStateTable.Arn" }),
+      allow(
+        ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Scan"],
+        { "Fn::GetAtt": "ConnectionsTable.Arn" },
+      ),
+      allow(["dynamodb:UpdateItem"], { "Fn::GetAtt": "NamesTable.Arn" }),
+      allow(["execute-api:ManageConnections"], {
+        "Fn::Sub": "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/prod/POST/@connections/*",
+      }),
+    ]]);
+  });
+
+  test("the WebSocket function has 256 MB and its configuration", () => {
+    const { MemorySize, Environment } = template.Resources.WsFunction.Properties;
+    expect(MemorySize).toBe(256);
+    expect(Environment.Variables).toEqual({
+      CONNECTIONS_TABLE: { Ref: "ConnectionsTable" },
+      NAMES_TABLE: { Ref: "NamesTable" },
+      STATE_TABLE: { Ref: "RallyStateTable" },
+      MATCH_PK: "match#fra_aus_2019",
+      ALLOWED_ORIGINS: { "Fn::Join": [",", { Ref: "AllowedOrigins" }] },
+      MAX_CONNECTIONS: { Ref: "MaxConnections" },
+    });
+    // The three functions must read the same anchor.
+    for (const id of ["RollFunction", "StateFunction"]) {
+      expect(template.Resources[id].Properties.Environment.Variables.MATCH_PK).toBe("match#fra_aus_2019");
     }
   });
 

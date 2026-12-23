@@ -17,9 +17,9 @@ export type NicknameCheck =
 export const normalizeNickname = (raw: string): string =>
   raw.normalize("NFC").trim().replace(/\s+/g, " ");
 
-/** The key for uniqueness: two nicknames that differ only by case are the same. */
+/** The key for uniqueness: two nicknames that differ only by case, or by the width of their letters, are the same. */
 export const canonicalNickname = (name: string): string =>
-  normalizeNickname(name).toLowerCase(); // not toLocaleLowerCase: the result must not depend on the machine
+  normalizeNickname(name).normalize("NFKC").toLowerCase(); // not toLocaleLowerCase: the result must not depend on the machine
 
 /** Validates a raw input. Stops at the first defect: length, then charset, then reserved. */
 export function checkNickname(raw: string): NicknameCheck {
