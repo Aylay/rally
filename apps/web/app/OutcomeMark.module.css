@@ -1,0 +1,6 @@
+.mark { display: block; flex: none; width: 18px; height: 18px; fill: none; }
+.full { fill: var(--ink); }
+.check { stroke: var(--paper); stroke-width: 2.4; }
+.frame { stroke: var(--ink-2); stroke-width: 1.6; }
+.stroke { stroke: var(--ink-2); stroke-width: 2; }
+.dot { fill: var(--ink-edge); }

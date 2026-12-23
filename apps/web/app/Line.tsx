@@ -1,18 +1,117 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { PREDICTIONS, SEED_EVENTS, deriveState, lifecycle } from "@rally/engine";
+import { TEAMS } from "./teams";
 import { text } from "./texts";
+import { LEADS, QUARTERS, endOf, leadOf, shareOf, spanOf, startOf } from "./timeline";
+import Track from "./Track";
 import styles from "./Line.module.css";
 
-const FULL_LEAD = 15; // the lead, in points, that fills half of the bar
+const FULL_LEAD = 16; // the lead, in points, that fills one side. The scale never changes
+const NOW_WIDTH = 3;  // px, as in the stylesheet
+const ROOM = 6;       // px, the least that keeps two labels apart
 
-/** The gap between the teams, whose words are in the score, and how many are playing. null: not known. */
-export default function Line({ lead, playing }: { lead: number; playing: number | null }) {
-  const width = Math.min(Math.abs(lead) / FULL_LEAD, 1) * 50;
+type Props = {
+  seq: number;
+  isBreak: boolean;
+  playing: number | null; // null: not known
+  choices: Record<string, string>;
+  isWaiting: boolean;
+};
+
+/** The drawing in one sentence, for a screen reader. */
+function sentenceOf({ seq, isBreak }: Props): string {
+  if (seq === 0) return text("a11y.line.loading");
+  if (isBreak) return text("a11y.line.final");
+  const state = deriveState(SEED_EVENTS, seq);
+  const lead = leadOf(state), { period, gameClock: clock } = state;
+  if (lead === 0) return text("a11y.line.level", { period, clock });
+  const values = { team: TEAMS[lead > 0 ? 0 : 1].name, margin: Math.abs(lead), period };
+  return clock === "00:00" ? text("a11y.line.periodEnd", values) : text("a11y.line.lead", { ...values, clock });
+}
+
+type Sizes = { width: number; label: number; quarters: { left: number; right: number }[] };
+
+/** What the texts take on screen, in px. null: not displayed yet. */
+function useSizes() {
+  const zoneRef = useRef<HTMLDivElement>(null);
+  const [sizes, setSizes] = useState<Sizes | null>(null);
+  useLayoutEffect(() => {
+    const zone = zoneRef.current!;
+    const label = zone.querySelector("[data-now] > span")!, quarters = [...zone.querySelectorAll("[data-quarter] > span")];
+    const observer = new ResizeObserver(() => {
+      const { left: origin, width } = zone.getBoundingClientRect();
+      const next = {
+        width, label: label.getBoundingClientRect().width,
+        quarters: quarters.map((e) => { const { left, right } = e.getBoundingClientRect(); return { left: left - origin, right: right - origin }; }),
+      };
+      flushSync(() => setSizes(next)); // before the frame is painted: no text is ever seen over another
+    });
+    for (const element of [zone, label, ...quarters]) observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return { zoneRef, sizes };
+}
+
+/**
+ * The lead over time, event by event, up to the current moment. Below, the windows of the predictions.
+ * Something moves only when the match goes one event further, not when the page opens nor when it catches
+ * up. A new loop, or the shared clock taking over, mounts it again: see its key.
+ */
+export default function Line(props: Props) {
+  const { seq, playing, choices, isWaiting } = props;
+  const [shown, setShown] = useState({ seq, isStep: false });
+  if (shown.seq !== seq) setShown({ seq, isStep: seq === shown.seq + 1 });
+  const { zoneRef, sizes } = useSizes();
+
+  const past = LEADS.filter(({ sequence }) => sequence <= seq);
+  const current = QUARTERS.findLast(({ first }) => first <= seq) ?? QUARTERS[0];
+  const isEarly = current === QUARTERS[0]; // the texts are on the side that is still empty
+  const open = PREDICTIONS.find((p) => lifecycle(p, seq) === "open");
+
+  /** The label of the current moment would touch the one of this quarter. */
+  function isCovered(index: number) {
+    if (!sizes) return QUARTERS[index] === current;
+    const { width, label, quarters } = sizes;
+    const left = Math.min(Math.max(width * shareOf(seq) - NOW_WIDTH / 2, 0), width - NOW_WIDTH);
+    const start = isEarly ? left : left + NOW_WIDTH - label;
+    return quarters[index].left < start + label + ROOM && start - ROOM < quarters[index].right;
+  }
+
   return (
-    <section aria-label={text("a11y.line")} className={styles.line}>
-      <div className={styles.gap} aria-hidden="true">
-        <div className={`${styles.lead} ${lead >= 0 ? styles.fra : styles.aus}`}
-             style={{ left: `${lead >= 0 ? 50 - width : 50}%`, width: `${width}%` }} />
+    <section aria-label={text("a11y.line")}>
+      <p className="sr">{sentenceOf(props)}</p>
+      <div ref={zoneRef} aria-hidden="true"
+           className={`${styles.line} ${isEarly ? styles.early : ""} ${shown.isStep ? styles.step : ""}`}>
+        {QUARTERS.map(({ period, first }, i) => (
+          <div key={period} className={styles.quarter} style={{ left: startOf(first) }} data-quarter={period}>
+            <span className={isCovered(i) ? styles.covered : undefined}>{text("score.period", { period })}</span>
+          </div>
+        ))}
+        {past.map(({ sequence, lead }) => lead !== 0 && (
+          <div key={sequence} data-lead={lead} data-sequence={sequence}
+               className={`${styles.column} ${lead > 0 ? styles.fra : styles.aus} ${sequence === seq ? styles.latest : ""}`}
+               style={{ ...spanOf(sequence, sequence), height: `${(Math.abs(lead) / FULL_LEAD) * 50}%` }} />
+        ))}
+        <div className={styles.zero} />
+        <span className={`${styles.side} ${styles.above}`}>{text("line.above")}</span>
+        <span className={`${styles.side} ${styles.below}`}>{text("line.below")}</span>
+        <svg className={styles.outline} viewBox={`0 ${-FULL_LEAD} ${LEADS.length} ${FULL_LEAD * 2}`} preserveAspectRatio="none">
+          <path d={`M0 0${past.map(({ sequence, lead }) => `V${-lead}H${sequence}`).join("")}`} />
+        </svg>
+        {open && (
+          <div className={styles.lock} style={{ left: startOf(open.lockAtSequence) }} data-lock="">
+            <span>
+              <svg viewBox="0 0 14 16"><rect x="1.5" y="7" width="11" height="7.5" /><path d="M4 7V4.6a3 3 0 016 0V7" /></svg>
+              <span>{text("line.lock")}</span>
+            </span>
+          </div>
+        )}
+        <div className={styles.now} style={{ left: `clamp(0px, ${endOf(seq)} - ${NOW_WIDTH / 2}px, 100% - ${NOW_WIDTH}px)` }} data-now={seq}>
+          <span>{playing === null ? text("line.now") : text("line.playing", { count: playing })}</span>
+        </div>
       </div>
-      <p>{playing === null ? text("line.now") : text("line.playing", { count: playing })}</p>
+      <Track seq={seq} choices={choices} isWaiting={isWaiting} />
     </section>
   );
 }

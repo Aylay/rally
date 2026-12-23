@@ -12,7 +12,8 @@ import useRallyRoom from "./useRallyRoom";
 
 import { boardOf, chipOf, isMine } from "./board";
 import { choiceOf, isRosterLive, pickTextOf } from "./pickText";
-import { SEED_EVENTS, PREDICTIONS, deriveState, lifecycle, resolve } from "@rally/engine";
+import { winnersOf } from "./outcome";
+import { SEED_EVENTS, PREDICTIONS, deriveState, lifecycle } from "@rally/engine";
 import type { Phase } from "@rally/engine";
 
 // Points by event type — DISPLAY only (the +2/+3 of the scoring plays). The score itself
@@ -40,7 +41,7 @@ export default function Home() {
   const lastResolved = [...PREDICTIONS].reverse().find((p) => lifecycle(p, seq) === "resolved");
   const active = inFlight ?? lastResolved ?? null;
   const phase: Phase = active ? lifecycle(active, seq) : "hidden";
-  const winners = active && phase === "resolved" ? resolve(active, deriveState(SEED_EVENTS, active.resolveAtSequence)) : [];
+  const winners = active && phase === "resolved" ? winnersOf(active) : [];
   const secondsToLock = active ? Math.max(0, Math.ceil((active.lockAtSequence - seq) * TICK_MS / 1000)) : 0;
   const lockFraction = active ? Math.max(0, Math.min(1, (active.lockAtSequence - seq) / (active.lockAtSequence - active.openAtSequence))) : 0;
 
@@ -57,10 +58,11 @@ export default function Home() {
       <Header name={me} rank={isRanked ? mine?.rank ?? null : null} points={isWaiting ? null : mine?.points ?? 0} />
       <Notice view={view} isReplaced={room.isReplaced} />
       <main data-loop={cycle} data-clock={synced ? "shared" : "local"}>
-        {/* The key: another loop, or the shared clock taking over, is a new score and not a basket. */}
-        <Score key={`${synced}:${cycle}`} score={score} period={match.period} gameClock={match.gameClock} isBreak={paused}
+        {/* The key: another loop, or the shared clock taking over, is a new score and a new line, not a basket. */}
+        <Score key={`score:${synced}:${cycle}`} score={score} period={match.period} gameClock={match.gameClock} isBreak={paused}
                plays={plays} seq={seq} />
-        <Line lead={score.team_fra - score.team_aus} playing={isRosterLive(view) && roster.length > 0 ? roster.length : null} />
+        <Line key={`line:${synced}:${cycle}`} seq={seq} isBreak={paused} choices={choices} isWaiting={isWaiting}
+              playing={isRosterLive(view) && roster.length > 0 ? roster.length : null} />
         <div className="below">
           <Prediction active={active} phase={phase} pick={active ? choices[active.id] ?? null : null}
                       pickText={active ? pickTextOf(room.picks.get(active.id) ?? {}, phase, room.mode) : null}

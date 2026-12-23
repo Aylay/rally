@@ -314,7 +314,7 @@ async function installProbe(page: Page) {
       const elements = {
         notice: document.querySelector("header + [role=status]"),
         join: document.querySelector("form")?.parentElement,
-        line: document.querySelector('section[aria-label="Lead over time"]'),
+        line: document.querySelector('section[aria-label="Lead over time"] [data-now]'),
       };
       for (const zone of ["notice", "join", "line"] as const) {
         const text = elements[zone]?.textContent, seen = probe.texts[zone];
@@ -545,7 +545,7 @@ export async function expectConnecting(page: Page) {
 /** I have my spot: the form is gone, and the players are counted. */
 export async function expectJoined(page: Page, players = 2) {
   await expect(nameField(page)).toHaveCount(0);
-  await expect(line(page)).toHaveText(`${players} playing`);
+  await expect(nowLabel(page)).toHaveText(`${players} playing`);
 }
 
 export async function joinAsLee(page: Page) {
@@ -558,6 +558,8 @@ export async function joinAsLee(page: Page) {
 const region = (page: Page, name: string) => page.getByRole("region", { name });
 export const score = (page: Page) => region(page, "Score");
 export const line = (page: Page) => region(page, "Lead over time");
+/** The label of the current moment, on the line: how many are playing, or "Now". */
+export const nowLabel = (page: Page) => line(page).locator("[data-now]");
 export const panel = (page: Page) => region(page, "Prediction");
 export const leaderboard = (page: Page) => region(page, "Leaderboard");
 export const plays = (page: Page) => region(page, "Scoring plays");

@@ -1,0 +1,27 @@
+.track { position: relative; height: var(--track); overflow: hidden; background: var(--court); }
+
+.window {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  padding-inline: 4px 3px;
+  border-left: 2px solid var(--ink);
+  color: var(--ink-2);
+  font: 700 15px/1 var(--display);
+  white-space: nowrap;
+}
+.current { color: var(--ink); }
+.window > svg { width: 16px; height: 16px; }
+
+/* While picks are open, then until the result. */
+.open, .closed { position: absolute; bottom: 0; height: 4px; }
+.open { background: var(--ink); }
+.closed { background: repeating-linear-gradient(135deg, var(--ink) 0 2px, transparent 2px 5px); }
+
+@media (min-width: 900px) {
+  .window { gap: 4px; padding-inline: 10px; font-size: 20px; }
+  .window > svg { width: 18px; height: 18px; }
+}
