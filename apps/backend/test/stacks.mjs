@@ -1,13 +1,17 @@
 // Reads the two stacks as they will be deployed: template.yaml, with its defaults for
 // production and with the parameters of samconfig.toml for preview.
 import { readFileSync } from "node:fs";
-import { parse } from "yaml";
+import { YAMLSeq, parse } from "yaml";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
 const intrinsic = (tag, key) => ({ tag, resolve: (value) => ({ [key]: value }) });
+class Join extends YAMLSeq {
+  toJSON(...args) { return { "Fn::Join": super.toJSON(...args) }; }
+}
+const join = { tag: "!Join", collection: "seq", nodeClass: Join };
 export const template = parse(read("template.yaml"), {
-  customTags: [intrinsic("!Ref", "Ref"), intrinsic("!Sub", "Fn::Sub"), intrinsic("!GetAtt", "Fn::GetAtt")],
+  customTags: [intrinsic("!Ref", "Ref"), intrinsic("!Sub", "Fn::Sub"), intrinsic("!GetAtt", "Fn::GetAtt"), join],
 });
 
 const deploySection = (environment) =>
@@ -38,6 +42,10 @@ function buildStack(overrides) {
     if (typeof node["Fn::Sub"] === "string") {
       const text = node["Fn::Sub"].replace(/\$\{(\w+)\}/g, (match, name) => (Object.hasOwn(parameters, name) ? parameters[name] : match));
       return text.includes("${") ? { "Fn::Sub": text } : text;
+    }
+    if (node["Fn::Join"]) {
+      const [separator, list] = resolve(node["Fn::Join"]);
+      return list.join(separator);
     }
     return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, resolve(value)]));
   };

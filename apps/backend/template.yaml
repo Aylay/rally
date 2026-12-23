@@ -17,7 +17,12 @@ Parameters:
   AllowedOrigins:
     Type: CommaDelimitedList
     Default: "https://rally.lucas-attali.me"
-    Description: Origins allowed to read the anchor from a browser.
+    Description: Origins whose pages may read the anchor and connect to the WebSocket API.
+  MaxConnections:
+    Type: Number
+    Default: 50
+    MinValue: 0
+    Description: Connections accepted at the same time by the WebSocket API. 0 closes the room.
   # Provisioned capacity: at most 25 read and 25 write units for all the tables of both stacks.
   StateReadCapacity:
     Type: Number
@@ -120,7 +125,7 @@ Resources:
           AllowOrigins: !Ref AllowedOrigins
           AllowMethods: ["GET"]
 
-  # --- WebSocket: live presence, unique nicknames and relay of picks ---
+  # --- WebSocket: live presence, protected nicknames and relay of picks ---
 
   ConnectionsTable:
     Type: AWS::DynamoDB::Table
@@ -134,8 +139,9 @@ Resources:
         - { AttributeName: connectionId, AttributeType: S }
       KeySchema:
         - { AttributeName: connectionId, KeyType: HASH }
+      TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
 
-  NamesTable:                        # only there to reserve nicknames atomically
+  NamesTable:                        # one lease per nickname, kept for a while after a disconnection
     Type: AWS::DynamoDB::Table
     Properties:
       TableName: !Sub "RallyNames${Suffix}"
@@ -147,6 +153,7 @@ Resources:
         - { AttributeName: name, AttributeType: S }
       KeySchema:
         - { AttributeName: name, KeyType: HASH }
+      TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
 
   WsFunction:                        # ONE Lambda for every route ($connect / join / pick / $disconnect)
     Type: AWS::Serverless::Function
@@ -154,17 +161,37 @@ Resources:
       FunctionName: !Sub "rally-ws${Suffix}"
       CodeUri: dist/ws/              # built from src/ws/ by `pnpm backend:build`
       Handler: index.handler
+      MemorySize: 256
       Environment:
         Variables:
           CONNECTIONS_TABLE: !Ref ConnectionsTable
           NAMES_TABLE: !Ref NamesTable
+          STATE_TABLE: !Ref RallyStateTable
+          MATCH_PK: "match#fra_aus_2019"
+          ALLOWED_ORIGINS: !Join [",", !Ref AllowedOrigins]
+          MAX_CONNECTIONS: !Ref MaxConnections
       Policies:
-        - DynamoDBCrudPolicy: { TableName: !Ref ConnectionsTable }
-        - DynamoDBCrudPolicy: { TableName: !Ref NamesTable }
-        - Statement:                 # right to PUSH to connected clients (broadcast)
+        - Statement:
+            - Effect: Allow          # the anchor, to tell a player where the match stands
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt RallyStateTable.Arn
             - Effect: Allow
-              Action: execute-api:ManageConnections
-              Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/*/POST/@connections/*"
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Scan
+              Resource: !GetAtt ConnectionsTable.Arn
+            - Effect: Allow          # a lease is taken and shortened by conditional updates only
+              Action:
+                - dynamodb:UpdateItem
+              Resource: !GetAtt NamesTable.Arn
+            - Effect: Allow          # sends messages; `prod` is written out, a !Ref would be circular
+              Action:
+                - execute-api:ManageConnections
+              Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/prod/POST/@connections/*"
 
   # SAM has no shorthand for WebSocket → the ApiGatewayV2 API is written by hand.
   WebSocketApi:
@@ -197,7 +224,15 @@ Resources:
 
   WsStage:
     Type: AWS::ApiGatewayV2::Stage
-    Properties: { ApiId: !Ref WebSocketApi, StageName: prod, AutoDeploy: true }
+    DependsOn: [ConnectRoute, JoinRoute, PickRoute]   # a route must exist before its settings
+    Properties:
+      ApiId: !Ref WebSocketApi
+      StageName: prod
+      AutoDeploy: true
+      RouteSettings:                 # requests per second, then burst, for the whole API
+        $connect: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 20 }
+        join: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 20 }
+        pick: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 }
 
   WsInvokePermission:                # allows API Gateway to invoke the Lambda
     Type: AWS::Lambda::Permission

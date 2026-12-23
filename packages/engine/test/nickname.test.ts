@@ -36,6 +36,11 @@ describe("nickname", () => {
     for (const raw of raws) expect({ raw, ...checkNickname(raw) }).toEqual({ raw, ok: false, reason });
   });
 
+  test("ignores the width of the letters for uniqueness, and keeps the letters that were typed", () => {
+    expect(checkNickname("Ｃｏｂｒａ")).toEqual({ ok: true, name: "Ｃｏｂｒａ", canonical: "cobra" });
+    expect(checkNickname("Ｃｈａｌｋ")).toEqual({ ok: false, reason: "reserved" });
+  });
+
   test("counts code points, not UTF-16 units", () => {
     // 11 emojis are 22 UTF-16 units: the length is valid, the characters are not.
     expect(checkNickname("🏀".repeat(11))).toEqual({ ok: false, reason: "charset" });
