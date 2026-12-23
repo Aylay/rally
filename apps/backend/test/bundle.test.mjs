@@ -56,6 +56,9 @@ const runWithoutSdk = importWithoutSdk
     });
     print(await event("$connect", { headers: { Origin: "https://b.test" } }));
     print(await event("join", { body: JSON.stringify({ action: "join", name: "Ada" }) }));
+    console.log = ((log) => (line) => line.includes('"route"') || log(line))(console.log); // the refusal
+    print(await event("pick", { body: JSON.stringify({ action: "pick", predictionId: "p", choice: "c", cycleIndex: 1 }) }));
+    print(await event("sync", { body: JSON.stringify({ action: "sync" }) }));
     print(await event("$disconnect"));
   `);
 
@@ -74,7 +77,7 @@ describe("WebSocket bundle", () => {
     const output = execFileSync(process.execPath, ["--input-type=module", "-e", runWithoutSdk, bundle.href], {
       encoding: "utf8",
       env: {
-        CONNECTIONS_TABLE: "C", NAMES_TABLE: "N", STATE_TABLE: "S", MATCH_PK: "match#x",
+        CONNECTIONS_TABLE: "C", NAMES_TABLE: "N", PICKS_TABLE: "P", STATE_TABLE: "S", MATCH_PK: "match#x",
         ALLOWED_ORIGINS: "https://a.test,https://b.test", MAX_CONNECTIONS: "1",
       },
     });
@@ -89,8 +92,17 @@ describe("WebSocket bundle", () => {
       ["UpdateItemCommand", "N"],
       ["UpdateItemCommand", "C"],
       ["UpdateItemCommand", "N"],
+      ["GetItemCommand", "P"],
       ["PostToConnectionCommand", "c1", "joined"],
       ["ScanCommand", "C"],
+      { statusCode: 200 },
+      ["GetItemCommand", "C"],
+      ["PostToConnectionCommand", "c1", "pick_rejected"],
+      { statusCode: 200 },
+      ["GetItemCommand", "C"],
+      ["QueryCommand", "P"],
+      ["ScanCommand", "C"],
+      ["PostToConnectionCommand", "c1", "standings"],
       { statusCode: 200 },
       ["DeleteItemCommand", "C"],
       { statusCode: 200 },

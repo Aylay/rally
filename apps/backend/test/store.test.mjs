@@ -6,7 +6,7 @@ import { createStore } from "../src/ws/store.mjs";
 function recorded(...results) {
   const requests = [];
   const store = createStore({
-    connectionsTable: "C", namesTable: "N", stateTable: "S", matchPk: "match#x",
+    connectionsTable: "C", namesTable: "N", picksTable: "P", stateTable: "S", matchPk: "match#x",
     send: async (...request) => {
       requests.push(request);
       const result = results.shift() ?? {};
@@ -132,6 +132,49 @@ describe("store requests", () => {
       ConditionExpression: "connectionId = :connectionId",
       ExpressionAttributeValues: { ":connectionId": { S: "c1" }, ":heldUntil": { N: "2001" }, ":expiresAt": { N: "3" } },
     }]]);
+  });
+
+  test("getPicks", async () => {
+    const { store, requests } = recorded({ Item: { playerId: { S: "p1" }, writes: { N: "2" } } });
+    expect(await store.getPicks(7, "p1")).toEqual({ playerId: "p1", writes: 2 });
+    expect(await store.getPicks(7, "p1")).toBeUndefined();
+    expect(requests[0]).toEqual(["GetItem", {
+      TableName: "P", Key: { cycleIndex: { N: "7" }, playerId: { S: "p1" } }, ConsistentRead: true,
+    }]);
+  });
+
+  test("listPicks, page after page", async () => {
+    const last = { cycleIndex: { N: "7" }, playerId: { S: "p1" } };
+    const { store, requests } = recorded(
+      { Items: [{ playerId: { S: "p1" } }], LastEvaluatedKey: last }, { Items: [{ playerId: { S: "p2" } }] },
+    );
+    expect(await store.listPicks(7)).toEqual([{ playerId: "p1" }, { playerId: "p2" }]);
+    const query = {
+      TableName: "P", KeyConditionExpression: "cycleIndex = :cycleIndex",
+      ExpressionAttributeValues: { ":cycleIndex": { N: "7" } }, ConsistentRead: true,
+    };
+    expect(requests).toEqual([["Query", query], ["Query", { ...query, ExclusiveStartKey: last }]]);
+  });
+
+  test("writePick, in a single write", async () => {
+    const { store, requests } = recorded({ Attributes: { pred_q1_leader: { S: "team_fra" } } }, conditionFailed({ writes: { N: "10" } }));
+    const pick = {
+      cycleIndex: 7, playerId: "p1", name: "Ada", predictionId: "pred_q1_leader", choice: "team_aus", maxWrites: 10, expiresAt: 2001,
+    };
+    expect(await store.writePick(pick)).toEqual({ ok: true, previous: { pred_q1_leader: "team_fra" } });
+    expect(await store.writePick(pick)).toEqual({ ok: false, current: { writes: 10 } });
+    expect(requests[0]).toEqual(["UpdateItem", {
+      TableName: "P",
+      Key: { cycleIndex: { N: "7" }, playerId: { S: "p1" } },
+      UpdateExpression: "SET #prediction = :choice, #name = :name, expiresAt = :expiresAt ADD writes :one",
+      ConditionExpression: "attribute_not_exists(writes) OR writes < :maxWrites",
+      ExpressionAttributeNames: { "#prediction": "pred_q1_leader", "#name": "name" },
+      ExpressionAttributeValues: {
+        ":choice": { S: "team_aus" }, ":name": { S: "Ada" }, ":expiresAt": { N: "3" }, ":one": { N: "1" }, ":maxWrites": { N: "10" },
+      },
+      ReturnValues: "ALL_OLD",
+      ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+    }]);
   });
 
   test("another failure than a condition is thrown", async () => {
