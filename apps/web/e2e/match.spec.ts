@@ -105,12 +105,15 @@ test.describe("last basket of each team", () => {
 });
 
 test.describe("movement of the score", () => {
-  /** Records the text of each element whose animation starts, from the opening of the page. */
+  /** Records the text of each element of the score whose animation starts, from the opening of the page. */
   async function watchMovements(page: Page) {
     await page.addInitScript(() => {
       const moved: string[] = [];
       Object.assign(window, { moved });
-      document.addEventListener("animationstart", (e) => moved.push((e.target as Element).textContent ?? ""), true);
+      document.addEventListener("animationstart", (e) => {
+        const element = e.target as Element;
+        if (element.closest("section[aria-label=Score]")) moved.push(element.textContent ?? "");
+      }, true);
     });
   }
   /** What has moved, once the animations of the last render have had the time to start. */

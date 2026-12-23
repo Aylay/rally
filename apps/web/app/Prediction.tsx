@@ -1,4 +1,5 @@
 import { PREDICTIONS, type MatchPrediction, type Phase, type PredictionId } from "@rally/engine";
+import { outcomeOf } from "./outcome";
 import { isRefusalText, wordsOf, type PickText } from "./pickText";
 import TeamMark from "./TeamMark";
 import { labelOf, teamOf } from "./teams";
@@ -31,8 +32,11 @@ function statusOf({ phase, pick, pickText, winners, room }: Props): string[] {
   if (phase === "locked") return pick ? partsOf("pick.locked", { option: labelOf(pick) }) : partsOf("pick.lockedNone");
   if (phase !== "resolved") return [];
   const answer = winners.map(labelOf).join(", ");
-  if (!pick) return partsOf("pick.none", { answer });
-  return winners.includes(pick) ? partsOf("pick.hit", { answer }) : partsOf("pick.miss", { answer, pick: labelOf(pick) });
+  switch (outcomeOf(pick, winners)) {
+    case "none": return partsOf("pick.none", { answer });
+    case "correct": return partsOf("pick.hit", { answer });
+    case "missed": return partsOf("pick.miss", { answer, pick: labelOf(pick ?? "") });
+  }
 }
 
 /** On my choice: a check, or a cross once it is known to be wrong. */

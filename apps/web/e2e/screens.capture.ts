@@ -28,6 +28,17 @@ async function openRanked(page: Page, at: { loop: number; sequence: number }) {
   await expect(page.getByRole("banner").getByText(/^Rank \d$/)).toBeVisible();
 }
 
+/** Lee has answered everything: right, wrong, then France, whose result is still to come. */
+async function openAllPicked(page: Page) {
+  const app = await openResult(page, "Australia", "Australia. You got it: +10 pts.");
+  await app.jumpTo({ loop: 1, sequence: 18 });
+  await pick(page, "Fournier");
+  await app.jumpTo({ loop: 1, sequence: 55 });
+  await pick(page, "France");
+  await app.jumpTo({ loop: 1, sequence: 62 });
+  return app;
+}
+
 const EARLY = { loop: 1, sequence: 2 };
 const SAVED = JSON.stringify({ name: "Lee", token: "0b5f1c52-6b0e-4c0f-9a57-3f1f0f6f5d11" });
 
@@ -181,6 +192,26 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
     await openPage(page, { loop: 1, sequence: 36 }, { door: "stuck", storage: SAVED });
     await expect(sharedLoop(page, 1)).toBeVisible();
     await expect(notice(page)).toHaveText("Getting your spot back…");
+  },
+  "first-sequence": async (page) => {
+    await openSynced(page, { loop: 1, sequence: 1 });
+    await joinAsLee(page);
+  },
+  "second-quarter": (page) => openRanked(page, { loop: 1, sequence: 18 }),
+  "widest-lead": (page) => openRanked(page, { loop: 1, sequence: 38 }),
+  "bronze-locked": async (page) => {
+    await openAllPicked(page);
+    await expect(pickStatus(page)).toHaveText("Your pick: France. Waiting for the result.");
+  },
+  "break-all-picked": async (page) => {
+    const { jumpToBreak } = await openAllPicked(page);
+    await jumpToBreak(1);
+    await expect(pickStatus(page)).toHaveText("France. You got it: +10 pts.");
+  },
+  "break-no-pick": async (page) => {
+    const { jumpToBreak } = await openResult(page, null, "Australia. No pick from you this time.");
+    await jumpToBreak(1);
+    await expect(pickStatus(page)).toHaveText("France. No pick from you this time.");
   },
   "break": async (page) => {
     const { jumpToBreak } = await openResult(page, "Australia", "Australia. You got it: +10 pts.");

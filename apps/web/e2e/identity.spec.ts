@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import {
   HIDDEN, SYNC, checkConsoleAfterEachTest, expectJoined, expectNoMark, expectNoTokenLeak, expectPicks,
-  expectRetryAfter, expectStandings, invite, joinAsLee, joinButton, joiningButton, line, myRow, nameField, nameStatus,
-  notice, noticesSeen, openPage, openSynced, pick, pickStatus, savedPlayer, submitName, textsSeen,
+  expectRetryAfter, expectStandings, invite, joinAsLee, joinButton, joiningButton, myRow, nameField, nameStatus,
+  notice, noticesSeen, nowLabel, openPage, openSynced, pick, pickStatus, savedPlayer, submitName, textsSeen,
 } from "./app";
 
 checkConsoleAfterEachTest();
@@ -23,14 +23,14 @@ test.describe("joining", () => {
     await expect.poll(() => room.received).toEqual([SYNC, { action: "join", v: 2, name: "Lee", token: expect.stringMatching(UUID) }]);
 
     // The room is still known meanwhile.
-    await expect(line(page)).toHaveText("1 playing");
+    await expect(nowLabel(page)).toHaveText("1 playing");
     await expect(pickStatus(page)).toHaveText("All picks stay hidden until they close.");
 
     // The roster never tells that I am in.
     room.sendRoster(["Zed", "Lee"]);
     await expectStandings(page, ["1 Chalk 0", "1 Flip 0", "1 Lee 0", "1 Rebel 0", "1 You 0", "1 Zed 0"]);
     await expect(joiningButton(page)).toBeVisible();
-    await expect(line(page)).toHaveText("2 playing");
+    await expect(nowLabel(page)).toHaveText("2 playing");
     expect(await savedPlayer(page)).toBeNull();
 
     room.sendJoined("Lee");

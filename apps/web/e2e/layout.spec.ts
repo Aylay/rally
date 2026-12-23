@@ -1,7 +1,7 @@
 // The visual foundation: fonts, themes, structure of the page and keyboard.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
-  checkConsoleAfterEachTest, expectFontsLoaded, expectMark, expectStandings, joinAsLee, leaderboard, line, nameField, nameStatus, notice,
+  checkConsoleAfterEachTest, expectFontsLoaded, expectMark, expectStandings, joinAsLee, leaderboard, line, nameField, nameStatus, notice, nowLabel,
   openLocal, openPage, openSynced, option, panel, pick, pickStatus, plays, requestedHosts, score, standingRows, submitName,
 } from "./app";
 
@@ -128,9 +128,17 @@ async function expectNoOverflow(page: Page) {
   expect(overflow).toBeLessThanOrEqual(0);
 }
 
-for (const width of [360, 390, 900, 1024, 1200, 1440]) {
-  test.describe(`overflow at ${width} px`, () => {
-    test.use({ viewport: { width, height: 844 } });
+for (const [width, height] of [[360, 844], [390, 844], [900, 844], [1024, 844], [1200, 844], [1440, 844], [1440, 680]]) {
+  test.describe(`overflow at ${width} x ${height} px`, () => {
+    test.use({ viewport: { width, height } });
+
+    test("none, at the first sequence and during the break", async ({ page }) => {
+      const { jumpToBreak } = await openSynced(page, { loop: 1, sequence: 1 });
+      await expect(nowLabel(page)).toHaveText("1 playing");
+      await expectNoOverflow(page);
+      await jumpToBreak(1);
+      await expectNoOverflow(page);
+    });
 
     test("none, with the longest names and texts", async ({ page }) => {
       const { room, jumpTo } = await openSynced(page, { loop: 1, sequence: 2 });
@@ -173,7 +181,7 @@ test("keyboard: Tab reaches the options before the nickname, and Enter picks", a
   await expect(nameField(page)).toBeFocused();
   await page.keyboard.type("Lee");
   await page.keyboard.press("Enter");
-  await expect(line(page)).toHaveText("2 playing");
+  await expect(nowLabel(page)).toHaveText("2 playing");
 });
 
 test.describe("on a phone", () => {
@@ -193,7 +201,7 @@ test.describe("on a phone", () => {
     await nameField(page).fill("Lee");
     await expectPanelTop(page, false);
     await page.getByRole("button", { name: "Join the game" }).click({ delay: 500 });
-    await expect(line(page)).toHaveText("2 playing");
+    await expect(nowLabel(page)).toHaveText("2 playing");
     await expectPanelTop(page, true);
   });
 
@@ -212,14 +220,14 @@ test.describe("state of the pick", () => {
   test("nobody else in the room: nothing is said about the picks of the others", async ({ page }) => {
     const { room } = await openSynced(page, START);
     await expect(pickStatus(page)).toHaveText("All picks stay hidden until they close.");
-    await expect(line(page)).toHaveText("1 playing");
+    await expect(nowLabel(page)).toHaveText("1 playing");
     room.sendRoster([]);
     await expect(pickStatus(page)).toHaveText(OPEN_ALONE);
-    await expect(line(page)).toHaveText("Now");
+    await expect(nowLabel(page)).toHaveText("Now");
     await joinAsLee(page);
     room.sendRoster(["Lee"]); // me, and only me
     await expect(pickStatus(page)).toHaveText(OPEN_ALONE);
-    await expect(line(page)).toHaveText("1 playing");
+    await expect(nowLabel(page)).toHaveText("1 playing");
   });
 
   test("without a connection, a visitor is not invited to join", async ({ page }) => {
@@ -236,7 +244,7 @@ test.describe("state of the pick", () => {
     await expect(pickStatus(page)).toHaveText(OPEN_ALONE);
     await pick(page, "France");
     await expect(pickStatus(page)).toHaveText(SOLO_ONLY);
-    await expect(line(page)).toHaveText("Now");
+    await expect(nowLabel(page)).toHaveText("Now");
     await expectStandings(page, ["1 Chalk 0", "1 Flip 0", "1 Rebel 0", "1 You 0"]);
   });
 });
