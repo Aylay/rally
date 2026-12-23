@@ -56,11 +56,12 @@ export default function Home() {
   const isRejoinSlow = useIsSlow(isWaiting, SLOW_MS);
   const boardTitleRef = useRef<HTMLHeadingElement>(null);
   const rank = me === null ? null : myRankSince(PREDICTIONS[0], standings, board, isWaiting)?.rank ?? null;
+  const points = isWaiting || (isSpotUnknown && !mine) ? null : mine?.points ?? 0;
   const finalRank = scores.isStale ? null : myRankSince(PREDICTIONS[PREDICTIONS.length - 1], standings, board, isWaiting);
 
   return (
     <>
-      <Header name={me} rank={rank} points={isWaiting ? null : mine?.points ?? 0} />
+      <Header name={me} rank={rank} points={points} />
       <Notice view={view} isReplaced={room.isReplaced} />
       <main data-loop={cycle} data-clock={synced ? "shared" : "local"}>
         {/* The key: another loop, or the shared clock taking over, is a new score and a new line, not a basket. */}

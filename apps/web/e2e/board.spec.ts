@@ -1,7 +1,7 @@
 // The leaderboard: the marks of each row, my row, the note, the sentence under the list and the layout.
 import { expect, test, type Page } from "@playwright/test";
 import {
-  checkConsoleAfterEachTest, expectJoined, expectMarks, expectPicks, expectPoints, expectRetryAfter, expectStandings, finalLabel, joinAsLee,
+  checkConsoleAfterEachTest, expectJoined, expectMarks, expectMe, expectPicks, expectPoints, expectRetryAfter, expectStandings, finalLabel, joinAsLee,
   leaderboard, line, myRow, notice, openLocal, openPage, openSynced, option, panel, pick, plays, scoresStatus, sharedLoop, standingRows, standings,
   submitName, untilArmed,
 } from "./app";
@@ -14,6 +14,8 @@ const at = (sequence: number, loop = 1) => ({ loop, sequence });
 const BOTS_AT_0 = { Chalk: "", Flip: "", Rebel: "" };
 const RESULTS = [16, 31, 72];
 const TO_COME = "toCome toCome toCome";
+const RECONNECTING = "Connection lost. Reconnecting…", REJOINING = "Getting your spot back…";
+const SOLO = "Shared play is unavailable. You're playing solo against the CPUs.";
 
 /** The line has moved there: the leaderboard, drawn at the same time, too. */
 const expectSequence = (page: Page, sequence: number) => expect(line(page).locator(`[data-now="${sequence}"]`)).toBeVisible();
@@ -105,8 +107,10 @@ test.describe("marks", () => {
   });
 
   test("after a reload without a connection, the picks that the server may have are not called missing", async ({ page }) => {
-    const room = await openPage(page, at(20), { storage: LEE, door: "refused" });
-    await expect(notice(page)).toHaveText("Connection lost. Reconnecting…");
+    const room = await openPage(page, at(5), { storage: LEE, door: "refused" });
+    for (const delay of [2000, 4000, 8000, 15000]) await expectRetryAfter(page, "socket", delay);
+    await expect(notice(page)).toHaveText(SOLO);
+    await expectSequence(page, 24);
     await expectMarks(page, { Lee: "? toCome toCome", Rebel: "correct toCome toCome" });
     expect(room.joins).toEqual([]);
   });
@@ -308,6 +312,78 @@ test.describe("my row, while I get my spot back", () => {
     await openRejoining(page, 40, true);
     await expect(myRow(page, "Lee")).toContainText("10");
     await expectMarks(page, { Lee: "correct missed toCome" });
+  });
+
+  test("after a reload without a connection, it only comes back once I play solo", async ({ page }) => {
+    await openPage(page, at(20), { storage: LEE, door: "refused" });
+    for (const delay of [2000, 4000, 8000, 15000]) {
+      await expect(notice(page)).toHaveText(RECONNECTING);
+      await expectMe(page, "Lee");
+      await expect(standingRows(page)).toHaveCount(3); // the CPUs
+      await expect(myRow(page, "Lee")).toHaveCount(0);
+      await expectRetryAfter(page, "socket", delay);
+    }
+    await expect(notice(page)).toHaveText(SOLO);
+    await expectStandings(page, ["1 Rebel 10", "2 Chalk 0", "2 Flip 0", "2 Lee 0"]);
+    await expectMe(page, "Lee Rank 2 0 pts");
+  });
+
+  for (const isKnown of [true, false]) {
+    test(`a cut before the server answers changes nothing: it ${isKnown ? "stays if the standings have it" : "is still not there"}`, async ({ page }) => {
+      const room = await openRejoining(page, 40, isKnown);
+      await expectMe(page, "Lee");
+      room.door = "stuck";
+      await room.cutConnection();
+      await expect(notice(page)).toHaveText(RECONNECTING);
+      await expect(myRow(page, "Lee")).toHaveCount(isKnown ? 1 : 0);
+      await expectMe(page, isKnown ? "Lee Rank 2 10 pts" : "Lee");
+      if (isKnown) await expectMarks(page, { Lee: "correct missed toCome" });
+
+      await expectRetryAfter(page, "socket", 2000);
+      await expect.poll(() => room.connections).toBe(2);
+      await expect(myRow(page, "Lee")).toHaveCount(isKnown ? 1 : 0);
+      room.unblock("open");
+      await expect(notice(page)).toHaveText(REJOINING);
+      await room.handled();
+      await expect(myRow(page, "Lee")).toHaveCount(isKnown ? 1 : 0);
+      await expectMe(page, "Lee");
+
+      room.knows(ANSWERS);
+      room.sendJoined("Lee");
+      await expect(myRow(page, "Lee")).toContainText("10");
+      await expectMe(page, "Lee Rank 2 10 pts");
+    });
+  }
+
+  test("after a simple cut, it stays with its points", async ({ page }) => {
+    const { room } = await openRoomIn(page, 40);
+    await expectMe(page, "Lee Rank 2 10 pts");
+    room.door = "stuck";
+    room.joinAnswer = "silent";
+    await room.cutConnection();
+    await expect(notice(page)).toHaveText(RECONNECTING);
+    await expect(myRow(page, "Lee")).toContainText("10");
+    await expectMe(page, "Lee Rank 2 10 pts");
+    await expectRetryAfter(page, "socket", 2000);
+    await expect.poll(() => room.connections).toBe(2);
+    await expectMe(page, "Lee Rank 2 10 pts");
+    room.unblock("open");
+    await expect(notice(page)).toHaveText(REJOINING);
+    await expect(myRow(page, "Lee")).toContainText("10");
+  });
+
+  test("after a simple cut, a row that the page computes stays with its points", async ({ page }) => {
+    const { room, jumpTo } = await openSynced(page, at(5));
+    await joinAsLee(page);
+    await pick(page, "Australia");
+    room.syncAnswer = "silent";
+    await jumpTo(at(18));
+    await expectPoints(page, 10);
+    room.door = "stuck";
+    await room.cutConnection();
+    await expect(notice(page)).toHaveText(RECONNECTING);
+    await expect(myRow(page, "Lee")).toContainText("10");
+    await expectPoints(page, 10);
   });
 
   test("after a cut, it stays", async ({ page }) => {

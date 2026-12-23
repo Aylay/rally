@@ -43,7 +43,7 @@ export default function JoinForm({ view, name, setName, refusal, join, exitRef }
   useEffect(() => {
     if (!refusal) return;
     isSubmitted.current = false;
-    if (hasFocus()) fieldRef.current?.focus();
+    if (refusal.isAnswer && hasFocus()) fieldRef.current?.focus();
   }, [refusal]);
 
   useEffect(() => {

@@ -36,8 +36,11 @@ const NO_ENTRIES: ReturnType<ReturnType<typeof createPicks>["get"]>["entries"] =
 export type RoomView =
   | "local-replay" | "hidden" | "joined" | "rejoining" | "reconnecting" | "solo-offline"
   | "waiting" | "joining" | "form";
-/** Why the nickname is refused. Each refusal is a new object, even for the same reason. */
-export type Refusal = { reason: "taken" | NameRefusal };
+/**
+ * Why the nickname is refused. Each refusal is a new object, even for the same reason. `isAnswer`: it answers
+ * the player, who has just sent the form. Otherwise, the page was asking for the spot again on its own.
+ */
+export type Refusal = { reason: "taken" | NameRefusal; isAnswer: boolean };
 
 /** The single state that the page shows. The order matters: the first that fits wins. */
 function viewOf(link: Link, player: Player | null, isSynced: boolean, isLocalReplay: boolean): RoomView {
@@ -151,7 +154,7 @@ export default function useRallyRoom(opts: {
       case "name_invalid":
         if (!isJoinAwaited) return;
         leave();
-        setRefusal({ reason: message.type === "name_taken" ? "taken" : message.reason });
+        setRefusal({ reason: message.type === "name_taken" ? "taken" : message.reason, isAnswer: current.stage === "joining" });
         break;
       case "replaced":
         if (!current) return;
@@ -209,7 +212,7 @@ export default function useRallyRoom(opts: {
   function join() {
     if (view !== "form") return;
     const nickname = checkNickname(name);
-    if (!nickname.ok) return setRefusal({ reason: nickname.reason });
+    if (!nickname.ok) return setRefusal({ reason: nickname.reason, isAnswer: true });
     setRefusal(null);
     setIsReplaced(false);
     sendJoin({ name: nickname.name, isConfirmed: false, stage: "joining", isSaved: false });
@@ -220,7 +223,7 @@ export default function useRallyRoom(opts: {
     : view === "joined" ? "joined" : "offline";
   return {
     view, name, setName, refusal, isReplaced, me, join, mode,
-    isSpotUnknown: view === "rejoining" && player !== null && player.isSaved,
+    isSpotUnknown: (view === "rejoining" || view === "reconnecting") && player !== null && player.isSaved,
     arePicksUnknown: mode === "offline" && !picksState.isComplete,
     /** The server has told that I am the only player in the room. */
     isAlone: view === "joined" && me !== null && isRosterFresh && roster.includes(me) && roster.every((player) => player === me),

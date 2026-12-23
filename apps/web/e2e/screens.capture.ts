@@ -2,7 +2,7 @@
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import {
-  checkConsoleAfterEachTest, expectConnecting, expectFontsLoaded, expectPicks, joinAsLee, nameField, nameStatus, notice,
+  checkConsoleAfterEachTest, expectConnecting, expectFontsLoaded, expectPicks, expectRetryAfter, joinAsLee, nameField, nameStatus, notice,
   openLocal, openPage, openSynced, pick, pickStatus, score, scoresStatus, sharedLoop, standings, submitName, untilArmed,
 } from "./app";
 import { BOARD_STATES } from "./boardStates";
@@ -83,6 +83,21 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
   "solo-offline": async (page) => {
     await openPage(page, EARLY, { door: "refused" });
     await expect(notice(page)).toHaveText("Shared play is unavailable. You're playing solo against the CPUs.");
+  },
+  "reconnecting-after-reload": async (page) => {
+    await openPage(page, { loop: 1, sequence: 20 }, { door: "refused", storage: SAVED });
+    await expect(notice(page)).toHaveText("Connection lost. Reconnecting…");
+  },
+  "solo-after-reload": async (page) => {
+    await openPage(page, { loop: 1, sequence: 20 }, { door: "refused", storage: SAVED });
+    for (const delay of [2000, 4000, 8000, 15000]) await expectRetryAfter(page, "socket", delay);
+    await expect(notice(page)).toHaveText("Shared play is unavailable. You're playing solo against the CPUs.");
+  },
+  "name-taken-on-return": async (page) => {
+    const room = await openPage(page, { loop: 1, sequence: 5 }, { door: "stuck", storage: SAVED });
+    room.joinAnswer = { type: "name_taken", name: "Lee" };
+    room.unblock("open");
+    await expect(nameStatus(page)).toHaveText("That name is taken. Try another.");
   },
   "name-length": (page) => refuseName(page, "a", "Use 2 to 20 characters."),
   "name-charset": (page) => refuseName(page, "a--b", "Use letters and numbers, with single spaces or hyphens between them."),

@@ -1,9 +1,10 @@
 // The nickname form: what it says, and where the focus goes.
 import { expect, test, type Page } from "@playwright/test";
 import {
-  SYNC, checkConsoleAfterEachTest, expectJoined, expectRetryAfter, invite, joinButton, joiningButton, leaderboard, nameField, nameStatus, notice, openSynced, option,
+  SYNC, checkConsoleAfterEachTest, expectJoined, expectRetryAfter, invite, joinButton, joiningButton, leaderboard, nameField, nameStatus, notice, openPage, openSynced, option,
   panel,
 } from "./app";
+import { LEE } from "./panelStates";
 
 checkConsoleAfterEachTest();
 
@@ -127,6 +128,45 @@ for (const viewport of [PHONE, { width: 1440, height: 900 }]) {
         await expect(option(page, "Australia")).toBeFocused();
       }
     });
+
+    for (const [when, answer, message] of [
+      ["after a reload", { type: "name_taken", name: "Lee" }, "That name is taken. Try another."],
+      ["after a cut", { type: "name_invalid", reason: "reserved" }, "That name is reserved. Try another."],
+      ["after a cut, for a name never accepted", { type: "name_taken", name: "Lee" }, "That name is taken. Try another."],
+    ] as const) {
+      test(`a name refused on an automatic return, ${when}: explained, and the focus does not move`, async ({ page }) => {
+        const isReload = when === "after a reload";
+        const room = isReload ? await openPage(page, START, { storage: LEE, door: "stuck" }) : (await openSynced(page, START)).room;
+        if (isReload) {
+          await expect(notice(page)).toHaveText("Getting your spot back…");
+          room.joinAnswer = answer;
+          room.unblock("open");
+        } else {
+          if (when !== "after a cut") room.joinAnswer = "silent";
+          await nameField(page).fill("Lee");
+          await nameField(page).press("Enter");
+          if (when === "after a cut") {
+            await expectJoined(page);
+            await expect(title(page)).toBeFocused();
+            await title(page).blur(); // the focus is nowhere
+          } else await expect.poll(() => room.joins.length).toBe(1);
+          await room.cutConnection();
+          await expect(notice(page)).toHaveText("Connection lost. Reconnecting…");
+          room.joinAnswer = answer;
+          await expectRetryAfter(page, "socket", 2000);
+        }
+        await expectError(page, message);
+        await expect(nameStatus(page)).toHaveRole("alert");
+        await room.handled();
+        await expect(page.locator("body")).toBeFocused();
+        await expect(option(page, "France")).toBeInViewport({ ratio: 1 });
+
+        await joinButton(page).click();
+        await expect.poll(() => room.joins.length).toBe(isReload ? 2 : 3);
+        await expectError(page, message);
+        await expect(nameField(page)).toBeFocused();
+      });
+    }
 
     test("a press on the button right after an answer counts as being in the form", async ({ page }) => {
       const { room } = await openSynced(page, START);
