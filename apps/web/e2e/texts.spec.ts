@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { wordsOf } from "../app/pickText";
 import { partsOf, text } from "../app/texts";
 
 test("a text is filled with its values", () => {
@@ -17,4 +18,13 @@ test("the bar becomes a space, and splits the sentence in bold from the rest", (
 
 test("a value is never read as a part of the text", () => {
   expect(partsOf("pick.miss", { answer: "a|b", pick: "$& {answer}" })).toEqual(["a|b.", "You picked $& {answer}."]);
+});
+
+test("a visitor who has picked is invited to join only when it is possible", () => {
+  for (const view of ["hidden", "solo-offline", "local-replay"] as const) {
+    expect(wordsOf("pick-solo", { view, hasOthers: false })).toBe("pick.soloOnly");
+  }
+  for (const view of ["form", "joining"] as const) {
+    expect(wordsOf("pick-solo", { view, hasOthers: false })).toBe("pick.soloVisitor");
+  }
 });

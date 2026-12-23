@@ -55,9 +55,15 @@ export function pickTextOf(entry: PickEntry, phase: Phase, mode: PlayMode): Pick
   return phase === "locked" && OPEN_ONLY.includes(text) ? null : text;
 }
 
+/** The connection is open and the roster is up to date, with or without my spot. */
+export const isRosterLive = (view: RoomView) => view === "joined" || view === "joining" || view === "form";
+
 /** `hasOthers`: at least one other player is in the room. */
 export function wordsOf(text: PickText, { view, hasOthers }: { view: RoomView; hasOthers: boolean }): TextId {
-  if (text === "pick-prompt") return hasOthers && (view === "joined" || view === "form") ? "pick.open" : "pick.openAlone";
-  if (text === "pick-solo") return view === "solo-offline" || view === "local-replay" ? "pick.soloOnly" : "pick.soloVisitor";
+  if (text === "pick-prompt") return hasOthers && isRosterLive(view) ? "pick.open" : "pick.openAlone";
+  if (text === "pick-solo") {
+    const cannotJoin = view === "solo-offline" || view === "local-replay" || view === "hidden";
+    return cannotJoin ? "pick.soloOnly" : "pick.soloVisitor";
+  }
   return TEXTS[text];
 }

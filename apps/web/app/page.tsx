@@ -11,7 +11,7 @@ import useMatchClock, { TICK_MS } from "./useMatchClock";
 import useRallyRoom from "./useRallyRoom";
 
 import { boardOf, chipOf, isMine } from "./board";
-import { choiceOf, pickTextOf } from "./pickText";
+import { choiceOf, isRosterLive, pickTextOf } from "./pickText";
 import { SEED_EVENTS, PREDICTIONS, deriveState, lifecycle, resolve } from "@rally/engine";
 import type { Phase } from "@rally/engine";
 
@@ -49,15 +49,13 @@ export default function Home() {
   const standings = boardOf(board);
   const points = standings.find((row) => isMine(row, me))?.points ?? 0;
 
-  const isRosterKnown = (view === "joined" || view === "form") && roster.length > 0;
-
   return (
     <>
       <Header points={points} />
       <Notice view={view} isReplaced={room.isReplaced} />
       <main data-loop={cycle} data-clock={synced ? "shared" : "local"}>
         <Score score={score} period={match.period} gameClock={match.gameClock} isBreak={paused} />
-        <Line lead={score.team_fra - score.team_aus} playing={isRosterKnown ? roster.length : null} />
+        <Line lead={score.team_fra - score.team_aus} playing={isRosterLive(view) && roster.length > 0 ? roster.length : null} />
         <div className="below">
           <Prediction active={active} phase={phase} pick={active ? choices[active.id] ?? null : null}
                       pickText={active ? pickTextOf(room.picks.get(active.id) ?? {}, phase, room.mode) : null}

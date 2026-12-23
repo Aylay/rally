@@ -22,16 +22,23 @@ test.describe("joining", () => {
     await expect(joiningButton(page)).toBeDisabled();
     await expect.poll(() => room.received).toEqual([SYNC, { action: "join", v: 2, name: "Lee", token: expect.stringMatching(UUID) }]);
 
+    // The room is still known meanwhile.
+    await expect(line(page)).toHaveText("1 playing");
+    await expect(pickStatus(page)).toHaveText("All picks stay hidden until they close.");
+
     // The roster never tells that I am in.
     room.sendRoster(["Zed", "Lee"]);
     await expectStandings(page, ["1 Chalk 0", "1 Flip 0", "1 Lee 0", "1 Rebel 0", "1 You 0", "1 Zed 0"]);
     await expect(joiningButton(page)).toBeVisible();
-    await expect(line(page)).toHaveText("Now");
+    await expect(line(page)).toHaveText("2 playing");
     expect(await savedPlayer(page)).toBeNull();
 
     room.sendJoined("Lee");
     await expectJoined(page);
     await expect(notice(page)).toHaveText("");
+    // From the form to the spot, the count never gives way to "Now".
+    const counts = await textsSeen(page, "line");
+    expect(counts.slice(counts.indexOf("1 playing"))).toEqual(["1 playing", "2 playing"]);
     expect(await savedPlayer(page)).toEqual({ name: "Lee", token: room.token });
     expect(await noticesSeen(page)).not.toContain("Getting your spot back…");
     expect(room.received).toHaveLength(2);
