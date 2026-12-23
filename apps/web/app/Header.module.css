@@ -1,0 +1,11 @@
+.header { min-height: var(--head); padding-inline: var(--gutter); display: flex; align-items: center; gap: var(--s-3); }
+.name { font-size: 32px; font-weight: 900; }
+.replay { padding: 3px 7px 2px; border: 2px solid var(--ink); border-radius: 3px; font: 800 18px/1 var(--display); }
+.game { display: none; color: var(--ink-2); }
+.points { margin-left: auto; font: 800 26px/1 var(--display); white-space: nowrap; }
+
+@media (min-width: 900px) {
+  .name { font-size: 40px; }
+  .replay { font-size: 20px; }
+  .game { display: block; }
+}

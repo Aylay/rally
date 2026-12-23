@@ -6,7 +6,7 @@ import {
 import type { Scores } from "./scores";
 
 export const WIN_POINTS = 10;
-const VISITOR = "You"; // a reserved nickname: no player has it
+const VISITOR = "You"; // the key of my row, not its text. A reserved nickname: no player has it
 const MAX_HUMAN_ROWS = 100; // the server cuts the table there
 
 type Choices = Record<string, string>;
@@ -34,7 +34,7 @@ export function boardOf(board: Board): Standing[] {
 
 export const isMine = (row: Standing, me: string | null) => !row.isBot && row.name === (me ?? VISITOR);
 
-export const PICKED = "Picked";
+export const PICKED = "picked"; // not a choice: they have answered, that is all we know
 
 /**
  * The pick to show next to a row: a choice, PICKED, or null. Mine is always visible. For the

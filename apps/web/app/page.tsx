@@ -1,260 +1,73 @@
 "use client";
-import Presence from "./Presence";
+import Header from "./Header";
+import JoinForm from "./JoinForm";
+import Leaderboard from "./Leaderboard";
+import Line from "./Line";
+import Notice from "./Notice";
+import Plays from "./Plays";
+import Prediction from "./Prediction";
+import Score from "./Score";
 import useMatchClock, { TICK_MS } from "./useMatchClock";
 import useRallyRoom from "./useRallyRoom";
 
-import { PICKED, WIN_POINTS, boardOf, chipOf, isMine } from "./board";
-import { choiceOf, pickTextOf, wordsOf } from "./pickText";
+import { boardOf, chipOf, isMine } from "./board";
+import { choiceOf, isRosterLive, pickTextOf } from "./pickText";
 import { SEED_EVENTS, PREDICTIONS, deriveState, lifecycle, resolve } from "@rally/engine";
-import type { Phase, PredictionId } from "@rally/engine";
+import type { Phase } from "@rally/engine";
 
-// Points by event type — DISPLAY only (the +2/+3 badge of the feed). The score itself
+// Points by event type — DISPLAY only (the +2/+3 of the scoring plays). The score itself
 // comes from the engine.
 const PTS: Record<string, number> = { shot_2pts: 2, shot_3pts: 3, free_throw: 1 };
-
-const C = { bg: "#0a0d12", panel: "#10151d", line: "#202a38", ink: "#f1efe9", muted: "#828c9c",
-            fra: "#3b74ff", aus: "#f5c518", live: "#ff5640", win: "#34e29a" };
-const TEAMS = [
-  { id: "team_fra", name: "France", abbr: "FRA", color: C.fra },
-  { id: "team_aus", name: "Australia", abbr: "AUS", color: C.aus },
-];
-// Fixed reference data: display names and team of each player.
-const PLAYERS: Record<string, string> = { player_ntilikina: "Ntilikina", player_fournier: "Fournier", player_batum: "Batum", player_mbaye: "M'Baye", player_gobert: "Gobert", player_decolo: "De Colo", player_poirier: "Poirier", player_albicy: "Albicy", player_labeyrie: "Labeyrie", player_toupane: "Toupane", player_mills: "Mills", player_dellavedova: "Dellavedova", player_ingles: "Ingles", player_kay: "Kay", player_bogut: "Bogut", player_baynes: "Baynes", player_landale: "Landale" };
-const PLAYER_TEAM: Record<string, string> = { player_ntilikina: "team_fra", player_fournier: "team_fra", player_batum: "team_fra", player_mbaye: "team_fra", player_gobert: "team_fra", player_decolo: "team_fra", player_poirier: "team_fra", player_albicy: "team_fra", player_labeyrie: "team_fra", player_toupane: "team_fra", player_mills: "team_aus", player_dellavedova: "team_aus", player_ingles: "team_aus", player_kay: "team_aus", player_bogut: "team_aus", player_baynes: "team_aus", player_landale: "team_aus" };
-const isTeam = (id: string) => id.startsWith("team_");
-const nameOf = (id: string) => TEAMS.find((t) => t.id === id)?.name ?? id;
-const colorOf = (id: string) => TEAMS.find((t) => t.id === id)?.color ?? C.line;
-const abbrOf = (id: string) => TEAMS.find((t) => t.id === id)?.abbr ?? "";
-const labelOf = (id: string) => (isTeam(id) ? nameOf(id) : PLAYERS[id] ?? id);
-const shortOf = (id: string) => (isTeam(id) ? abbrOf(id) : PLAYERS[id] ?? id);
-const dotColorOf = (id: string) => (isTeam(id) ? colorOf(id) : colorOf(PLAYER_TEAM[id] ?? ""));
-
-// The bots live in the engine (@rally/engine): deterministic, seeded by (loop, prediction, bot).
-
-// Text of each prediction. The predictions themselves, their windows and their phases come from the engine.
-// The server judges each pick; the page only closes the options when the lock comes.
-const QUESTIONS: Record<PredictionId, string> = {
-  pred_q1_leader: "Who leads at the end of Q1?",
-  pred_h1_topscorer: "Top scorer in the first half?",
-  pred_bronze: "Who wins the bronze medal?",
-};
 
 export default function Home() {
   const { seq, cycle, paused, synced, isLocalReplay } = useMatchClock();
 
   // THE shared room: identity, presence, picks and scores, a single connection for everything.
   const room = useRallyRoom({ cycle, seq, isSynced: synced, isLocalReplay });
-  const { me, scores } = room;
+  const { me, scores, view, roster } = room;
 
   // The choices on screen: confirmed by the server or not yet.
   const choices: Record<string, string> = {};
   for (const [id, entry] of room.picks) { const choice = choiceOf(entry); if (choice) choices[id] = choice; }
 
-  const view = deriveState(SEED_EVENTS, seq);
-  const score = { team_fra: view.scoreByTeam.team_fra ?? 0, team_aus: view.scoreByTeam.team_aus ?? 0 };
-  const lead = score.team_fra - score.team_aus;
-  const mag = Math.min(Math.abs(lead) / 15, 1);
-  const leader = lead > 0 ? TEAMS[0] : lead < 0 ? TEAMS[1] : null;
-  const justScored = (() => { const e = SEED_EVENTS.find((ev) => ev.sequence === seq); return e && PTS[e.type] ? e.teamId : null; })();
-  const feed = SEED_EVENTS.filter((e) => e.sequence <= seq && PTS[e.type]).reverse();
-  const onAir = !paused && view.status === "playing";
+  const match = deriveState(SEED_EVENTS, seq);
+  const score = { team_fra: match.scoreByTeam.team_fra ?? 0, team_aus: match.scoreByTeam.team_aus ?? 0 };
+  const plays = SEED_EVENTS.filter((e) => e.sequence <= seq && PTS[e.type]).reverse()
+    .map((event) => ({ event, points: PTS[event.type] }));
 
   // Active prediction: the one in progress (open/locked), else the last resolved, else none.
   const inFlight = PREDICTIONS.find((p) => { const ph = lifecycle(p, seq); return ph === "open" || ph === "locked"; });
   const lastResolved = [...PREDICTIONS].reverse().find((p) => lifecycle(p, seq) === "resolved");
   const active = inFlight ?? lastResolved ?? null;
   const phase: Phase = active ? lifecycle(active, seq) : "hidden";
-  const aPick = active ? choices[active.id] ?? null : null;
-  const aText = active ? pickTextOf(room.picks.get(active.id) ?? {}, phase, room.mode) : null;
   const winners = active && phase === "resolved" ? resolve(active, deriveState(SEED_EVENTS, active.resolveAtSequence)) : [];
-  const isCorrect = aPick !== null && winners.includes(aPick);
-  const aIndex = active ? PREDICTIONS.indexOf(active) + 1 : 0;
-  const secsToLock = active ? Math.max(0, Math.ceil((active.lockAtSequence - seq) * TICK_MS / 1000)) : 0;
+  const secondsToLock = active ? Math.max(0, Math.ceil((active.lockAtSequence - seq) * TICK_MS / 1000)) : 0;
   const lockFraction = active ? Math.max(0, Math.min(1, (active.lockAtSequence - seq) / (active.lockAtSequence - active.openAtSequence))) : 0;
 
   // Leaderboard OF THE LOOP: the rows of the server as soon as a player has answered. My points are those of my row.
-  const board = { cycle, seq, scores, roster: room.roster, me, choices };
+  const board = { cycle, seq, scores, roster, me, choices };
   const standings = boardOf(board);
   const points = standings.find((row) => isMine(row, me))?.points ?? 0;
-  const scoresText = !room.isOpen ? "" : scores.isUpdating ? "Updating scores…" : scores.isStale ? "Scores may be out of date." : "";
 
   return (
-    <main style={{ background: `radial-gradient(130% 90% at 50% -15%, #18263b 0%, transparent 55%), ${C.bg}`,
-                   minHeight: "100vh", color: C.ink, fontFamily: "'Archivo', system-ui, sans-serif",
-                   padding: "28px 18px", display: "flex", justifyContent: "center", position: "relative", overflow: "hidden" }}>
-      <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
-        @keyframes rallyPulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.35;transform:scale(.78)} }
-        @keyframes rallyFlash { 0%{opacity:.9} 100%{opacity:0} }
-        .mono { font-family:'IBM Plex Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
-        @media (prefers-reduced-motion: reduce){ *{animation:none !important; transition:none !important} }
-      `}</style>
-
-      <div style={{ width: "100%", maxWidth: 760, paddingBottom: 190 }}>
-        <header style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 26 }}>
-          <div style={{ display: "flex", alignItems: "baseline", gap: 14 }}>
-            <span style={{ fontWeight: 900, fontSize: 22, letterSpacing: "0.34em", paddingLeft: 2 }}>RALLY</span>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-              <span style={{ width: 8, height: 8, borderRadius: 99, background: onAir ? C.ink : C.muted, animation: onAir ? "rallyPulse 1.4s ease-in-out infinite" : "none" }} />
-              <span className="mono" style={{ fontSize: 11, letterSpacing: "0.22em", color: onAir ? C.ink : C.muted }}>{paused ? "BREAK" : "REPLAY"}</span>
-            </span>
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 7 }}>
-            <span className="mono" style={{ fontSize: 12, fontWeight: 600, letterSpacing: "0.12em", color: C.win, border: `1px solid ${C.line}`, borderRadius: 99, padding: "3px 11px" }}>{points} PTS</span>
-            <span className="mono" style={{ fontSize: 11, color: C.muted, letterSpacing: "0.14em", textAlign: "right", lineHeight: 1.5 }}>
-              REPLAY · 2019 FIBA WORLD CUP<br /><span style={{ opacity: 0.7 }}>FRANCE–AUSTRALIA · LOOP #{cycle}{synced ? " · SERVER-SYNCED" : ""}</span>
-            </span>
-          </div>
-        </header>
-
-        <Presence view={room.view} roster={room.roster} name={room.name} setName={room.setName} nameError={room.nameError}
-                  isReplaced={room.isReplaced} hasPick={Object.keys(choices).length > 0} me={me} join={room.join} />
-
-        <section style={{ background: C.panel, border: `1px solid ${C.line}`, borderRadius: 16, padding: "26px 28px 30px" }}>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 14 }}>
-            {TEAMS.map((t, i) => {
-              const lit = justScored === t.id, isLeading = leader?.id === t.id;
-              return [
-                i === 1 && (
-                  <div key="clock" style={{ textAlign: "center", minWidth: 92 }}>
-                    <div className="mono" style={{ fontSize: 13, color: C.muted, letterSpacing: "0.18em" }}>Q{view.period || 1}</div>
-                    <div className="mono" style={{ fontSize: 30, fontWeight: 600, marginTop: 2 }}>{view.gameClock}</div>
-                  </div>
-                ),
-                <div key={t.id} style={{ textAlign: i === 0 ? "left" : "right" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 9, justifyContent: i === 0 ? "flex-start" : "flex-end" }}>
-                    <span style={{ width: 10, height: 10, borderRadius: 2, background: t.color, boxShadow: isLeading ? `0 0 14px ${t.color}` : "none" }} />
-                    <span style={{ fontWeight: 700, fontSize: 15, letterSpacing: "0.04em", color: isLeading ? C.ink : C.muted }}>{t.name}</span>
-                  </div>
-                  <div style={{ position: "relative" }}>
-                    <span style={{ display: "block", position: "relative", zIndex: 1, fontWeight: 800, fontSize: 76, lineHeight: 1, letterSpacing: "-0.03em", fontVariantNumeric: "tabular-nums", color: isLeading ? C.ink : "#cfd4dc", marginTop: 6 }}>{score[t.id as "team_fra" | "team_aus"]}</span>
-                    {lit && <span style={{ position: "absolute", inset: -6, borderRadius: 12, background: t.color, animation: "rallyFlash .7s ease-out forwards", pointerEvents: "none", zIndex: 0 }} />}
-                  </div>
-                </div>,
-              ];
-            })}
-          </div>
-          <div style={{ marginTop: 26 }}>
-            <div style={{ position: "relative", height: 12, borderRadius: 99, background: "#0c1119", border: `1px solid ${C.line}`, overflow: "hidden" }}>
-              <div style={{ position: "absolute", left: "50%", top: 0, bottom: 0, width: 1, background: C.line, transform: "translateX(-0.5px)" }} />
-              <div style={{ position: "absolute", top: 0, bottom: 0, left: lead >= 0 ? `${50 - mag * 50}%` : "50%", width: `${mag * 50}%`,
-                            background: lead >= 0 ? C.fra : C.aus, transition: "left .6s cubic-bezier(.4,0,.2,1), width .6s cubic-bezier(.4,0,.2,1), background .3s" }} />
-            </div>
-            <div className="mono" style={{ marginTop: 9, fontSize: 11, letterSpacing: "0.16em", color: C.muted, textAlign: "center" }}>
-              {lead === 0 ? "TIED — ANYONE'S GAME" : `${leader!.name.toUpperCase()} LEAD · +${Math.abs(lead)}`}
-            </div>
-          </div>
-        </section>
-
-        {/* SHARED leaderboard: you + the players + CPU bots */}
-        <section style={{ marginTop: 22 }}>
-          <div className="mono" style={{ fontSize: 11, letterSpacing: "0.22em", color: C.muted, marginBottom: 10, display: "flex", justifyContent: "space-between" }}>
-            <span>STANDINGS · THIS LOOP</span><span style={{ opacity: 0.7 }}>🤖 = CPU</span>
-          </div>
-          {/* Always rendered, so that a change is announced. Empty, it leaves the layout untouched. */}
-          <div role="status" style={{ position: scoresText ? "static" : "absolute", fontSize: 12, color: C.muted, marginBottom: 10 }}>{scoresText}</div>
-          <div style={{ background: C.panel, border: `1px solid ${C.line}`, borderRadius: 12, overflow: "hidden" }}>
-            {standings.map((s, idx) => {
-              const isYou = isMine(s, me);
-              const chip = active && chipOf(s, active, board);
-              return (
-                <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 14px",
-                                         background: isYou ? "#141d2b" : "transparent", borderTop: idx === 0 ? "none" : `1px solid ${C.line}` }}>
-                  <span className="mono" style={{ width: 14, fontSize: 12, color: C.muted }}>{s.rank}</span>
-                  <span style={{ fontSize: 13, width: 18, textAlign: "center" }}>{s.isBot ? "🤖" : "🧑"}</span>
-                  <span style={{ flex: 1, fontWeight: isYou ? 700 : 600, fontSize: 14, color: isYou ? C.ink : "#c3c9d4" }}>
-                    {s.isBot ? `CPU · ${s.name}` : s.name}{isYou && s.name !== "You" && <span style={{ color: C.muted, fontWeight: 500 }}> (you)</span>}
-                  </span>
-                  {chip === PICKED ? <span className="mono" style={{ fontSize: 11, color: C.muted }}>{chip}</span>
-                    : chip
-                    ? <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <span style={{ width: 8, height: 8, borderRadius: 2, background: dotColorOf(chip) }} />
-                        <span className="mono" style={{ fontSize: 11, color: C.muted }}>{shortOf(chip)}</span>
-                      </span>
-                    : <span className="mono" style={{ fontSize: 11, color: C.muted, opacity: 0.5 }}>…</span>}
-                  <span className="mono" style={{ fontSize: 13, fontWeight: 700, minWidth: 30, textAlign: "right", color: s.points > 0 ? C.win : C.muted }}>{s.points}</span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        <section style={{ marginTop: 22 }}>
-          <div className="mono" style={{ fontSize: 11, letterSpacing: "0.22em", color: C.muted, marginBottom: 10 }}>PLAY-BY-PLAY</div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            {feed.length === 0 && <div style={{ color: C.muted, fontSize: 14, padding: "10px 0" }}>Waiting for tip-off…</div>}
-            {feed.map((e) => {
-              const t = TEAMS.find((x) => x.id === e.teamId);
-              return (
-                <div key={e.sequence} style={{ display: "flex", alignItems: "center", gap: 14, padding: "9px 12px", borderRadius: 9, background: e.sequence === seq ? "#141b25" : "transparent", transition: "background .4s" }}>
-                  <span className="mono" style={{ fontSize: 12, color: C.muted, width: 44 }}>{e.gameClock}</span>
-                  <span style={{ width: 3, alignSelf: "stretch", borderRadius: 2, background: t?.color ?? C.line }} />
-                  <span style={{ flex: 1, fontSize: 14, color: C.ink }}>{e.descriptionEn ?? e.descriptionFr ?? ""}</span>
-                  <span className="mono" style={{ fontSize: 13, fontWeight: 600, color: t?.color }}>+{PTS[e.type]}</span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      </div>
-
-      {/* prediction card: one at a time, slides up from the bottom */}
-      <div style={{ position: "fixed", left: 0, right: 0, bottom: 0, display: "flex", justifyContent: "center", zIndex: 50,
-                    padding: "0 18px 18px", pointerEvents: "none",
-                    transform: active && phase !== "hidden" ? "translateY(0)" : "translateY(160%)",
-                    transition: "transform .5s cubic-bezier(.4,0,.2,1)" }}>
-        <div style={{ pointerEvents: "auto", width: "100%", maxWidth: 760, background: "#0e141d", border: `1px solid ${C.line}`,
-                      borderRadius: 16, padding: "18px 20px", boxShadow: "0 -24px 60px rgba(0,0,0,.55)" }}>
-          <div style={{ height: 3, borderRadius: 99, background: "#1a2330", overflow: "hidden", marginBottom: 14 }}>
-            {phase === "open" && <div style={{ height: "100%", width: `${lockFraction * 100}%`, background: C.live, transition: `width ${TICK_MS}ms linear` }} />}
-          </div>
-
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span className="mono" style={{ fontSize: 11, letterSpacing: "0.22em", color: phase === "resolved" ? (isCorrect ? C.win : C.live) : phase === "locked" ? C.muted : C.live }}>
-                {phase === "resolved" ? "RESULT" : "PREDICTION"}
-              </span>
-              <span className="mono" style={{ fontSize: 10, letterSpacing: "0.12em", color: C.muted, opacity: 0.7 }}>{aIndex}/{PREDICTIONS.length}</span>
-            </span>
-            <span className="mono" style={{ fontSize: 11, letterSpacing: "0.14em", color: phase === "open" ? C.live : C.muted }}>
-              {phase === "open" ? `LOCKS IN 0:${String(secsToLock).padStart(2, "0")}` : phase === "locked" ? "PICKS CLOSED" : "FINAL"}
-            </span>
-          </div>
-
-          <div style={{ fontWeight: 700, fontSize: 17, marginBottom: 14 }}>{active && QUESTIONS[active.id]}</div>
-
-          <div style={{ display: "flex", gap: 10 }}>
-            {active?.options.map((opt) => {
-              const isPick = aPick === opt;
-              const isWinner = winners.includes(opt);
-              let border = C.line, bg = "transparent", col = C.muted, tag: string | null = null;
-              if (phase === "open") { if (isPick) { border = dotColorOf(opt); bg = dotColorOf(opt) + "22"; col = C.ink; } }
-              else if (phase === "locked") { if (isPick) { border = dotColorOf(opt); bg = dotColorOf(opt) + "14"; col = C.ink; tag = "YOUR PICK"; } }
-              else { if (isWinner) { border = C.win; col = C.ink; tag = "WINNER"; } else if (isPick) { border = C.live; col = C.muted; }
-                     if (isPick && !isWinner) tag = "YOUR PICK"; if (isPick && isWinner) tag = "YOUR PICK ✓"; }
-              return (
-                <button key={opt} onClick={() => room.click(active.id, opt)} disabled={phase !== "open"}
-                  style={{ flex: 1, padding: "13px 14px", borderRadius: 12, border: `1.5px solid ${border}`, background: bg, color: col,
-                           fontFamily: "inherit", fontWeight: 700, fontSize: 14, cursor: phase === "open" ? "pointer" : "default",
-                           transition: "all .2s", display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
-                  <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span style={{ width: 9, height: 9, borderRadius: 2, background: dotColorOf(opt) }} />{labelOf(opt)}
-                    {phase === "open" && isPick && " ✓"}
-                  </span>
-                  {tag && <span className="mono" style={{ fontSize: 9, letterSpacing: "0.14em", color: isWinner ? C.win : C.muted }}>{tag}</span>}
-                </button>
-              );
-            })}
-          </div>
-
-          <div role="status" className="mono" style={{ marginTop: 12, fontSize: 11.5, letterSpacing: "0.04em", color: C.muted, textAlign: "center" }}>
-            {wordsOf(aText)}
-            {phase === "locked" && !aText && (aPick ? <span>Locked: {labelOf(aPick)} — waiting for the result…</span> : "Picks closed — no pick this round")}
-            {phase === "resolved" && (isCorrect ? <span style={{ color: C.win }}>Nailed it · +{WIN_POINTS} pts</span>
-              : <span>{aPick ? "Missed" : "No pick"} — {winners.map(labelOf).join(" & ")}</span>)}
-          </div>
+    <>
+      <Header points={points} />
+      <Notice view={view} isReplaced={room.isReplaced} />
+      <main data-loop={cycle} data-clock={synced ? "shared" : "local"}>
+        <Score score={score} period={match.period} gameClock={match.gameClock} isBreak={paused} />
+        <Line lead={score.team_fra - score.team_aus} playing={isRosterLive(view) && roster.length > 0 ? roster.length : null} />
+        <div className="below">
+          <Prediction active={active} phase={phase} pick={active ? choices[active.id] ?? null : null}
+                      pickText={active ? pickTextOf(room.picks.get(active.id) ?? {}, phase, room.mode) : null}
+                      winners={winners} secondsToLock={secondsToLock} lockFraction={lockFraction}
+                      room={{ view, hasOthers: roster.some((name) => name !== me) }} onPick={room.click} />
+          <Leaderboard rows={standings} me={me} pickOf={(row) => active && chipOf(row, active, board)}
+                       isUpdating={room.isOpen && scores.isUpdating} isStale={room.isOpen && scores.isStale}>
+            <JoinForm view={view} name={room.name} setName={room.setName} nameError={room.nameError} join={room.join} />
+          </Leaderboard>
+          <Plays plays={plays} seq={seq} />
         </div>
-      </div>
-    </main>
+      </main>
+    </>
   );
 }
