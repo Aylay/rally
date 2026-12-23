@@ -1,4 +1,5 @@
 // Shared helpers: the simulated backend, the controlled clock and the reading of the screen.
+import { PREDICTIONS, SEED_EVENTS, computeStandings, lifecycle } from "@rally/engine";
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 
 const LAST_SEQUENCE = 73, TICK_MS = 1500, SYNCED_PAUSE_MS = 15000, LOCAL_PAUSE_MS = 15000;
@@ -131,7 +132,7 @@ async function simulateAnchor(page: Page, start: Position, replies: AnchorReply[
 
 // ---------- Simulated room ----------
 
-type Choices = Record<string, string>;
+export type Choices = Record<string, string>;
 type Standings = { type: "standings"; cycleIndex: number; seq: number; rows: object[]; picks: object; picked: object | null };
 
 /**
@@ -152,6 +153,24 @@ export function standings(at: Position, rows: string[], known: { picks?: Record<
   };
 }
 
+/** The same message, as the server computes it: `answers` are the picks of a whole loop, `connected` the players in the room. */
+export function computedStandings(at: Position, answers: Record<string, Choices>, connected: string[]): Standings {
+  const isPhase = (id: string, ...phases: string[]) => phases.includes(lifecycle(PREDICTIONS.find((p) => p.id === id)!, at.sequence));
+  const only = (...phases: string[]) => Object.entries(answers).map(([name, choices]) =>
+    [name, Object.fromEntries(Object.entries(choices).filter(([id]) => isPhase(id, ...phases)))] as const)
+    .filter(([, choices]) => Object.keys(choices).length > 0);
+  const open = PREDICTIONS.find((p) => isPhase(p.id, "open"));
+  return {
+    type: "standings", cycleIndex: at.loop, seq: at.sequence,
+    rows: computeStandings({
+      cycleIndex: at.loop, seq: at.sequence, events: SEED_EVENTS, predictions: PREDICTIONS,
+      humanPicks: { ...Object.fromEntries(connected.map((name) => [name, {}])), ...Object.fromEntries(only("open", "locked", "resolved")) },
+    }),
+    picks: Object.fromEntries(only("locked", "resolved")),
+    picked: open ? { predictionId: open.id, names: only("open").map(([name]) => name).sort() } : null,
+  };
+}
+
 type JoinAnswer = "joined" | "silent" | { type: string; [key: string]: unknown };
 
 export class Room {
@@ -169,7 +188,9 @@ export class Room {
   savedLoop: number | null = null;
   pickAnswer: "ok" | "silent" = "ok";
   /** "empty": nobody has answered yet. */
-  syncAnswer: "empty" | "silent" | Standings = "empty";
+  syncAnswer: "empty" | "silent" | Standings | (() => Standings) = "empty";
+  /** The other players in the room. */
+  others = ["Zed"];
   sendsRosterOnOpen = true;
   /** Where the match is, for the server. */
   position: Position = { loop: 1, sequence: 1 };
@@ -199,7 +220,10 @@ export class Room {
     this.unblockDoor();
   }
 
-  private get players() { return this.player ? ["Zed", this.player] : ["Zed"]; }
+  private get players() { return this.player ? [...this.others, this.player] : this.others; }
+
+  /** From now on, the server knows these picks. */
+  knows(answers: Record<string, Choices>) { this.syncAnswer = () => computedStandings(this.position, answers, this.players); }
 
   send(message: object | string) {
     const socket = this.sockets.at(-1);
@@ -228,8 +252,14 @@ export class Room {
       this.accept(message);
       if (this.player) this.sendPicked(this.player, String(message.predictionId), Number(message.cycleIndex));
     } else if (message.action === "sync" && this.syncAnswer !== "silent") {
-      this.send(this.syncAnswer === "empty" ? standings(this.position, []) : this.syncAnswer);
+      this.sendStandings();
     }
+  }
+
+  sendStandings() {
+    const { syncAnswer } = this;
+    if (syncAnswer === "silent") throw new Error("The server has nothing to say");
+    this.send(syncAnswer === "empty" ? standings(this.position, []) : typeof syncAnswer === "function" ? syncAnswer() : syncAnswer);
   }
 
   /** Confirms a pick: the last one received, unless it is given. */
@@ -569,7 +599,7 @@ export const plays = (page: Page) => region(page, "Scoring plays");
 /** The state of the connection: the only status outside `main`. */
 export const notice = (page: Page) => page.locator("header + [role=status]");
 /** Why the nickname is refused. */
-export const nameStatus = (page: Page) => leaderboard(page).locator("[role=status][data-status=join]");
+export const nameStatus = (page: Page) => leaderboard(page).locator("[role=alert][data-status=join]");
 /** Text next to the title of the leaderboard. */
 export const scoresStatus = (page: Page) => leaderboard(page).locator("[role=status][data-status=board]");
 /** Text under the options. */
@@ -656,4 +686,27 @@ export async function expectPicks(page: Page, picks: Record<string, string>) {
     await expect(standingRows(page).filter({ hasText: name }))
       .toHaveText(shown(`^\\d+ ${labelled(name)}${choice && ` ${choice}`} \\d+$`), { useInnerText: true });
   }
+}
+
+// ---------- Marks of the leaderboard ----------
+
+/** What a mark says. "?": nothing to say yet, and nothing for a screen reader. */
+type MarkShown = "correct" | "missed" | "none" | "toCome" | "?";
+const MARK_TEXTS = { correct: "correct", missed: "missed", none: "no pick", toCome: "to come" };
+const SHORTS = ["Q1 leader", "Top scorer", "Bronze medal"];
+
+/** Checks the three marks of some rows, drawn and read, in the order of the match: "correct missed toCome". */
+export async function expectMarks(page: Page, rows: Record<string, `${MarkShown} ${MarkShown} ${MarkShown}`>) {
+  const expected = Object.fromEntries(Object.entries(rows).map(([name, marks]) => [name, marks.split(" ").map((mark, i) => {
+    if (mark === "?") return "unknown, hidden";
+    return `${mark === "toCome" ? "unknown" : mark}, img "${SHORTS[i]}: ${MARK_TEXTS[mark as keyof typeof MARK_TEXTS]}"`;
+  })]));
+  await expect.poll(async () => {
+    const shownRows = await standingRows(page).evaluateAll((items) => items.map((item) => [
+      item.children[1].firstElementChild!.textContent,
+      [...item.querySelectorAll("svg")].map((svg) => `${svg.dataset.mark}, ${svg.getAttribute("aria-hidden") === "true" && !svg.hasAttribute("aria-label")
+        ? "hidden" : `${svg.getAttribute("role")} "${svg.getAttribute("aria-label")}"`}`),
+    ] as [string, string[]]));
+    return Object.fromEntries(shownRows.filter(([name]) => name in rows));
+  }).toEqual(expected);
 }

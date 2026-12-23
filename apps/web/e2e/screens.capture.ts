@@ -5,6 +5,7 @@ import {
   checkConsoleAfterEachTest, expectConnecting, expectFontsLoaded, expectPicks, joinAsLee, nameField, nameStatus, notice,
   openLocal, openPage, openSynced, pick, pickStatus, score, scoresStatus, sharedLoop, standings, submitName, untilArmed,
 } from "./app";
+import { BOARD_STATES } from "./boardStates";
 import { PANEL_STATES, openResult } from "./panelStates";
 
 checkConsoleAfterEachTest();
@@ -156,6 +157,15 @@ for (const viewport of SIZES) {
           expect(await page.locator("[role=status]").evaluateAll((texts) =>
             texts.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > innerWidth).length)).toBe(0);
           await page.screenshot({ path: path.join(OUTPUT, `${state}-${viewport.width}-${colorScheme}.png`), animations: "disabled" });
+        });
+      }
+      // The whole page. On a phone, without the prediction: it is fixed, and would hide some rows.
+      for (const [state, open] of Object.entries(BOARD_STATES)) {
+        test(`leaderboard, ${state}`, async ({ page }) => {
+          await open(page);
+          await expectFontsLoaded(page);
+          if (viewport.width < 900) await page.addStyleTag({ content: ".prediction { visibility: hidden; }" });
+          await page.screenshot({ path: path.join(OUTPUT, `board-${state}-${viewport.width}-${colorScheme}.png`), animations: "disabled", fullPage: true });
         });
       }
     });

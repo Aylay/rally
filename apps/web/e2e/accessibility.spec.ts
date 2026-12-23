@@ -1,9 +1,10 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import {
-  checkConsoleAfterEachTest, expectConnecting, finalLabel, joinAsLee, nameStatus, notice, openLocal, openPage, openSynced, panel, pick, pickStatus,
+  checkConsoleAfterEachTest, expectConnecting, finalLabel, joinAsLee, leaderboard, nameStatus, notice, openLocal, openPage, openSynced, panel, pick, pickStatus,
   submitName,
 } from "./app";
+import { BOARD_STATES } from "./boardStates";
 import { PANEL_STATES } from "./panelStates";
 
 checkConsoleAfterEachTest();
@@ -61,6 +62,14 @@ for (const name of ["start", "pick-open-three", "last-result-hit", "last-result-
     await PANEL_STATES[name](page);
     const shown = await panel(page).innerText();
     return async () => expect(await panel(page).innerText()).toBe(shown);
+  };
+}
+
+for (const name of ["loop-start", "name-taken", "name-empty", "joining", "alone", "busy", "pick-locked-three", "rejoining", "updating", "stale", "loop-end"]) {
+  STATES[`leaderboard, ${name}`] = async (page) => {
+    await BOARD_STATES[name](page);
+    const shown = await leaderboard(page).innerText();
+    return async () => expect(await leaderboard(page).innerText()).toBe(shown);
   };
 }
 

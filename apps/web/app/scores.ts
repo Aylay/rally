@@ -9,7 +9,8 @@ import type { ServerMessage } from "./messages";
 import { createStore, type Moment } from "./store";
 
 const MIN_DELAY_MS = 400, SPREAD_MS = 1_500;
-const SLOW_MS = 400, ANSWER_MS = 4_000, TOO_EARLY_MS = 1_500, MAX_RETRIES = 2;
+export const SLOW_MS = 400;
+const ANSWER_MS = 4_000, TOO_EARLY_MS = 1_500, MAX_RETRIES = 2;
 
 type StandingsMessage = Extract<ServerMessage, { type: "standings" }>;
 type Timer = ReturnType<typeof setTimeout>;

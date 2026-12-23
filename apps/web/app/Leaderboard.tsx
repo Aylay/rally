@@ -1,6 +1,9 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import type { Standing } from "@rally/engine";
-import { PICKED, isMine } from "./board";
+import { PICKED, isMine, type RowMark } from "./board";
+import ErrorMark from "./ErrorMark";
+import { shortOf } from "./outcome";
+import OutcomeMark from "./OutcomeMark";
 import TeamMark from "./TeamMark";
 import { labelOf, teamOf } from "./teams";
 import { text } from "./texts";
@@ -9,22 +12,29 @@ import styles from "./Leaderboard.module.css";
 type Props = {
   rows: Standing[];
   me: string | null;
+  titleRef: Ref<HTMLHeadingElement>;
+  marksOf: (row: Standing) => RowMark[];
   pickOf: (row: Standing) => string | null; // a choice, PICKED, or null
   isUpdating: boolean;
   isStale: boolean;
+  isAlone: boolean;
   children: ReactNode; // the form to join
 };
 
-export default function Leaderboard({ rows, me, pickOf, isUpdating, isStale, children }: Props) {
+export default function Leaderboard({ rows, me, titleRef, marksOf, pickOf, isUpdating, isStale, isAlone, children }: Props) {
+  const isError = isStale && !isUpdating;
   const news = isUpdating ? text("board.updating") : isStale ? text("board.stale") : null;
   return (
     <section aria-labelledby="board-title" className={styles.board}>
       <div className={styles.head}>
-        <h2 id="board-title" className={styles.title}>{text("board.title")}</h2>
+        {/* Out of the keyboard order: it only takes the focus that the form loses once the player is in. */}
+        <h2 id="board-title" ref={titleRef} tabIndex={-1} className={styles.title}>{text("board.title")}</h2>
         <p className={styles.note}>
           {!news && <span>{text("board.note")}</span>}
           {/* Always rendered, so that a change is announced. */}
-          <span role="status" data-status="board" className={isStale && !isUpdating ? styles.stale : undefined}>{news}</span>
+          <span role="status" data-status="board" className={isError ? styles.stale : undefined}>
+            {isError && <ErrorMark />}{news && <span>{news}</span>}
+          </span>
         </p>
       </div>
       {children}
@@ -40,6 +50,11 @@ export default function Leaderboard({ rows, me, pickOf, isUpdating, isStale, chi
                 <span>{isVisitor ? text("board.you") : row.name}</span>
                 {tag && <span className={styles.tag}>{tag}</span>}
               </span>
+              <span className={styles.marks}>
+                {marksOf(row).map(({ prediction, outcome, label }) => (
+                  <OutcomeMark key={prediction.id} outcome={outcome} label={label ? text(label, { short: shortOf(prediction) }) : undefined} />
+                ))}
+              </span>
               <span className={styles.pick}>
                 {pick === PICKED ? text("board.picked")
                   : pick && <><TeamMark team={teamOf(pick)} />{text("board.choice", { option: labelOf(pick) })}</>}
@@ -49,6 +64,7 @@ export default function Leaderboard({ rows, me, pickOf, isUpdating, isStale, chi
           );
         })}
       </ol>
+      {isAlone && <p className={styles.alone}>{text("board.alone")}</p>}
     </section>
   );
 }

@@ -26,16 +26,18 @@ type Player = {
   name: string;
   isConfirmed: boolean;                       // accepted by the server at least once
   stage: "joining" | "rejoining" | "joined";  // "joining": first join, sent by a click on this connection
+  isSaved: boolean;                           // found at the load of the page, and not accepted since
 };
 
-const resumed = (name: string): Player => ({ name, isConfirmed: true, stage: "rejoining" });
+const resumed = (name: string): Player => ({ name, isConfirmed: true, stage: "rejoining", isSaved: true });
 const neverChanges = () => () => {};
 const NO_ENTRIES: ReturnType<ReturnType<typeof createPicks>["get"]>["entries"] = new Map();
 
 export type RoomView =
   | "local-replay" | "hidden" | "joined" | "rejoining" | "reconnecting" | "solo-offline"
   | "waiting" | "joining" | "form";
-export type NameError = "taken" | NameRefusal;
+/** Why the nickname is refused. Each refusal is a new object, even for the same reason. */
+export type Refusal = { reason: "taken" | NameRefusal };
 
 /** The single state that the page shows. The order matters: the first that fits wins. */
 function viewOf(link: Link, player: Player | null, isSynced: boolean, isLocalReplay: boolean): RoomView {
@@ -59,9 +61,10 @@ export default function useRallyRoom(opts: {
   const [changedPlayer, setPlayer] = useState<Player | null | undefined>(undefined);
   const player = changedPlayer !== undefined ? changedPlayer : saved && resumed(saved.name); // null: a visitor
   const [roster, setRoster] = useState<string[]>([]);
+  const [isRosterFresh, setIsRosterFresh] = useState(false); // received on this connection
   const [input, setInput] = useState<string | null>(null); // null: nothing typed yet
   const name = input ?? saved?.name ?? "";
-  const [nameError, setNameError] = useState<NameError | null>(null);
+  const [refusal, setRefusal] = useState<Refusal | null>(null); // of the nickname
   const [isReplaced, setIsReplaced] = useState(false);
 
   // The picks and the scores of another round are never shown, not even while the new one starts.
@@ -94,6 +97,7 @@ export default function useRallyRoom(opts: {
   });
 
   const onLost = useEffectEvent((isExhausted: boolean) => {
+    setIsRosterFresh(false);
     picks.left();
     scores.closed();
     setLink(isExhausted ? "down" : "retrying");
@@ -104,6 +108,7 @@ export default function useRallyRoom(opts: {
   });
 
   const onAsleep = useEffectEvent(() => {
+    setIsRosterFresh(false);
     picks.left();
     scores.closed();
     setLink((previous) => (previous === "open" ? "connecting" : previous));
@@ -129,13 +134,14 @@ export default function useRallyRoom(opts: {
     switch (message?.type) {
       case "roster":
         setRoster(message.players);
+        setIsRosterFresh(true);
         break;
       case "joined": {
         if (!isJoinAwaited || !tokenRef.current) return; // late answer: another tab has taken the place since
         const saved = message.cycleIndex === cycle ? message.picks : {};
         connectionRef.current?.settle();
         savePlayer({ name: message.name, token: tokenRef.current });
-        changePlayer({ name: message.name, isConfirmed: true, stage: "joined" });
+        changePlayer({ name: message.name, isConfirmed: true, stage: "joined", isSaved: false });
         setInput(message.name);
         picks.joined(saved, current.isConfirmed);
         scores.joined(message.name, Object.keys(saved).length > 0);
@@ -145,7 +151,7 @@ export default function useRallyRoom(opts: {
       case "name_invalid":
         if (!isJoinAwaited) return;
         leave();
-        setNameError(message.type === "name_taken" ? "taken" : message.reason);
+        setRefusal({ reason: message.type === "name_taken" ? "taken" : message.reason });
         break;
       case "replaced":
         if (!current) return;
@@ -197,23 +203,27 @@ export default function useRallyRoom(opts: {
 
   function setName(typed: string) {
     setInput(typed);
-    setNameError(null);
+    setRefusal(null);
   }
 
   function join() {
-    if (view !== "form" || !name.trim()) return;
+    if (view !== "form") return;
     const nickname = checkNickname(name);
-    if (!nickname.ok) return setNameError(nickname.reason);
-    setNameError(null);
+    if (!nickname.ok) return setRefusal({ reason: nickname.reason });
+    setRefusal(null);
     setIsReplaced(false);
-    sendJoin({ name: nickname.name, isConfirmed: false, stage: "joining" });
+    sendJoin({ name: nickname.name, isConfirmed: false, stage: "joining", isSaved: false });
   }
 
   const me = player?.isConfirmed ? player.name : null;
   const mode: PlayMode = me === null || view === "local-replay" || view === "hidden" ? "visitor"
     : view === "joined" ? "joined" : "offline";
   return {
-    view, name, setName, nameError, isReplaced, me, join, mode,
+    view, name, setName, refusal, isReplaced, me, join, mode,
+    isSpotUnknown: view === "rejoining" && player !== null && player.isSaved,
+    arePicksUnknown: mode === "offline" && !picksState.isComplete,
+    /** The server has told that I am the only player in the room. */
+    isAlone: view === "joined" && me !== null && isRosterFresh && roster.includes(me) && roster.every((player) => player === me),
     // A player always counts themselves: the roster can arrive after `joined`.
     roster: me === null || roster.includes(me) ? roster : [...roster, me],
     picks: picksState.round === round ? picksState.entries : NO_ENTRIES,
