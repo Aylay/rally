@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import {
   checkConsoleAfterEachTest, expectConnecting, expectFontsLoaded, expectPicks, joinAsLee, nameField, nameStatus, notice,
-  openLocal, openPage, openSynced, option, pick, pickStatus, scoresStatus, sharedLoop, standings, submitName, untilArmed,
+  openLocal, openPage, openSynced, option, pick, pickStatus, score, scoresStatus, sharedLoop, standings, submitName, untilArmed,
 } from "./app";
 
 checkConsoleAfterEachTest();
@@ -19,6 +19,13 @@ async function openResult(page: Page, choice: string | null, message: string) {
   await app.jumpTo({ loop: 1, sequence: 16 });
   await expect(pickStatus(page)).toHaveText(message);
   return app;
+}
+
+/** Lee has the first answer right, and the match goes on: a rank and 10 points. */
+async function openRanked(page: Page, at: { loop: number; sequence: number }) {
+  const { jumpTo } = await openResult(page, "Australia", "Australia. You got it: +10 pts.");
+  await jumpTo(at);
+  await expect(page.getByRole("banner").getByText(/^Rank \d$/)).toBeVisible();
 }
 
 const EARLY = { loop: 1, sequence: 2 };
@@ -160,6 +167,21 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
   "result-correct": (page) => openResult(page, "Australia", "Australia. You got it: +10 pts."),
   "result-missed": (page) => openResult(page, "France", "Australia. You picked France."),
   "result-no-pick": (page) => openResult(page, null, "Australia. No pick from you this time."),
+  "visitor": (page) => openSynced(page, { loop: 1, sequence: 6 }),
+  "level": async (page) => {
+    await openRanked(page, { loop: 1, sequence: 55 });
+    await expect(score(page).getByText("Scores level")).toBeVisible();
+  },
+  "fourth-quarter": (page) => openRanked(page, { loop: 1, sequence: 56 }),
+  "plays": async (page) => {
+    await openRanked(page, { loop: 1, sequence: 56 });
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); // on a phone, they are below
+  },
+  "rejoining-late": async (page) => {
+    await openPage(page, { loop: 1, sequence: 36 }, { door: "stuck", storage: SAVED });
+    await expect(sharedLoop(page, 1)).toBeVisible();
+    await expect(notice(page)).toHaveText("Getting your spot back…");
+  },
   "break": async (page) => {
     const { jumpToBreak } = await openResult(page, "Australia", "Australia. You got it: +10 pts.");
     await jumpToBreak(1);

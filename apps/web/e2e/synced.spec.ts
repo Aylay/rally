@@ -14,7 +14,7 @@ test.describe("shared clock", () => {
   test("shows the loop and the sequence of the anchor", async ({ page }) => {
     await openSynced(page, { loop: 7, sequence: 20 });
     await expect(sharedLoop(page, 7)).toBeVisible();
-    await expect(page.getByText("Labeyrie — dunk")).toBeVisible(); // sequence 20
+    await expect(page.getByText("Labeyrie, dunk")).toBeVisible(); // sequence 20
     await expect(page.getByText("Q2 06:15")).toHaveCount(0); // sequence 21
     await expect(panel(page).getByText("0:06", { exact: true })).toBeVisible();
     await expectScore(page, 15, 19);

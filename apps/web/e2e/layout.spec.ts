@@ -128,7 +128,7 @@ async function expectNoOverflow(page: Page) {
   expect(overflow).toBeLessThanOrEqual(0);
 }
 
-for (const width of [360, 390, 1024, 1440]) {
+for (const width of [360, 390, 900, 1024, 1200, 1440]) {
   test.describe(`overflow at ${width} px`, () => {
     test.use({ viewport: { width, height: 844 } });
 

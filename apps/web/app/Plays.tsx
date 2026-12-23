@@ -1,12 +1,15 @@
 import type { GameEvent } from "@rally/engine";
+import { playTextOf } from "./playText";
 import TeamMark from "./TeamMark";
 import { teamOf } from "./teams";
 import { text } from "./texts";
 import styles from "./Plays.module.css";
 
-type Play = { event: GameEvent; points: number };
+export type Play = { event: GameEvent; points: number };
 
-/** The baskets already scored, the latest first. `seq`: the event of the moment. */
+const MAX_PLAYS = 12; // fewer on a wide screen: see the styles
+
+/** The last baskets, the latest first. `seq`: the event of the moment. */
 export default function Plays({ plays, seq }: { plays: Play[]; seq: number }) {
   return (
     <section aria-labelledby="plays-title" className={styles.plays}>
@@ -16,11 +19,11 @@ export default function Plays({ plays, seq }: { plays: Play[]; seq: number }) {
       </div>
       {plays.length === 0 ? <p className={styles.empty}>{text("plays.empty")}</p> : (
         <ol>
-          {plays.map(({ event, points }) => (
+          {plays.slice(0, MAX_PLAYS).map(({ event, points }) => (
             <li key={event.sequence} className={`${styles.play} ${event.sequence === seq ? styles.latest : ""}`}>
               <span className={styles.time}>{text("plays.time", { period: event.period, clock: event.gameClock })}</span>
-              <TeamMark team={teamOf(event.teamId)} />
-              <span>{event.descriptionEn ?? event.descriptionFr ?? ""}</span>
+              <TeamMark team={teamOf(event.teamId)} isNamed />
+              <span>{playTextOf(event.descriptionEn ?? event.descriptionFr ?? "")}</span>
               <span className={styles.points}>{text("plays.points", { points })}</span>
             </li>
           ))}
