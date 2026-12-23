@@ -143,10 +143,10 @@ describe("capacity", () => {
   });
 
   test("is shared between the tables as planned", () => {
-    expect(capacities(production)).toEqual([[1, 1], [5, 3], [1, 3], [6, 4]]);
+    expect(capacities(production)).toEqual([[1, 1], [5, 3], [1, 3], [10, 4]]);
     expect(capacities(preview)).toEqual([[1, 1], [2, 1], [1, 1], [2, 2]]);
     const total = [...capacities(production), ...capacities(preview)].reduce(([r, w], [read, write]) => [r + read, w + write]);
-    expect(total).toEqual([19, 16]);
+    expect(total).toEqual([23, 16]);
   });
 });
 

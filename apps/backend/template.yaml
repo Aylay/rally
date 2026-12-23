@@ -50,7 +50,7 @@ Parameters:
     Description: Write capacity units of the nicknames table.
   PicksReadCapacity:
     Type: Number
-    Default: 6
+    Default: 10
     Description: Read capacity units of the picks table, queried for every leaderboard.
   PicksWriteCapacity:
     Type: Number

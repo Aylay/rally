@@ -1,20 +1,21 @@
 # Rally 🏀
 
-**A shared real-time match companion — where every client derives the same truth, and the server does almost nothing.**
+**A shared real-time match companion where every client derives the same clock, and the server only steps in where trust matters.**
 
-Everyone who opens Rally sees the exact same second of the match. Join with a nickname, see who else is watching, make predictions on key moments, climb a live multiplayer leaderboard against other visitors and deterministic CPU bots. No accounts, no money, just points.
+Everyone who opens Rally sees the exact same second of a replayed basketball game: France v Australia, the bronze medal game of the 2019 FIBA World Cup. Join with a nickname, make three predictions, and climb a shared leaderboard against other visitors and three CPU players. No accounts, no money, just points.
 
-**▶ Live demo: [rally.lucas-attali.me](https://rally.lucas-attali.me)**
+**▶ Demo: [rally.lucas-attali.me](https://rally.lucas-attali.me)**
+
 **📖 Full technical write-up: [lucas-attali.me](https://lucas-attali.me/en/projets/rally/write-up)**
 
 ---
 
 ## The two rules that shape the system
 
-1. **Derive, don't store.** The whole match clock is one fixed timestamp (`baseStartedAt`) in DynamoDB. Current event, loop index, break windows — all modulo arithmetic, computed on demand. The match "runs" 24/7 at zero cost because it doesn't run at all.
-2. **The server only carries what cannot be derived.** Presence and picks travel through a WebSocket relay. Everything downstream — bot decisions, correct answers, points, tie-aware ranks — every client computes locally and lands on the same result, bit for bit.
+1. **Derive, don't store.** The whole game clock is one fixed timestamp (`baseStartedAt`) in DynamoDB. Current event, loop index and breaks are all modulo arithmetic, computed on demand. The game "runs" around the clock because nothing has to run at all.
+2. **The server only stores what cannot be derived.** Presence, nicknames and the picks of the current loop. CPU decisions, correct answers, points and tie-aware ranks are never stored: they are derived on demand by the same engine, in the browser and in the Lambda.
 
-No scoring server. No game loop. Wall-clock differences between clients don't matter, because wall-clock time is never an input to the shared state.
+No game loop, no ticking process. In the game, the server's own clock settles one thing only: whether a pick arrived while picks were open. Once picks are in, the leaderboard depends on the loop, the sequence, the picks and the event stream, never on anyone's clock.
 
 ## Architecture
 
@@ -28,66 +29,94 @@ No scoring server. No game loop. Wall-clock differences between clients don't ma
    │        │                              EventBridge (1h) ──► Lambda rally-roll     │
    │        │                                                                         │
    └─ WSS ──┼─► API Gateway WebSocket ──► Lambda rally-ws ──► RallyConnections        │
-            │   $connect / join / pick /    (pure relay:       RallyNames (atomic     │
-            │   $disconnect                 presence + picks,   nickname item-lock)   │
-            │                               zero scoring)                             │
+            │   $connect / join / pick /    (referee: lock,    RallyNames (nickname   │
+            │   sync / $disconnect          leaderboard on     lease)                 │
+            │                               demand)            RallyPicks (per loop)  │
             └─────────────────────────────────────────────────────────────────────────┘
 
- Front: Next.js on Vercel — derives seq/cycle from the shared clock, folds the
- leaderboard client-side via @rally/engine. Graceful fallback to local replay
- if the anchor is unreachable.
+ Front: Next.js on Vercel. Derives the sequence and the loop from the shared
+ clock, and asks the server for the leaderboard when picks close and when a
+ result lands. Falls back to a local replay if the anchor is unreachable.
 ```
 
 **Key mechanics**
 
-- **Shared clock (Model B/D)** — clients fetch the anchor once, compute `offset = serverNow − Date.now()`, then derive everything from `Date.now() + offset`. The client interval only repaints; it owns no state.
-- **Identity = the connection** — on `pick`, the server stamps the nickname stored against your `connectionId`. Names inside messages are never trusted, so you cannot pick as someone else.
-- **Atomic nickname uniqueness** — `join` writes to `RallyNames` with `attribute_not_exists`; DynamoDB serializes conditional writes, so two people claiming the same name in the same millisecond can never both win.
-- **Deterministic bots** — a seeded PRNG (xmur3 → mulberry32, 32-bit integer ops) keyed on `(cycleIndex, predictionId, botId)`. Same decisions on every client, zero communication, fresh behaviour every loop.
-- **Tie-aware shared ranking** — standard competition ranking (1224), tiebreak by code-unit comparison (not `localeCompare`, which is locale-dependent and would break cross-client determinism).
+- **Shared clock**: clients fetch the anchor once, compute `offset = serverNow - Date.now()`, then derive everything from `Date.now() + offset`. The client interval only repaints. It owns no state.
+- **Identity = the connection**: on `pick`, the server uses the nickname stored against your `connectionId`. Names inside a pick are never trusted. A random token kept in the tab lets you take your spot back after a reload. Only a hash of it reaches the database.
+- **Server-side lock**: the Lambda derives the current sequence from the same anchor as the browser and rejects any pick outside its window. Choices stay hidden from other players until picks close.
+- **Leaderboard on demand**: no process runs between events. Clients ask when picks close and when a result lands, and the Lambda folds the stored picks with `@rally/engine`.
+- **Atomic nickname lease**: `join` claims a name with a single conditional write to `RallyNames`. DynamoDB serialises conditional writes, so two people claiming the same name in the same millisecond can never both win. A dropped player keeps the name for five minutes.
+- **Deterministic CPU players**: a seeded PRNG (xmur3, then mulberry32, 32-bit integer ops) keyed on `(cycleIndex, predictionId, botId)`. Same decisions everywhere, zero communication, fresh behaviour every loop.
+- **Tie-aware shared ranking**: standard competition ranking (1, 2, 2, 4). Tied players are ordered by code-unit comparison, not `localeCompare`, which depends on the locale and would break determinism across clients.
+
+The product and architecture decisions behind all this are in [docs/decisions.md](docs/decisions.md).
 
 ## Monorepo
 
 ```
-packages/engine    @rally/engine — pure TypeScript, no I/O: event stream, state folds,
-                   prediction resolution, seeded bots, leaderboard. Runs in the browser
-                   today, can run in a Lambda tomorrow (V2 server-side validation).
-apps/web           @rally/web — Next.js App Router front (Vercel).
+packages/engine    @rally/engine: pure TypeScript, no I/O. Event stream, shared clock,
+                   state folds, prediction resolution, CPU players, leaderboard.
+                   The same code runs in the browser and in the WebSocket Lambda.
+apps/web           @rally/web: Next.js App Router front (Vercel).
 apps/backend       AWS SAM project (outside the pnpm workspace): template.yaml,
-                   3 Lambdas (state / roll / ws), Node 22 on arm64.
+                   3 Lambdas (state / roll / ws), Node 24 on arm64.
 ```
 
 ## Run it locally
+
+You need Node 24 and pnpm.
 
 ```bash
 pnpm install
 pnpm --filter @rally/web dev        # http://localhost:3210
 ```
 
-Without env vars the app runs in **local replay mode** (no shared clock, no multiplayer) — it never breaks. To plug into a deployed backend, set in `apps/web/.env.local`:
+Without environment variables, the app runs as a **local replay**: no shared clock, no other visitors. To plug into a deployed backend, set these in `apps/web/.env.local`:
 
 ```bash
 NEXT_PUBLIC_RALLY_STATE_URL=...     # SAM output: StateUrl
 NEXT_PUBLIC_RALLY_WS_URL=...        # SAM output: WebSocketUrl
 ```
 
+The backend only accepts browsers from the origins listed in its `AllowedOrigins` parameter.
+
+## Tests and CI
+
+Two jobs run on every pull request, and both must pass before anything reaches `main`.
+
+- **checks**: lint, types, engine and backend tests, production build, and a lint of the AWS template. The backend tests run without AWS, and also load the bundle that gets deployed.
+- **e2e**: a real browser plays the app against a simulated backend. It covers the shared clock, nicknames, reconnection, picks and their refusals, the leaderboard, and the fallback to a local replay.
+
+The engine tests replay the match event by event and check the 67-59 final score. A hash of the match data makes sure that it cannot change unnoticed.
+
+```bash
+pnpm run check                                              # lint, types, tests and builds
+pnpm --filter @rally/web exec playwright install chromium   # once
+pnpm run e2e
+```
+
 ## Deploy the backend
 
 ```bash
-cd apps/backend
-sam build && sam deploy             # stack: rally-backend (eu-west-3)
+pnpm backend:build && cd apps/backend && sam build     # bundles the engine, then packages the Lambdas
+ls .aws-sam/build/WsFunction/index.mjs && sam deploy   # stack: rally-backend (eu-west-3)
 ```
 
-Outputs include the public anchor URL and the WSS endpoint. Teardown: `sam delete --stack-name rally-backend`.
+`sam build` succeeds even when the bundle is missing, which is why the second line looks for it first. A second stack, `rally-backend-preview`, takes its settings from `samconfig.toml`: deploy it with `sam deploy --config-env preview`.
 
-## Honest limits (V1) & roadmap
+Outputs include the public anchor URL and the WSS endpoint. On a new stack, the anchor is created by the first hourly run of `rally-roll`. Invoke that function once if you don't want to wait. Teardown: `sam delete --stack-name rally-backend`.
 
-- The pick lock is enforced client-side (on send **and** on receive) — server-side enforcement, reusing `@rally/engine` inside the Lambda, is the V2 hardening.
-- The relay keeps no history: join mid-loop and you only see picks sent after you connected, until the next loop resets everyone.
-- The demo is a **replay** of the 2019 FIBA World Cup bronze final (73 verified play-by-play events) and labeled as such — no fake "live". V2 targets real NBA feeds (webhook ingestion, push model, idempotent writes).
+## Honest limits
+
+- The server decides which picks count, but it cannot tell a person from a script. The origin check and rate limits filter abuse. They do not prove identity.
+- Shared play is capped at 50 simultaneous connections. Beyond that, visitors still see the synced game and play solo.
+- Nicknames are checked for format and reserved names, nothing more, and last as long as the tab.
+- The game is a **replay** built from 73 verified play-by-play events, and it is labelled as such. No fake "live".
 
 **Never in scope:** real money, in any form.
 
+Rally is an independent project, not affiliated with FIBA or with either team.
+
 ---
 
-Personal portfolio project — [Lucas Attali](https://lucas-attali.me) · [LinkedIn](https://www.linkedin.com/in/lucasattali/)
+Personal portfolio project by [Lucas Attali](https://lucas-attali.me) · [LinkedIn](https://www.linkedin.com/in/lucasattali/)
