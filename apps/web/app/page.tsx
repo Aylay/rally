@@ -1,20 +1,18 @@
 "use client";
 import Presence from "./Presence";
+import useMatchClock, { TICK_MS } from "./useMatchClock";
 import useRallyRoom from "./useRallyRoom";
 
-import { useState, useEffect } from "react";
-import { SEED_EVENTS, PREDICTIONS, deriveClock, deriveState, lifecycle, resolve, computeStandings, BOTS, botPick } from "@rally/engine";
+import { useState } from "react";
+import { SEED_EVENTS, PREDICTIONS, deriveState, lifecycle, resolve, computeStandings, BOTS, botPick } from "@rally/engine";
 import type { Phase, PredictionId } from "@rally/engine";
 
 // Points by event type — DISPLAY only (the +2/+3 badge of the feed). The score itself
 // comes from the engine.
 const PTS: Record<string, number> = { shot_2pts: 2, shot_3pts: 3, free_throw: 1 };
 
-const TICK_MS = 1500, PAUSE_MS = 5000, WIN_POINTS = 10;
+const WIN_POINTS = 10;
 
-// Public endpoint of the anchor. Missing → the app stays in local replay.
-const STATE_URL = process.env.NEXT_PUBLIC_RALLY_STATE_URL;
-type Anchor = { matchId: string; baseStartedAt: number; lastSequence: number; tickMs: number; pauseMs: number; status: string; serverNow: number };
 const C = { bg: "#0a0d12", panel: "#10151d", line: "#202a38", ink: "#f1efe9", muted: "#828c9c",
             fra: "#3b74ff", aus: "#f5c518", live: "#ff5640", win: "#34e29a" };
 const TEAMS = [
@@ -45,70 +43,38 @@ const QUESTIONS: Record<PredictionId, string> = {
 type Result = { winners: string[]; correct: boolean; hadPick: boolean };
 
 export default function Home() {
-  const [seq, setSeq] = useState(0);
-  const [cycle, setCycle] = useState(1);
-  const [paused, setPaused] = useState(false);
-  const [anchor, setAnchor] = useState<Anchor | null>(null);
-  const [offset, setOffset] = useState(0); // clock offset: serverNow − clientNow
+  const { seq, cycle, paused, synced, isLocalReplay } = useMatchClock();
   const [picks, setPicks] = useState<Record<string, string>>({});
   const [results, setResults] = useState<Record<string, Result>>({});
   const [points, setPoints] = useState(0);
   const [done, setDone] = useState<Record<string, boolean>>({});
   const [roundCycle, setRoundCycle] = useState(cycle); // loop that `picks` and `results` belong to
-  const last = SEED_EVENTS[SEED_EVENTS.length - 1].sequence;
+  const [wasSynced, setWasSynced] = useState(synced);
 
-  // THE shared room: presence + relay of picks, a single connection for everything.
+  // THE shared room: identity, presence + relay of picks, a single connection for everything.
   // canAcceptPick is the lock rule, checked on the client:
   // a pick received from lockAtSequence on is ignored.
   const room = useRallyRoom({
-    cycle,
+    cycle, isSynced: synced, isLocalReplay,
     canAcceptPick: (pid) => {
       const p = PREDICTIONS.find((x) => x.id === pid);
       return !!p && lifecycle(p, seq) === "open";
     },
   });
 
-  // 1) Fetch the shared anchor ONCE → clock offset. On failure, the local replay goes on.
-  useEffect(() => {
-    if (!STATE_URL) return;
-    let alive = true;
-    fetch(STATE_URL)
-      .then((r) => r.json())
-      .then((a: Anchor) => { if (alive && a?.baseStartedAt) { setOffset(a.serverNow - Date.now()); setAnchor(a); } })
-      .catch(() => {/* keep the local replay */});
-    return () => { alive = false; };
-  }, []);
-
-  // 2a) DERIVED beat: active as soon as the anchor is there. Everything comes from the shared time.
-  useEffect(() => {
-    if (!anchor) return;
-    const tick = () => {
-      const clock = deriveClock(anchor, Date.now() + offset);
-      setSeq(clock.seq);
-      setPaused(clock.paused);
-      setCycle(clock.cycleIndex);
-    };
-    tick();
-    const id = setInterval(tick, 200); // does not OWN the state: it repaints from the clock
-    return () => clearInterval(id);
-  }, [anchor, offset]);
-
-  // 2b) Fallback: local replay, active AS LONG AS the anchor is not loaded.
-  useEffect(() => {
-    if (anchor) return;
-    if (paused) {
-      const t = setTimeout(() => { setSeq(0); setCycle((c) => c + 1); setPaused(false); }, PAUSE_MS);
-      return () => clearTimeout(t);
-    }
-    const t = setTimeout(() => { if (seq >= last) setPaused(true); else setSeq(seq + 1); }, TICK_MS);
-    return () => clearTimeout(t);
-  }, [anchor, seq, paused, last]);
-
   // State is adjusted during render, not in an effect: React re-renders before painting.
+  // Local replay → shared clock: start from scratch, even if the loop has the same number.
   // New loop: clear my picks and results (`done` is keyed by loop, no need to clear it).
   // Otherwise settle my PERSONAL result (card + PTS counter), once per prediction and per loop.
   // Next values are computed from the rendered state, so a repeated render cannot score twice.
-  if (roundCycle !== cycle) {
+  if (wasSynced !== synced) {
+    setWasSynced(synced);
+    setRoundCycle(cycle);
+    setPicks({});
+    setResults({});
+    setPoints(0);
+    setDone({});
+  } else if (roundCycle !== cycle) {
     setRoundCycle(cycle);
     setPicks({});
     setResults({});
@@ -195,19 +161,20 @@ export default function Home() {
           <div style={{ display: "flex", alignItems: "baseline", gap: 14 }}>
             <span style={{ fontWeight: 900, fontSize: 22, letterSpacing: "0.34em", paddingLeft: 2 }}>RALLY</span>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-              <span style={{ width: 8, height: 8, borderRadius: 99, background: onAir ? C.live : C.muted, animation: onAir ? "rallyPulse 1.4s ease-in-out infinite" : "none" }} />
-              <span className="mono" style={{ fontSize: 11, letterSpacing: "0.22em", color: onAir ? C.live : C.muted }}>{paused ? "BREAK" : "LIVE"}</span>
+              <span style={{ width: 8, height: 8, borderRadius: 99, background: onAir ? C.ink : C.muted, animation: onAir ? "rallyPulse 1.4s ease-in-out infinite" : "none" }} />
+              <span className="mono" style={{ fontSize: 11, letterSpacing: "0.22em", color: onAir ? C.ink : C.muted }}>{paused ? "BREAK" : "REPLAY"}</span>
             </span>
           </div>
           <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 7 }}>
             <span className="mono" style={{ fontSize: 12, fontWeight: 600, letterSpacing: "0.12em", color: C.win, border: `1px solid ${C.line}`, borderRadius: 99, padding: "3px 11px" }}>{points} PTS</span>
             <span className="mono" style={{ fontSize: 11, color: C.muted, letterSpacing: "0.14em", textAlign: "right", lineHeight: 1.5 }}>
-              REPLAY · 2019 FIBA WORLD CUP<br /><span style={{ opacity: 0.7 }}>FRANCE–AUSTRALIA · LOOP #{cycle}{anchor ? " · SERVER-SYNCED" : ""}</span>
+              REPLAY · 2019 FIBA WORLD CUP<br /><span style={{ opacity: 0.7 }}>FRANCE–AUSTRALIA · LOOP #{cycle}{synced ? " · SERVER-SYNCED" : ""}</span>
             </span>
           </div>
         </header>
 
-        <Presence status={room.status} roster={room.roster} name={room.name} setName={room.setName} me={room.me} join={room.join} />
+        <Presence view={room.view} roster={room.roster} name={room.name} setName={room.setName} nameError={room.nameError}
+                  isReplaced={room.isReplaced} hasPick={Object.keys(picks).length > 0} me={room.me} join={room.join} />
 
         <section style={{ background: C.panel, border: `1px solid ${C.line}`, borderRadius: 16, padding: "26px 28px 30px" }}>
           <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 14 }}>
