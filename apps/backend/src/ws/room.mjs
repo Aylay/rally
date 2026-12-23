@@ -162,8 +162,19 @@ export function createRoom({ store, now, config }) {
       if (replaced) await deliver(previous.connectionId, { type: "replaced" });
 
       if (naming.ok) {
-        await deliver(connectionId, joined(name));
-        return broadcastRoster();
+        // The same player may have joined on another connection before this one had its name, and
+        // so without replacing it. The lease tells which one came last. It is never shortened
+        // here: it belongs to the other connection.
+        if ((await store.confirmLease(canonical, connectionId)).ok) {
+          await deliver(connectionId, joined(name));
+          return broadcastRoster();
+        }
+        logRefusal(route, "replaced");
+        // When the name is already gone, the other connection has sent `replaced`.
+        const withdrawn = (await store.unnameConnection(connectionId, playerId)).ok;
+        if (withdrawn) await deliver(connectionId, { type: "replaced" });
+        if (withdrawn || replaced) await broadcastRoster();
+        return;
       }
 
       if (naming.current && !isOtherName(naming.current)) {

@@ -21,7 +21,7 @@ beforeEach(() => {
 
 const REASONS = [
   "origin", "full", "malformed", "length", "charset", "reserved", "unknown-connection", "already-joined", "taken",
-  "closed-during-join", "not-joined", "anchor-missing", "send-failed", "failed",
+  "closed-during-join", "replaced", "not-joined", "anchor-missing", "send-failed", "failed",
 ];
 
 afterEach(() => {
@@ -310,6 +310,60 @@ describe("join: two tabs", () => {
     await world.join("c2", "Ada", TOKEN);
     expect(world.received("c1")).toEqual([]);
     expect(world.tables.Connections.has("c1")).toBe(false);
+  });
+});
+
+describe("join: two tabs at the same moment", () => {
+  const naming = (operation, { TableName }) => operation === "UpdateItem" && TableName === "Connections";
+  const confirming = (operation, { TableName, UpdateExpression }) =>
+    operation === "UpdateItem" && TableName === "Names" && UpdateExpression === "SET connectionId = :connectionId";
+
+  /** Runs `action` once, during the next request that matches. */
+  const interrupt = (world, when, isRequest, action) => {
+    world[when] = async (...request) => {
+      if (!isRequest(...request)) return;
+      world[when] = undefined;
+      await action();
+    };
+  };
+
+  test.each([
+    { moment: "before the first one has its name", when: "before", request: naming, first: ["replaced"] },
+    { moment: "after the first one has its name", when: "after", request: naming, first: ["replaced"] },
+    { moment: "after the first one confirmed its lease", when: "after", request: confirming, first: ["replaced", "joined"] },
+  ])("the second one keeps the name when it joins just $moment", async ({ when, request, first }) => {
+    const world = await room("c1", "c2");
+    let interrupted = false;
+    interrupt(world, when, request, async () => { interrupted = true; await world.join("c2", "Ada", TOKEN); });
+    await world.join("c1", "Ada", TOKEN);
+
+    expect(interrupted).toBe(true);
+    expect([nameOf(world, "c1"), nameOf(world, "c2")]).toEqual([undefined, "Ada"]);
+    expect(world.tables.Connections.get("c1").playerId).toBeUndefined();
+    expect(world.received("c1").map((m) => m.type).filter((type) => type !== "roster")).toEqual(first);
+    expect(world.received("c2").filter((m) => m.type !== "roster")).toEqual([joined("Ada")]);
+    // The roster comes last: it is sent again after the first one has lost its name.
+    for (const id of ["c1", "c2"]) expect(world.received(id).at(-1)).toEqual(roster("Ada"));
+    expect(lease(world, "ada")).toEqual({ connectionId: "c2", heldUntil: START + LEASE });
+  });
+
+  test("a third, older tab also leaves the roster", async () => {
+    const world = await room("c0", "c1", "c2");
+    await world.join("c0", "Ada", TOKEN);
+    interrupt(world, "after", naming, () => world.join("c2", "Ada", TOKEN));
+    await world.join("c1", "Ada", TOKEN);
+    expect(["c0", "c1", "c2"].map((id) => nameOf(world, id))).toEqual([undefined, undefined, "Ada"]);
+    for (const id of ["c0", "c1"]) expect(world.received(id).filter((m) => m.type === "replaced")).toHaveLength(1);
+    expect(world.received("c2").at(-1)).toEqual(roster("Ada"));
+  });
+
+  test("a connection closed just before it confirms keeps its 5 minutes, not more", async () => {
+    const world = await room("c1");
+    interrupt(world, "after", naming, () => world.disconnect("c1"));
+    world.dead.add("c1");
+    await world.join("c1", "Ada", TOKEN);
+    expect(world.tables.Connections.size).toBe(0);
+    expect(lease(world, "ada")).toEqual({ connectionId: "c1", heldUntil: START + FIVE_MINUTES });
   });
 });
 

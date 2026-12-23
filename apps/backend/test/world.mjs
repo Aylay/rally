@@ -89,6 +89,7 @@ export function createWorld({ maxConnections = 50, anchor = ANCHOR } = {}) {
     dead: new Set(),     // connections that answer 410
     broken: new Set(),   // connections that fail in another way
     before: undefined,   // called before each request with (operation, input)
+    after: undefined,    // the same, after each request
   };
 
   const store = createStore({
@@ -99,6 +100,7 @@ export function createWorld({ maxConnections = 50, anchor = ANCHOR } = {}) {
       for (const table of [tables.Connections, tables.Names]) {
         for (const { playerId } of table.values()) if (playerId) secrets.playerIds.add(playerId.S);
       }
+      await world.after?.(operation, input);
       return result;
     },
   });

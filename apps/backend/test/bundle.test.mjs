@@ -88,6 +88,7 @@ describe("WebSocket bundle", () => {
       ["GetItemCommand", "S"],
       ["UpdateItemCommand", "N"],
       ["UpdateItemCommand", "C"],
+      ["UpdateItemCommand", "N"],
       ["PostToConnectionCommand", "c1", "joined"],
       ["ScanCommand", "C"],
       { statusCode: 200 },

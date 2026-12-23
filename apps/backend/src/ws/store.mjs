@@ -106,6 +106,15 @@ export function createStore({ send, connectionsTable, namesTable, stateTable, ma
       ReturnValuesOnConditionCheckFailure: "ALL_OLD",
     })),
 
+    /** Checks that this connection still holds a lease. Its end does not move: a departure may have just shortened it. */
+    confirmLease: (canonical, connectionId) => attempt(send("UpdateItem", {
+      TableName: namesTable,
+      Key: { name: text(canonical) },
+      UpdateExpression: "SET connectionId = :connectionId",
+      ConditionExpression: "connectionId = :connectionId",
+      ExpressionAttributeValues: { ":connectionId": text(connectionId) },
+    })),
+
     /** Moves the end of a lease, only if this connection still holds it. */
     shortenLease: (canonical, connectionId, heldUntil) => attempt(send("UpdateItem", {
       TableName: namesTable,

@@ -17,7 +17,7 @@ Parameters:
   AllowedOrigins:
     Type: CommaDelimitedList
     Default: "https://rally.lucas-attali.me"
-    Description: Origins allowed to read the anchor from a browser.
+    Description: Origins whose pages may read the anchor and connect to the WebSocket API.
   MaxConnections:
     Type: Number
     Default: 50

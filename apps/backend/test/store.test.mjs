@@ -109,6 +109,19 @@ describe("store requests", () => {
     }]]);
   });
 
+  test("confirmLease, without moving its end", async () => {
+    const { store, requests } = recorded({}, conditionFailed());
+    expect(await store.confirmLease("ada", "c1")).toMatchObject({ ok: true });
+    expect(await store.confirmLease("ada", "c1")).toMatchObject({ ok: false });
+    expect(requests[0]).toEqual(["UpdateItem", {
+      TableName: "N",
+      Key: { name: { S: "ada" } },
+      UpdateExpression: "SET connectionId = :connectionId",
+      ConditionExpression: "connectionId = :connectionId",
+      ExpressionAttributeValues: { ":connectionId": { S: "c1" } },
+    }]);
+  });
+
   test("shortenLease", async () => {
     const { store, requests } = recorded();
     await store.shortenLease("ada", "c1", 2001);
