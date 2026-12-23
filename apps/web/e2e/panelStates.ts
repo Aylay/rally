@@ -93,6 +93,12 @@ export const PANEL_STATES: Record<string, (page: Page) => Promise<unknown>> = {
     await pick(page, "Australia");
     await expect(pickStatus(page)).toHaveText(TEXTS.saved);
   },
+  "pick-saved-three": async (page) => {
+    await openSynced(page, at(18));
+    await joinAsLee(page);
+    await pick(page, "Fournier");
+    await expect(pickStatus(page)).toHaveText(TEXTS.saved);
+  },
   "pick-sending": async (page) => {
     const { room, run } = await openSynced(page, at(5));
     await joinAsLee(page);

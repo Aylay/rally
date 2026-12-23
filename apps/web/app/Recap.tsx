@@ -22,7 +22,7 @@ type Props = {
 /** How my three picks went, in the order of the match. */
 export default function Recap({ choices, isWaiting }: Props) {
   return (
-    <ol className={styles.recap}>
+    <ol>
       {PREDICTIONS.map((prediction) => {
         const winners = winnersOf(prediction);
         const outcome = outcomeOf(choices[prediction.id] ?? null, winners, isWaiting);

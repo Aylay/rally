@@ -507,13 +507,32 @@ const flawsOf = (page: Page) => panel(page).evaluate((zone) => {
 
 const SIZES = [[360, 844], [390, 844], [899, 844], [900, 844], [1200, 844], [1440, 900], [1440, 680]];
 
+// The longest answer, next to the mark of my choice.
+const LONGEST = ["pick-saved-three", "result-missed-three"];
+const MORE_SIZES = [[393, 844], [412, 844], [430, 844], [1199, 844]];
+const LEAST_ROOM = 4; // px. The width of the letters changes a little from one system to another
+
+/** What is left for the name of an answer once its mark, the gap and the name have taken their place, in px. */
+const roomOf = (page: Page, name: string) => option(page, name).evaluate((button) => {
+  const { paddingLeft, paddingRight, columnGap } = getComputedStyle(button), [mark, label] = button.children;
+  const text = document.createRange();
+  text.selectNodeContents(label);
+  return button.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight) - mark.getBoundingClientRect().width
+    - parseFloat(columnGap) - text.getBoundingClientRect().width;
+});
+
 for (const [state, open] of Object.entries(PANEL_STATES)) {
   test(`layout at every size: ${state}`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" }); // the positions are read at once
     await open(page);
-    for (const [width, height] of SIZES) {
+    const isLongest = LONGEST.includes(state);
+    for (const [width, height] of isLongest ? [...SIZES, ...MORE_SIZES] : SIZES) {
       await page.setViewportSize({ width, height });
       const size = `${width} x ${height}`;
+      if (isLongest) {
+        await expect(option(page, "Fournier").locator("[data-mark]")).toBeVisible();
+        expect.soft(await roomOf(page, "Fournier"), size).toBeGreaterThanOrEqual(LEAST_ROOM);
+      }
       expect(await flawsOf(page), size).toEqual([]);
       const { position, gap } = await panel(page).evaluate((zone) => {
         const status = [...zone.querySelectorAll("p")].filter((p) => p.textContent).at(-1);

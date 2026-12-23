@@ -82,14 +82,14 @@
   .status:not(.unused), .note { padding-top: 8px; }
 }
 
-/* Three answers and the mark of my choice, where the columns are the narrowest. */
-@media (max-width: 389px) {
-  .three .option { gap: 6px; padding-inline: var(--s-1); }
+/* Three answers: the longest name keeps some room next to the mark of my choice. */
+@media (max-width: 411px) {
+  .three .option { gap: var(--s-1); padding-inline: 2px; }
 }
 @media (min-width: 1200px) {
-  .three .option { gap: 6px; }
+  .three .option { gap: 6px; padding-inline: var(--s-1); }
 }
 @media (min-width: 1200px) and (max-width: 1439px) {
-  .three .option { padding-inline: var(--s-1); font-size: 25px; }
+  .three .option { gap: var(--s-1); padding-inline: 2px; font-size: 25px; }
   .three .mark { width: 22px; height: 22px; }
 }
