@@ -1,9 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { HIDDEN, checkConsoleAfterEachTest, expectPicks, expectPoints, expectScore, expectStandings, joinAsLee, openSynced, option, pick, submitName } from "./app";
+import { HIDDEN, checkConsoleAfterEachTest, expectPicks, expectPoints, expectScore, expectRetryAfter, expectStandings, joinAsLee, openSynced, option, pick, status, submitName } from "./app";
 
 checkConsoleAfterEachTest();
 
 const HOUR = 3_600_000;
+const join = (name: string) => ({ action: "join", v: 2, name, token: expect.any(String) });
 
 test.describe("shared clock", () => {
   test("shows the loop and the sequence of the anchor", async ({ page }) => {
@@ -35,7 +36,7 @@ test.describe("joining", () => {
   test("joins with a free name", async ({ page }) => {
     const { room } = await openSynced(page, { loop: 1, sequence: 1 });
     await joinAsLee(page);
-    expect(room.received).toEqual([{ action: "join", name: "Lee" }]);
+    expect(room.received).toEqual([join("Lee")]);
     await expectStandings(page, ["1 Chalk 0", "1 Flip 0", "1 Lee 0", "1 Rebel 0", "1 Zed 0"]);
     expect(room.connections).toBe(1);
   });
@@ -46,7 +47,7 @@ test.describe("joining", () => {
     await expect(page.getByText("that name is taken — try another.")).toBeVisible();
     await joinAsLee(page);
     await expect(page.getByText("that name is taken — try another.")).toHaveCount(0);
-    expect(room.received).toEqual([{ action: "join", name: "Zed" }, { action: "join", name: "Lee" }]);
+    expect(room.received).toEqual([join("Zed"), join("Lee")]);
     expect(room.connections).toBe(1);
   });
 
@@ -54,16 +55,13 @@ test.describe("joining", () => {
     const { room } = await openSynced(page, { loop: 1, sequence: 1 });
     await joinAsLee(page);
     await room.cutConnection();
-    await expect(page.getByText("CONNECTING…")).toBeVisible();
-
-    await page.clock.runFor(1900);
-    await expect(page.getByText("CONNECTING…")).toBeVisible();
+    await expect(status(page)).toHaveText("Connection lost. Reconnecting…");
     expect(room.connections).toBe(1);
 
-    await page.clock.runFor(100);
+    await expectRetryAfter(page, "socket", 2000);
     await expect(page.getByText("2 WATCHING")).toBeVisible();
     expect(room.connections).toBe(2);
-    expect(room.joins).toEqual([{ action: "join", name: "Lee" }, { action: "join", name: "Lee" }]);
+    expect(room.joins).toEqual([join("Lee"), join("Lee")]);
   });
 });
 

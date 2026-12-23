@@ -1,7 +1,7 @@
 // Screenshots for review, written to tmp/captures/ at the root of the repository. Never committed.
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { checkConsoleAfterEachTest, joinAsLee, openLocal, openSynced, pick, submitName } from "./app";
+import { checkConsoleAfterEachTest, joinAsLee, openLocal, openPage, openSynced, pick, status, submitName } from "./app";
 
 checkConsoleAfterEachTest();
 
@@ -19,10 +19,59 @@ async function openResult(page: Page, choice: string | null, message: string) {
   return app;
 }
 
+const EARLY = { loop: 1, sequence: 2 };
+const SAVED = JSON.stringify({ name: "Lee", token: "0b5f1c52-6b0e-4c0f-9a57-3f1f0f6f5d11" });
+
+/** A name refused, by the page or by the server, with the reason. */
+async function refuseName(page: Page, name: string, message: string) {
+  await openSynced(page, EARLY, FONTS);
+  await submitName(page, name);
+  await expect(status(page)).toHaveText(message);
+}
+
 const STATES: Record<string, (page: Page) => Promise<unknown>> = {
   "local-waiting": async (page) => {
     await openLocal(page, FONTS);
     await expect(page.getByText("Waiting for tip-off…")).toBeVisible();
+  },
+  "local-replay": async (page) => {
+    await openLocal(page, FONTS);
+    await expect(status(page)).toHaveText("Playing a local replay. Not synced with other visitors.");
+  },
+  "connecting": async (page) => {
+    await openPage(page, EARLY, { ...FONTS, door: "stuck" });
+    await expect(page.getByText("SERVER-SYNCED")).toBeVisible();
+    await expect(page.getByText("CONNECTING…")).toBeVisible();
+  },
+  "rejoining": async (page) => {
+    await openPage(page, EARLY, { ...FONTS, door: "stuck", storage: SAVED });
+    await expect(page.getByText("SERVER-SYNCED")).toBeVisible();
+    await expect(status(page)).toHaveText("Getting your spot back…");
+  },
+  "reconnecting": async (page) => {
+    const { room } = await openSynced(page, { loop: 1, sequence: 5 }, FONTS);
+    await joinAsLee(page);
+    await pick(page, "Australia");
+    await room.cutConnection();
+    await expect(status(page)).toHaveText("Connection lost. Reconnecting…");
+  },
+  "solo-offline": async (page) => {
+    await openPage(page, EARLY, { ...FONTS, door: "refused" });
+    await expect(status(page)).toHaveText("Shared play is unavailable. You're playing solo against the CPUs.");
+  },
+  "name-length": (page) => refuseName(page, "a", "Use 2 to 20 characters."),
+  "name-charset": (page) => refuseName(page, "a--b", "Use letters and numbers, with single spaces or hyphens between them."),
+  "name-reserved": (page) => refuseName(page, "Chalk", "That name is reserved. Try another."),
+  "replaced": async (page) => {
+    const { room } = await openSynced(page, EARLY, FONTS);
+    await joinAsLee(page);
+    room.replace();
+    await expect(status(page)).toHaveText("You're now playing in another tab.");
+  },
+  "solo-pick": async (page) => {
+    await openSynced(page, { loop: 1, sequence: 5 }, FONTS);
+    await pick(page, "Australia");
+    await expect(status(page)).toHaveText("Playing solo. Join to get on the shared board.");
   },
   "join": (page) => openSynced(page, { loop: 1, sequence: 2 }, FONTS),
   "name-taken": async (page) => {
