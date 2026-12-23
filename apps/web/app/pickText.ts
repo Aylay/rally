@@ -36,6 +36,17 @@ const OPEN_ONLY: PickText[] = ["pick-prompt", "pick-solo", "pick-limit", "pick-f
 export const isRefusalText = (text: PickText | undefined) =>
   text === "pick-late" || text === "pick-late-kept" || text === "pick-limit" || text === "pick-failed";
 
+/** The texts that say that something went wrong. */
+export const isErrorText = (text: PickText | null) => text !== null && (isRefusalText(text) || text === "pick-unconfirmed");
+
+/** "sent": just sent, the answer is on its way. "unsaved": the text says that it is not saved yet. */
+export type ChoiceState = "settled" | "sent" | "unsaved";
+
+export function choiceStateOf(entry: PickEntry, text: PickText | null): ChoiceState {
+  if (text === "pick-sending" || text === "pick-unconfirmed") return "unsaved";
+  return entry.sent ? "sent" : "settled";
+}
+
 function firstThatFits(entry: PickEntry, mode: PlayMode): PickText {
   if (mode === "visitor") return entry.wanted ? "pick-solo" : "pick-prompt";
   if (mode === "joined" && entry.sent) return entry.isSlow ? "pick-sending" : entry.held ?? "pick-prompt";

@@ -3,23 +3,14 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import {
   checkConsoleAfterEachTest, expectConnecting, expectFontsLoaded, expectPicks, joinAsLee, nameField, nameStatus, notice,
-  openLocal, openPage, openSynced, option, pick, pickStatus, score, scoresStatus, sharedLoop, standings, submitName, untilArmed,
+  openLocal, openPage, openSynced, pick, pickStatus, score, scoresStatus, sharedLoop, standings, submitName, untilArmed,
 } from "./app";
+import { PANEL_STATES, openResult } from "./panelStates";
 
 checkConsoleAfterEachTest();
 
 const OUTPUT = path.resolve(__dirname, "../../../tmp/captures");
 const SIZES = [{ width: 390, height: 844 }, { width: 1440, height: 900 }];
-
-/** Lee joins, picks (or not), and the first prediction resolves. */
-async function openResult(page: Page, choice: string | null, message: string) {
-  const app = await openSynced(page, { loop: 1, sequence: 5 });
-  await joinAsLee(page);
-  if (choice) await pick(page, choice);
-  await app.jumpTo({ loop: 1, sequence: 16 });
-  await expect(pickStatus(page)).toHaveText(message);
-  return app;
-}
 
 /** Lee has the first answer right, and the match goes on: a rank and 10 points. */
 async function openRanked(page: Page, at: { loop: number; sequence: number }) {
@@ -49,18 +40,6 @@ async function refuseName(page: Page, name: string, message: string) {
   await expect(nameStatus(page)).toHaveText(message);
 }
 
-/** Lee has France saved, or nothing, then clicks on Australia: the server refuses. */
-async function refusePick(page: Page, reason: string, kept: string | null, message: string) {
-  const { room } = await openSynced(page, { loop: 1, sequence: 5 });
-  await joinAsLee(page);
-  if (kept) await pick(page, "France");
-  room.pickAnswer = "silent";
-  await option(page, "Australia").click();
-  await expect.poll(() => room.picks.length).toBe(kept ? 2 : 1);
-  room.refuse(reason, kept);
-  await expect(pickStatus(page)).toHaveText(message);
-}
-
 /** The first question resolves, and the server does not answer the request for the scores. */
 async function openSilentSync(page: Page, message: string, silence: number) {
   const { room, jumpTo, run } = await openSynced(page, { loop: 1, sequence: 5 });
@@ -74,6 +53,7 @@ async function openSilentSync(page: Page, message: string, silence: number) {
 }
 
 const STATES: Record<string, (page: Page) => Promise<unknown>> = {
+  ...PANEL_STATES,
   "local-waiting": async (page) => {
     await openLocal(page);
     await expect(page.getByText("Waiting for the first basket.")).toBeVisible();
@@ -112,11 +92,6 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
     room.replace();
     await expect(notice(page)).toHaveText("You're now playing in another tab.");
   },
-  "solo-pick": async (page) => {
-    await openSynced(page, { loop: 1, sequence: 5 });
-    await pick(page, "Australia");
-    await expect(pickStatus(page)).toHaveText("Playing solo. Join to get on the shared board.");
-  },
   "join": (page) => openSynced(page, { loop: 1, sequence: 2 }),
   "name-taken": (page) => refuseName(page, "Zed", "That name is taken. Try another."),
   // On a phone, the prediction steps aside.
@@ -124,32 +99,6 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
     await openSynced(page, { loop: 1, sequence: 5 });
     await nameField(page).pressSequentially("Le");
   },
-  "pick-saved": async (page) => {
-    await openSynced(page, { loop: 1, sequence: 5 });
-    await joinAsLee(page);
-    await pick(page, "Australia");
-    await expect(pickStatus(page)).toHaveText("Pick saved. You can change it until picks close.");
-  },
-  "pick-sending": async (page) => {
-    const { room, run } = await openSynced(page, { loop: 1, sequence: 5 });
-    await joinAsLee(page);
-    room.pickAnswer = "silent";
-    await pick(page, "Australia");
-    await run(400);
-    await expect(pickStatus(page)).toHaveText("Saving your pick…");
-  },
-  "pick-unconfirmed": async (page) => {
-    const { room } = await openSynced(page, { loop: 1, sequence: 5 });
-    await joinAsLee(page);
-    await room.cutConnection();
-    await expect(notice(page)).toHaveText("Connection lost. Reconnecting…");
-    await pick(page, "Australia");
-    await expect(pickStatus(page)).toHaveText("Not saved yet. We'll retry if picks are still open.");
-  },
-  "pick-late": (page) => refusePick(page, "locked", null, "Too late. Picks were already closed."),
-  "pick-late-kept": (page) => refusePick(page, "locked", "team_fra", "Too late to change. Your earlier pick stands."),
-  "pick-limit": (page) => refusePick(page, "rate_limited", "team_fra", "Too many changes. Your last saved pick stands."),
-  "pick-failed": (page) => refusePick(page, "not_open", null, "That pick didn't go through. Try again."),
   "scores-updating": (page) => openSilentSync(page, "Updating points…", 400),
   "scores-stale": (page) => openSilentSync(page, "Points may be out of date.", 12_000),
   "others-picked": async (page) => {
@@ -168,16 +117,6 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
     await expectPicks(page, { Lee: "", Zed: "Australia", Chalk: "France", Flip: "France", Rebel: "Australia" });
     await page.evaluate(() => scrollTo(0, 300)); // on a phone, the card hides the last rows
   },
-  "pick-locked": async (page) => {
-    const { jumpTo } = await openSynced(page, { loop: 1, sequence: 5 });
-    await joinAsLee(page);
-    await pick(page, "Australia");
-    await jumpTo({ loop: 1, sequence: 12 });
-    await expect(pickStatus(page)).toHaveText("Your pick: Australia. Waiting for the result.");
-  },
-  "result-correct": (page) => openResult(page, "Australia", "Australia. You got it: +10 pts."),
-  "result-missed": (page) => openResult(page, "France", "Australia. You picked France."),
-  "result-no-pick": (page) => openResult(page, null, "Australia. No pick from you this time."),
   "visitor": (page) => openSynced(page, { loop: 1, sequence: 6 }),
   "level": async (page) => {
     await openRanked(page, { loop: 1, sequence: 55 });
@@ -202,20 +141,6 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
   "bronze-locked": async (page) => {
     await openAllPicked(page);
     await expect(pickStatus(page)).toHaveText("Your pick: France. Waiting for the result.");
-  },
-  "break-all-picked": async (page) => {
-    const { jumpToBreak } = await openAllPicked(page);
-    await jumpToBreak(1);
-    await expect(pickStatus(page)).toHaveText("France. You got it: +10 pts.");
-  },
-  "break-no-pick": async (page) => {
-    const { jumpToBreak } = await openResult(page, null, "Australia. No pick from you this time.");
-    await jumpToBreak(1);
-    await expect(pickStatus(page)).toHaveText("France. No pick from you this time.");
-  },
-  "break": async (page) => {
-    const { jumpToBreak } = await openResult(page, "Australia", "Australia. You got it: +10 pts.");
-    await jumpToBreak(1);
   },
 };
 

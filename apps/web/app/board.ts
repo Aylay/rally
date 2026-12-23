@@ -34,6 +34,16 @@ export function boardOf(board: Board): Standing[] {
 
 export const isMine = (row: Standing, me: string | null) => !row.isBot && row.name === (me ?? VISITOR);
 
+/**
+ * My rank, or null until the standings on screen count the result of `prediction`. `isShared`: someone else,
+ * a player or a CPU, has the same one. `isWaiting`: the server has not given my spot back yet.
+ */
+export function myRankSince(prediction: MatchPrediction, rows: Standing[], { seq, scores, me }: Board, isWaiting: boolean) {
+  const mine = rows.find((row) => isMine(row, me));
+  if (!mine || isWaiting || Math.min(seq, scores.countsTo) < prediction.resolveAtSequence) return null;
+  return { rank: mine.rank, isShared: rows.some((row) => row !== mine && row.rank === mine.rank) };
+}
+
 export const PICKED = "picked"; // not a choice: they have answered, that is all we know
 
 /**
