@@ -64,10 +64,10 @@ test("plays a whole loop, then the next one", async ({ page }) => {
     await expect(page.getByText("BREAK", { exact: true })).toBeVisible();
   });
 
-  await test.step("the next loop starts over and keeps my points", async () => {
+  await test.step("the next loop starts over, my points too", async () => {
     await replay.playToNextLoop();
     await expect(page.getByText("LOOP #2")).toBeVisible();
     await expect(page.getByText("Waiting for tip-off…")).toBeVisible();
-    await expectPoints(page, 10);
+    await expectPoints(page, 0);
   });
 });

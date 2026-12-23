@@ -90,6 +90,8 @@ export function createConnection(url: string, on: {
       clearTimeout(answerTimer);
       retries = 0;
     },
+    /** The server stays silent: closes the connection, and retries like after any loss. */
+    giveUp: lose,
     stop() {
       abandon();
       clearTimeout(hiddenTimer);

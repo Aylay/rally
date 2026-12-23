@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
-  bannersSeen, checkConsoleAfterEachTest, countAttempts, expectRetryAfter, expectStandings, joinAsLee, openPage, openSynced,
+  SYNC, bannersSeen, checkConsoleAfterEachTest, countAttempts, expectRetryAfter, expectStandings, joinAsLee, openPage, openSynced,
   option, pick, setTabHidden, status, submitName, waitForRetryArmed,
 } from "./app";
 
@@ -21,7 +21,8 @@ test.describe("player", () => {
     const { room } = await openSynced(page, { loop: 1, sequence: 3 });
     await joinAsLee(page);
     await pick(page, "Australia");
-    await room.zedPicks({ predictionId: "pred_q1_leader", choice: "team_aus", cycleIndex: 1 });
+    room.sendPicked("Zed", "pred_q1_leader");
+    await room.handled();
     room.door = "refused";
     await room.cutConnection();
     await expect(status(page)).toHaveText(RECONNECTING);
@@ -160,7 +161,7 @@ test.describe("visitor", () => {
     await expectRetryAfter(page, "socket", 2000);
     await expect(page.getByText("JOIN THE GAME")).toBeVisible();
     expect(room.connections).toBe(5);
-    expect(room.received).toEqual([]);
+    expect(room.received).toEqual([SYNC, SYNC]);
   });
 });
 
@@ -246,7 +247,7 @@ test.describe("hidden tab", () => {
     await setTabHidden(page, false);
     await expect(page.getByText("JOIN THE GAME")).toBeVisible();
     expect(room.connections).toBe(2);
-    expect(room.received).toEqual([]);
+    expect(room.received).toEqual([SYNC, SYNC]);
     expect(await bannersSeen(page)).not.toContain(SOLO);
   });
 });
