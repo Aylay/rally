@@ -1,4 +1,4 @@
-.join { padding-block: var(--s-3); border-top: 1px solid var(--rule); }
+.join { padding-block: 10px var(--s-3); border-top: 1px solid var(--rule); }
 .invite { margin-bottom: var(--s-2); color: var(--ink-2); font-size: 15px; }
 .form { position: relative; display: flex; gap: var(--s-2); }
 .field {
@@ -8,12 +8,13 @@
   border: 2px solid var(--ink-2);
   border-radius: 4px;
   background: var(--paper);
+  font-size: 17px;
 }
 .field::placeholder { color: var(--ink-2); opacity: 1; }
 .field[aria-invalid="true"] { border-color: var(--error); }
 .button {
   height: 46px;
-  padding-inline: var(--s-4);
+  padding: 2px var(--s-4) 0;
   border: 0;
   border-radius: 4px;
   background: var(--ink);
@@ -23,5 +24,9 @@
   cursor: pointer;
 }
 .form :disabled { background: var(--court); color: var(--ink-2); cursor: default; }
-.error { color: var(--error); font-size: 15px; font-weight: 600; }
+.error { display: flex; gap: 6px; color: var(--error); font-size: 15px; font-weight: 600; }
 .error:not(:empty) { margin-top: var(--s-2); }
+
+@media (min-width: 900px) {
+  .invite, .error { font-size: 16px; }
+}

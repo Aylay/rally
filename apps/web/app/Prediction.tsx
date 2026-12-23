@@ -1,5 +1,6 @@
 import { PREDICTIONS, type MatchPrediction, type Phase, type PredictionId } from "@rally/engine";
 import { answerOf, outcomeOf, shortOf, winnersOf } from "./outcome";
+import ErrorMark from "./ErrorMark";
 import OutcomeMark from "./OutcomeMark";
 import { choiceStateOf, isErrorText, pickTextOf, wordsOf, type ChoiceState, type PickEntry, type PickText, type PlayMode } from "./pickText";
 import Recap, { recapTitleOf, type FinalRank } from "./Recap";
@@ -147,11 +148,7 @@ export default function Prediction(props: Props) {
         </> : seq > 0 && <Start />}
         {/* Always rendered, so that a change is announced. */}
         <p role="status" className={`${styles.status} ${active && !breakLeft ? "" : styles.unused} ${isError ? styles.error : ""}`}>
-          {isError && (
-            <svg className={styles.alert} viewBox="0 0 18 18" aria-hidden="true" data-mark="error">
-              <circle cx="9" cy="9" r="8" /><path d="M9 4.6v5.2m0 1.9v2" />
-            </svg>
-          )}
+          {isError && <ErrorMark />}
           <span>{rest === undefined ? first : <><b>{first}</b> {rest}</>}</span>
         </p>
       </div>

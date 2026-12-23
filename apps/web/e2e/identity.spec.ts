@@ -179,9 +179,10 @@ test.describe("resuming", () => {
     room.unblock("open");
     await expect.poll(() => room.joins).toEqual([{ action: "join", v: 2, name: "Lee", token: TOKEN }]);
     await expect(notice(page)).toHaveText("Getting your spot back…");
-    await expect(myRow(page, "Lee")).toBeVisible();
+    await expectStandings(page, ["1 Chalk 0", "1 Flip 0", "1 Rebel 0", "1 Zed 0"]); // not a row of mine that may be wrong
     room.sendJoined("Lee");
     await expectJoined(page);
+    await expect(myRow(page, "Lee")).toBeVisible();
   });
 
   for (const [title, answer, text] of [

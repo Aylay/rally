@@ -15,10 +15,17 @@ const SLOW_MS = 400, ANSWER_MS = 4_000;
 const TELLS_KEPT: PickRefusal[] = ["unknown_choice", "not_open", "locked", "rate_limited"];
 
 type Link = Pick<Connection, "send" | "giveUp">;
-type Entries = ReadonlyMap<string, PickEntry>;
+type State = {
+  round: string;
+  entries: ReadonlyMap<string, PickEntry>;
+  /** The page knows every pick that I have in this loop. After a reload, only once the server has given them back. */
+  isComplete: boolean;
+};
+
+const clockOf = ({ round }: Moment) => round.split(":")[0];
 
 export function createPicks() {
-  const store = createStore<{ round: string; entries: Entries }>({ round: "", entries: new Map() });
+  const store = createStore<State>({ round: "", entries: new Map(), isComplete: false });
   const timers = new Map<string, ReturnType<typeof setTimeout>[]>();
   let moment: Moment = { round: "", cycle: 0, seq: 0 };
   let link: Link | null = null;
@@ -26,7 +33,7 @@ export function createPicks() {
 
   const entryOf = (id: string): PickEntry => store.get().entries.get(id) ?? {};
   const setEntry = (id: string, entry: PickEntry) =>
-    store.set({ round: moment.round, entries: new Map(store.get().entries).set(id, entry) });
+    store.set({ ...store.get(), entries: new Map(store.get().entries).set(id, entry) });
 
   function phaseOf(id: string): Phase {
     const prediction = PREDICTIONS.find((p) => p.id === id);
@@ -40,7 +47,7 @@ export function createPicks() {
 
   function clear() {
     [...timers.keys()].forEach(stopWaiting);
-    store.set({ round: moment.round, entries: new Map() });
+    store.set({ ...store.get(), round: moment.round, entries: new Map() });
   }
 
   /** Sends `choice`. The text on screen until now, in `mode`, stays while the answer is quick. */
@@ -68,9 +75,12 @@ export function createPicks() {
     attach(connection: Link) { link = connection; },
 
     setMoment(next: Moment) {
-      const isNewRound = next.round !== moment.round;
+      const previous = moment;
       moment = next;
-      if (isNewRound) clear();
+      if (next.round === previous.round) return;
+      clear();
+      // A new loop starts without any pick. The shared clock taking over the local replay is not one.
+      store.set({ ...store.get(), isComplete: clockOf(next) === clockOf(previous) });
     },
 
     click(id: string, choice: string) {
@@ -104,6 +114,7 @@ export function createPicks() {
     /** I have my spot. `saved`: the picks that the server has for me in this loop. */
     joined(saved: Record<string, string>, wasPlayer: boolean) {
       isJoined = true;
+      store.set({ ...store.get(), isComplete: true });
       for (const { id } of PREDICTIONS) {
         const { wanted, refusal } = entryOf(id);
         const confirmed = saved[id];
