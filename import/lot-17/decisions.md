@@ -1,0 +1,171 @@
+# Decisions
+
+The product and architecture decisions behind Rally, and the reason for each one. This file describes what is built, not what is planned.
+
+## Ground rules
+
+- **No real money, in any form.** Rally is about points and nothing else.
+- **Nothing is presented as live when it is not.** The match is a replay and is labelled as one. CPU players are labelled as CPU.
+- **Shared results are deterministic.** Anything that several players must see identically never uses `Math.random`, locale-dependent sorting, or the uncorrected clock of a player's machine.
+- **The match data is fixed.** The 73 events were checked against the quarter and final scores. A hash in the tests protects them.
+
+## Product
+
+### One match, in a loop
+
+The demo replays France v Australia, the bronze medal game of the 2019 FIBA World Cup, which ended 67-59. Each event lasts 1.5 seconds, followed by a 15-second break, so a loop takes about two minutes. There is always something to watch, at any hour and in any time zone.
+
+### Three predictions per loop
+
+| Prediction | Opens at event | Closes at event | Resolves at event |
+|---|---|---|---|
+| Leader at the end of the first quarter | 3 | 11 | 16 |
+| Top scorer of the first half | 17 | 24 | 31 |
+| Winner of the bronze medal | 32 | 60 | 72 |
+
+The windows never overlap, so there is only one question at a time. Picks close before the answer is known. A correct pick is worth 10 points, and when the answer is a tie, every tied option is correct.
+
+### A nickname, no account
+
+A nickname is all it takes to play, and Rally asks for no personal details. It has 2 to 20 characters: Latin letters, digits, single spaces and single hyphens. Case does not make two nicknames different. The names of the CPU players, "CPU" and "You" are reserved. There is no word filter.
+
+### Three CPU players
+
+Chalk mostly follows the leading option, Flip is close to a coin toss, and Rebel goes against the grain. They keep the leaderboard alive for a visitor who comes alone.
+
+### Points belong to the loop
+
+The points on screen are those of the current loop. Every loop starts from zero, so a newcomer is never behind for more than one loop.
+
+### Out of scope
+
+Real-time NBA data, other sports and leagues, accounts, badges, trivia and a permanent leaderboard are not part of this version.
+
+## Interface
+
+### One line tells the match
+
+The lead is drawn over time, France above and Australia below. On the same axis, a solid marker shows where the room is and a dashed one shows where picks close. A score says who leads, and the line says how the match got there.
+
+### Colour belongs to the teams
+
+Blue is France and gold is Australia, and nothing else uses them. What belongs to the player is in the colour of the text. A single red is kept for errors, and a lost connection is not one. A colour never carries information alone: a shape, a word or a position says the same thing.
+
+### Light and dark, from the system
+
+The page follows the setting of the device and has no switch of its own. Both versions are tested.
+
+### Nothing moves without the match
+
+An animation only runs when the match or the player does something. There is no idle loop, no pulse and no animated placeholder. When the device asks for reduced motion, every change is immediate.
+
+### The page never states what it does not know
+
+Until the first request for the shared clock succeeds or fails, there is no score, no time and no rank. After a reload, a pick that the server has not given back yet is shown as unknown, never as missing. A result appears on a row of the leaderboard together with its points, never before.
+
+### The words live in one file
+
+Every text written for the interface is in `texts.json`, in Australian English. The descriptions of the baskets and the names of the players come from the match data. The code holds no sentence of its own.
+
+### Nothing comes from a third party
+
+The site serves its own fonts, under an open licence. There is no analytics tool and no cookie. The browser only talks to the site and to the backend.
+
+### No logo, no photo
+
+The two teams and the match are named as facts. Rally shows no official logo, no player photo and no competition brand.
+
+## Shared clock
+
+### Derive, don't store
+
+A single timestamp, the anchor, is stored. The current loop, event and break are computed from it with modulo arithmetic. No process has to advance the match, so none can stop or drift. A function runs once an hour, only to make sure that the anchor exists. It never moves it.
+
+### Each browser corrects its own clock
+
+The anchor comes with the time of the server. The browser computes the difference with its own clock once, then derives everything locally. Network travel time is ignored: the error is small next to an event of 1.5 seconds.
+
+### The match never waits for the backend
+
+If the anchor cannot be reached, the page plays a local replay and keeps retrying. It does not open a WebSocket without an anchor, because a room without a shared clock makes no sense.
+
+## Engine
+
+### Pure TypeScript, shared by both sides
+
+`packages/engine` has no input or output. The match is an ordered stream of events, and any state is a fold over that stream. The browser and the WebSocket Lambda run the same code, so the rules exist only once.
+
+### Seeded CPU players
+
+The picks of the CPU players come from a pseudo-random generator seeded with the loop, the prediction and the player. Every machine finds the same picks without exchanging a message.
+
+### Shared ranks
+
+Tied players share a rank and the next rank is skipped: 1, 2, 2, 4. Within a tie, names are ordered by code unit, which gives the same order everywhere.
+
+## Referee
+
+### The server decides which picks count
+
+The first version let each browser check that picks were still open, which meant trusting every browser. The Lambda now derives the current event from the same anchor and judges each pick on arrival, without any tolerance.
+
+### A pick can change until picks close
+
+The last accepted choice counts. A player can send up to 10 picks per loop, changes included, which is plenty for a person and little for a script.
+
+### Choices stay secret until picks close
+
+Before that, other players only learn who has answered. The choices themselves do not leave the server, so reading the network traffic gives no advantage.
+
+### The leaderboard is computed on request
+
+Correct answers, points and ranks are never stored. Browsers ask for the leaderboard when picks close and when a result lands, at slightly different moments to spread the load. Nothing runs between two requests.
+
+### A reload or a cut does not lose the player
+
+The tab keeps a random token, and the database only keeps a hash derived from it. With this token, a player gets their nickname and picks back. A nickname is held for five minutes after a disconnection, then becomes free. If the same token joins from a second tab, the first one is replaced.
+
+### The room has a limit
+
+Each stack accepts about 50 simultaneous connections. Beyond that, a visitor still sees the synced match and plays solo. The limit protects the free capacity of the database, and it is a parameter.
+
+## Infrastructure
+
+### Serverless, described in one template
+
+AWS SAM describes three Lambdas, four DynamoDB tables and a WebSocket API. A portfolio project has long quiet periods, and this setup costs next to nothing when nobody is there. The Lambdas run Node 24 on arm64.
+
+### Four tables, one job each
+
+| Table | Content |
+|---|---|
+| `RallyState` | The anchor |
+| `RallyConnections` | Who is connected |
+| `RallyNames` | The lease on each nickname |
+| `RallyPicks` | The picks of each player, per loop |
+
+Connections, names and picks have an expiry date, so old data removes itself.
+
+### Nicknames rely on a conditional write
+
+A nickname is claimed with a single conditional write. The database settles simultaneous claims, so there is no gap between checking a name and taking it.
+
+### Fixed database capacity
+
+The tables use provisioned capacity without auto scaling. All stacks together stay under 25 read units and 25 write units, which the free tier covers. A burst of traffic can slow the room down, but it cannot raise the cost of the tables.
+
+### Two stacks
+
+Production and preview have separate tables, functions and endpoints. Each stack only accepts browsers from its own list of origins, and production only accepts the public site. Every backend change is tried on preview first.
+
+### Least privilege
+
+Each function has its own policy, limited to the tables and actions it uses.
+
+### One bundle for the WebSocket Lambda
+
+The engine is TypeScript in the monorepo, and `sam build` cannot reach it from the function's folder. `pnpm backend:build` bundles both into one file, and the tests load that same file.
+
+### The backend goes out first
+
+A release that changes the messages deploys the backend, then the site. A rollback goes the other way round.
