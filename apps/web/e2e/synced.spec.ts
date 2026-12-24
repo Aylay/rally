@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { HIDDEN, SYNC, checkConsoleAfterEachTest, expectPicks, expectPoints, expectScore, expectRetryAfter, expectStandings, joinAsLee, openSynced, option, pick, standings, status, submitName, untilArmed } from "./app";
+import {
+  HIDDEN, SYNC, checkConsoleAfterEachTest, expectJoined, expectNoMark, expectPicks, expectPoints, expectRetryAfter,
+  expectScore, expectStandings, joinAsLee, nameStatus, notice, openSynced, option, panel, pick,
+  sharedLoop, standings, submitName, untilArmed,
+} from "./app";
 
 checkConsoleAfterEachTest();
 
@@ -9,10 +13,10 @@ const join = (name: string) => ({ action: "join", v: 2, name, token: expect.any(
 test.describe("shared clock", () => {
   test("shows the loop and the sequence of the anchor", async ({ page }) => {
     await openSynced(page, { loop: 7, sequence: 20 });
-    await expect(page.getByText("LOOP #7 · SERVER-SYNCED")).toBeVisible();
-    await expect(page.getByText("Labeyrie — dunk")).toBeVisible(); // sequence 20
-    await expect(page.getByText("06:15")).toHaveCount(0); // sequence 21
-    await expect(page.getByText("LOCKS IN 0:06")).toBeVisible();
+    await expect(sharedLoop(page, 7)).toBeVisible();
+    await expect(page.getByText("Labeyrie, dunk")).toBeVisible(); // sequence 20
+    await expect(page.getByText("Q2 06:15")).toHaveCount(0); // sequence 21
+    await expect(panel(page).getByText("0:06", { exact: true })).toBeVisible();
     await expectScore(page, 15, 19);
   });
 
@@ -24,7 +28,7 @@ test.describe("shared clock", () => {
       await openSynced(page, { loop: 3, sequence: 50 }, { clockError });
       await expectScore(page, 42, 44);
       await expectStandings(page, ["1 Chalk 10", "1 Flip 10", "3 Rebel 0", "3 You 0", "3 Zed 0"]);
-      texts.push(await page.locator("main").innerText());
+      texts.push(await page.locator("body").innerText());
       await context.close();
     }
     expect(texts[1]).toBe(texts[0]);
@@ -44,9 +48,9 @@ test.describe("joining", () => {
   test("refuses a taken name, then accepts another one", async ({ page }) => {
     const { room } = await openSynced(page, { loop: 1, sequence: 1 });
     await submitName(page, "Zed");
-    await expect(page.getByText("that name is taken — try another.")).toBeVisible();
+    await expect(nameStatus(page)).toHaveText("That name is taken. Try another.");
     await joinAsLee(page);
-    await expect(page.getByText("that name is taken — try another.")).toHaveCount(0);
+    await expect(nameStatus(page)).toHaveText("");
     expect(room.received).toEqual([SYNC, join("Zed"), join("Lee")]);
     expect(room.connections).toBe(1);
   });
@@ -55,11 +59,11 @@ test.describe("joining", () => {
     const { room } = await openSynced(page, { loop: 1, sequence: 1 });
     await joinAsLee(page);
     await room.cutConnection();
-    await expect(status(page)).toHaveText("Connection lost. Reconnecting…");
+    await expect(notice(page)).toHaveText("Connection lost. Reconnecting…");
     expect(room.connections).toBe(1);
 
     await expectRetryAfter(page, "socket", 2000);
-    await expect(page.getByText("2 WATCHING")).toBeVisible();
+    await expectJoined(page);
     expect(room.connections).toBe(2);
     expect(room.joins).toEqual([join("Lee"), join("Lee")]);
   });
@@ -78,15 +82,15 @@ test.describe("change of loop", () => {
     await expectStandings(page, ["1 Lee 10", "1 Rebel 10", "1 Zed 10", "4 Chalk 0", "4 Flip 0"]);
     await expectPoints(page, 10);
     await jumpToBreak(1);
-    await expect(page.getByText("LOOP #1 · SERVER-SYNCED")).toBeVisible();
+    await expect(sharedLoop(page, 1)).toBeVisible();
     room.syncAnswer = "empty";
 
     await jumpTo({ loop: 2, sequence: 4 });
-    await expect(page.getByText("LOOP #2 · SERVER-SYNCED")).toBeVisible();
+    await expect(sharedLoop(page, 2)).toBeVisible();
     await expectStandings(page, ["1 Chalk 0", "1 Flip 0", "1 Lee 0", "1 Rebel 0", "1 Zed 0"]);
     await expectPicks(page, { Lee: HIDDEN, Zed: HIDDEN, Chalk: HIDDEN, Flip: HIDDEN, Rebel: HIDDEN });
     await expect(option(page, "Australia")).toBeEnabled();
-    await expect(option(page, "Australia")).not.toContainText("✓");
+    await expectNoMark(page, "Australia");
     await expectPoints(page, 0);
     expect(room.connections).toBe(1);
 
@@ -97,8 +101,8 @@ test.describe("change of loop", () => {
 
     // Zed did not pick again: at the lock, the pick of the previous loop must not come back.
     await jumpTo({ loop: 2, sequence: 12 });
-    await expect(page.getByText("PICKS CLOSED")).toBeVisible();
-    await expectPicks(page, { Lee: "FRA", Zed: HIDDEN, Chalk: "AUS", Flip: "FRA", Rebel: "FRA" });
+    await expect(panel(page).getByText("Locked", { exact: true })).toBeVisible();
+    await expectPicks(page, { Lee: "France", Zed: HIDDEN, Chalk: "Australia", Flip: "France", Rebel: "France" });
     expect(room.connections).toBe(1);
   });
 
@@ -106,8 +110,8 @@ test.describe("change of loop", () => {
     const { jumpTo } = await openSynced(page, { loop: 1, sequence: 5 });
     await pick(page, "Australia");
     await jumpTo({ loop: 2, sequence: 20 });
-    await expect(page.getByText("LOOP #2 · SERVER-SYNCED")).toBeVisible();
-    await expect(page.getByText("Top scorer in the first half?")).toBeVisible();
+    await expect(sharedLoop(page, 2)).toBeVisible();
+    await expect(page.getByText("Top scorer at half time?")).toBeVisible();
     await expectPoints(page, 0);
   });
 });

@@ -1,10 +1,10 @@
 // Shared helpers: the simulated backend, the controlled clock and the reading of the screen.
-import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import { PREDICTIONS, SEED_EVENTS, computeStandings, lifecycle } from "@rally/engine";
+import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 
 const LAST_SEQUENCE = 73, TICK_MS = 1500, SYNCED_PAUSE_MS = 15000, LOCAL_PAUSE_MS = 15000;
 const LOOP_MS = LAST_SEQUENCE * TICK_MS + SYNCED_PAUSE_MS;
 const SERVER_NOW = 1_800_000_000_000; // the server clock, unrelated to the clock of the page
-const FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 
 const BOT_NAMES = ["Chalk", "Flip", "Rebel"];
 
@@ -12,7 +12,6 @@ type Message = { action: string; [key: string]: unknown };
 type Position = { loop: number; sequence: number };
 type Options = {
   clockError?: number; // how far the clock of the page is from the server clock, in ms
-  allowFonts?: boolean;
   /** Answers to the requests for the anchor, in order. The last one is repeated. */
   anchor?: AnchorReply[];
   /** Entry of sessionStorage when the page opens, or "refused" if the browser denies the access. */
@@ -39,12 +38,18 @@ export function checkConsoleAfterEachTest() {
   test.afterEach(async ({ page }) => {
     expect(problems).toEqual([]);
     await expectNoLive(page);
+    await expectNoBrace(page);
     await expectNoTokenLeak(page);
   });
 }
 
 export async function expectNoLive(page: Page) {
   expect(await page.locator("body").innerText()).not.toMatch(/\blive\b/i);
+}
+
+/** Every variable of a text has been filled. */
+async function expectNoBrace(page: Page) {
+  expect(await page.locator("body").innerText()).not.toMatch(/[{}]/);
 }
 
 /** The token is only allowed in the messages to the room. */
@@ -69,11 +74,13 @@ function watchConsole(page: Page) {
   });
 }
 
-async function blockOutsideHosts(page: Page, allowFonts: boolean) {
+/** The hosts of every request made since the start of the test. */
+export const requestedHosts = () => new Set(requestedUrls.map((url) => new URL(url).hostname));
+
+async function blockOutsideHosts(page: Page) {
   await page.route((url) => url.hostname !== "localhost", (route) => {
     const { hostname } = new URL(route.request().url());
-    if (allowFonts && FONT_HOSTS.includes(hostname)) return route.continue();
-    if (!FONT_HOSTS.includes(hostname)) problems.push(`unexpected request to ${hostname}`);
+    problems.push(`unexpected request to ${hostname}`);
     return route.abort();
   });
   await page.routeWebSocket((url) => url.hostname !== "localhost", (ws) => {
@@ -125,7 +132,7 @@ async function simulateAnchor(page: Page, start: Position, replies: AnchorReply[
 
 // ---------- Simulated room ----------
 
-type Choices = Record<string, string>;
+export type Choices = Record<string, string>;
 type Standings = { type: "standings"; cycleIndex: number; seq: number; rows: object[]; picks: object; picked: object | null };
 
 /**
@@ -146,6 +153,24 @@ export function standings(at: Position, rows: string[], known: { picks?: Record<
   };
 }
 
+/** The same message, as the server computes it: `answers` are the picks of a whole loop, `connected` the players in the room. */
+export function computedStandings(at: Position, answers: Record<string, Choices>, connected: string[]): Standings {
+  const isPhase = (id: string, ...phases: string[]) => phases.includes(lifecycle(PREDICTIONS.find((p) => p.id === id)!, at.sequence));
+  const only = (...phases: string[]) => Object.entries(answers).map(([name, choices]) =>
+    [name, Object.fromEntries(Object.entries(choices).filter(([id]) => isPhase(id, ...phases)))] as const)
+    .filter(([, choices]) => Object.keys(choices).length > 0);
+  const open = PREDICTIONS.find((p) => isPhase(p.id, "open"));
+  return {
+    type: "standings", cycleIndex: at.loop, seq: at.sequence,
+    rows: computeStandings({
+      cycleIndex: at.loop, seq: at.sequence, events: SEED_EVENTS, predictions: PREDICTIONS,
+      humanPicks: { ...Object.fromEntries(connected.map((name) => [name, {}])), ...Object.fromEntries(only("open", "locked", "resolved")) },
+    }),
+    picks: Object.fromEntries(only("locked", "resolved")),
+    picked: open ? { predictionId: open.id, names: only("open").map(([name]) => name).sort() } : null,
+  };
+}
+
 type JoinAnswer = "joined" | "silent" | { type: string; [key: string]: unknown };
 
 export class Room {
@@ -163,7 +188,9 @@ export class Room {
   savedLoop: number | null = null;
   pickAnswer: "ok" | "silent" = "ok";
   /** "empty": nobody has answered yet. */
-  syncAnswer: "empty" | "silent" | Standings = "empty";
+  syncAnswer: "empty" | "silent" | Standings | (() => Standings) = "empty";
+  /** The other players in the room. */
+  others = ["Zed"];
   sendsRosterOnOpen = true;
   /** Where the match is, for the server. */
   position: Position = { loop: 1, sequence: 1 };
@@ -193,7 +220,10 @@ export class Room {
     this.unblockDoor();
   }
 
-  private get players() { return this.player ? ["Zed", this.player] : ["Zed"]; }
+  private get players() { return this.player ? [...this.others, this.player] : this.others; }
+
+  /** From now on, the server knows these picks. */
+  knows(answers: Record<string, Choices>) { this.syncAnswer = () => computedStandings(this.position, answers, this.players); }
 
   send(message: object | string) {
     const socket = this.sockets.at(-1);
@@ -222,8 +252,14 @@ export class Room {
       this.accept(message);
       if (this.player) this.sendPicked(this.player, String(message.predictionId), Number(message.cycleIndex));
     } else if (message.action === "sync" && this.syncAnswer !== "silent") {
-      this.send(this.syncAnswer === "empty" ? standings(this.position, []) : this.syncAnswer);
+      this.sendStandings();
     }
+  }
+
+  sendStandings() {
+    const { syncAnswer } = this;
+    if (syncAnswer === "silent") throw new Error("The server has nothing to say");
+    this.send(syncAnswer === "empty" ? standings(this.position, []) : typeof syncAnswer === "function" ? syncAnswer() : syncAnswer);
   }
 
   /** Confirms a pick: the last one received, unless it is given. */
@@ -273,7 +309,8 @@ export class Room {
 // ---------- Probe: what the page starts, recorded inside the page ----------
 
 type Attempt = "fetch" | "socket";
-type Probe = { log: (Attempt | number)[]; banners: string[]; timers: number[] };
+type Zone = "notice" | "join" | "line";
+type Probe = { log: (Attempt | number)[]; texts: Record<Zone, string[]>; timers: number[] };
 declare const window: Window & typeof globalThis & { probe: Probe };
 
 // Delays of the retries and of the time limits. The beats of the match are left out.
@@ -282,7 +319,7 @@ const PROBED_DELAYS = [2000, 4000, 5000, 8000, 10000, 15000, 60000];
 /** To install after the clock and the simulated room: it wraps their functions. */
 async function installProbe(page: Page) {
   await page.addInitScript((delays) => {
-    const probe: Probe = { log: [], banners: [], timers: [] };
+    const probe: Probe = { log: [], texts: { notice: [], join: [], line: [] }, timers: [] };
     window.probe = probe;
     window.setTimeout = new Proxy(window.setTimeout, {
       apply(target, _self, args) {
@@ -304,14 +341,22 @@ async function installProbe(page: Page) {
       },
     });
     new MutationObserver(() => {
-      const text = document.querySelector("[role=status]")?.parentElement?.textContent;
-      if (text != null && text !== probe.banners.at(-1)) probe.banners.push(text);
+      const elements = {
+        notice: document.querySelector("header [role=status]"),
+        join: document.querySelector("form")?.parentElement,
+        line: document.querySelector('section[aria-label="Lead over time"] [data-now]'),
+      };
+      for (const zone of ["notice", "join", "line"] as const) {
+        const text = elements[zone]?.textContent, seen = probe.texts[zone];
+        if (text != null && text !== seen.at(-1)) seen.push(text);
+      }
     }).observe(document, { subtree: true, childList: true, characterData: true });
   }, PROBED_DELAYS);
 }
 
-/** Every text shown by the presence banner since the page was loaded, in order. */
-export const bannersSeen = (page: Page) => page.evaluate(() => window.probe.banners);
+/** Every text shown by a zone since the page was loaded, in order. */
+export const textsSeen = (page: Page, zone: Zone) => page.evaluate((z) => window.probe.texts[z], zone);
+export const noticesSeen = (page: Page) => textsSeen(page, "notice");
 
 const countTimers = (page: Page, delay: number) =>
   page.evaluate((d) => window.probe.timers.filter((timer) => timer === d).length, delay);
@@ -345,11 +390,12 @@ export async function expectRetryAfter(page: Page, kind: Attempt, delay: number)
 export const waitForRetryArmed = (page: Page, delay: number) =>
   page.waitForFunction((d) => window.probe.log.at(-1) === d, delay);
 
-/** Lets the match run until the text is shown. Each beat of the local replay is armed by the previous render. */
-export async function runUntilShown(page: Page, text: string) {
+/** Lets the match run until the text or the element is shown. Each beat of the local replay is armed by the previous render. */
+export async function runUntilShown(page: Page, target: string | Locator) {
+  const locator = typeof target === "string" ? page.getByText(target).first() : target;
   await expect.poll(async () => {
     await page.clock.runFor(500);
-    return page.getByText(text).first().isVisible();
+    return locator.isVisible();
   }, { intervals: [20], timeout: 15_000 }).toBe(true);
 }
 
@@ -383,7 +429,7 @@ async function stopClock(page: Page, now: number) {
 /** Opens the page in front of a simulated backend, and waits for nothing. */
 export async function openPage(page: Page, start: Position, options: Options = {}) {
   watchConsole(page);
-  await blockOutsideHosts(page, options.allowFonts ?? false);
+  await blockOutsideHosts(page);
   await stopClock(page, SERVER_NOW + (options.clockError ?? 0));
   await simulateAnchor(page, start, options.anchor ?? ["ok"]);
   const room = new Room(page);
@@ -408,8 +454,8 @@ async function settle(page: Page) {
 /** Opens the page on the shared clock, in the middle of a sequence. */
 export async function openSynced(page: Page, start: Position, options: Options = {}) {
   const room = await openPage(page, start, options);
-  await expect(page.getByText(`LOOP #${start.loop} · SERVER-SYNCED`)).toBeVisible();
-  await expect(page.getByText("JOIN THE GAME")).toBeVisible();
+  await expect(sharedLoop(page, start.loop)).toBeVisible();
+  await expectCanJoin(page);
 
   let now = elapsed(start);
   const goTo = (target: number) => {
@@ -434,21 +480,21 @@ export async function openSynced(page: Page, start: Position, options: Options =
       goTo(now + step);
       await page.clock.fastForward(step);
     },
-    /** Jumps to the break that follows the last sequence of a loop. */
-    async jumpToBreak(loop: number) {
-      const step = elapsed({ loop, sequence: LAST_SEQUENCE + 1 }) - now;
+    /** Jumps to the break that follows the last sequence of a loop, `ms` after its start. */
+    async jumpToBreak(loop: number, ms = TICK_MS / 2) {
+      const step = elapsed({ loop, sequence: LAST_SEQUENCE + .5 }) + ms - now;
       await settle(page);
       goTo(now + step);
       await page.clock.fastForward(step);
-      await expect(page.getByText("BREAK", { exact: true })).toBeVisible();
+      await expect(finalLabel(page)).toBeVisible();
     },
   };
 }
 
 /** Opens the page with a backend that does not answer: the anchor fails. A WebSocket would be a problem. */
-export async function openLocal(page: Page, options: Options = {}) {
+export async function openLocal(page: Page) {
   watchConsole(page);
-  await blockOutsideHosts(page, options.allowFonts ?? false);
+  await blockOutsideHosts(page);
   await stopClock(page, SERVER_NOW);
   await page.route("https://anchor.test/state", (route) => route.abort());
 
@@ -477,7 +523,7 @@ export async function openLocal(page: Page, options: Options = {}) {
   await page.goto("/");
   await nextBeatArmed();
 
-  let sequence = 0;
+  let sequence = 1, spentInBreak = 0;
   return {
     async playTo(target: number) {
       for (; sequence < target; sequence++) await beat(TICK_MS);
@@ -485,34 +531,135 @@ export async function openLocal(page: Page, options: Options = {}) {
     /** From the last sequence to the break. */
     async playToBreak() { await beat(TICK_MS); },
     /** From the break to the start of the next loop. */
-    async playToNextLoop() { await beat(LOCAL_PAUSE_MS); sequence = 0; },
+    async playToNextLoop() { await beat(LOCAL_PAUSE_MS - spentInBreak); sequence = 1; spentInBreak = 0; },
+    /** Lets a part of the break pass. */
+    async runInBreak(ms: number) { spentInBreak += ms; await page.clock.runFor(ms); },
   };
+}
+
+// ---------- Fonts ----------
+
+/** The two families of the page, as next/font names them: the first of each stack. */
+const fontFamilies = (page: Page) => page.evaluate(() => {
+  const root = getComputedStyle(document.documentElement);
+  return ["--font-display", "--font-text"].map((name) => root.getPropertyValue(name).split(",")[0].replaceAll(/["']/g, "").trim());
+});
+
+/** The two families are loaded, and nothing else is on its way. */
+export async function expectFontsLoaded(page: Page) {
+  const families = await fontFamilies(page);
+  expect(new Set(families.filter(Boolean)).size).toBe(2);
+  await expect.poll(() => page.evaluate(() => [...document.fonts].filter((f) => f.status === "loaded")
+    .map((f) => f.family.replaceAll(/["']/g, "")))).toEqual(expect.arrayContaining(families));
 }
 
 // ---------- Player actions ----------
 
+export const nameField = (page: Page) => page.getByRole("textbox", { name: "Nickname" });
+export const joinButton = (page: Page) => page.getByRole("button", { name: "Join the game" });
+export const joiningButton = (page: Page) => page.getByRole("button", { name: "Joining…" });
+export const invite = (page: Page) => page.getByText("Add a nickname to play on the shared board.");
+
 export async function submitName(page: Page, name: string) {
-  await page.getByPlaceholder("your name").fill(name);
-  await page.getByRole("button", { name: "Join" }).click();
+  await nameField(page).fill(name);
+  await joinButton(page).click();
+}
+
+/** The connection is open: the form is ready. */
+export async function expectCanJoin(page: Page) {
+  await expect(invite(page)).toBeVisible();
+  await expect(nameField(page)).toBeEnabled();
+}
+
+/** The first connection is on its way: the same form, disabled. */
+export async function expectConnecting(page: Page) {
+  await expect(nameField(page)).toBeVisible();
+  await expect(nameField(page)).toBeDisabled();
+  await expect(joinButton(page)).toBeDisabled();
+  await expect(invite(page)).toBeVisible();
+}
+
+/** I have my spot: the form is gone, and the players are counted. */
+export async function expectJoined(page: Page, players = 2) {
+  await expect(nameField(page)).toHaveCount(0);
+  await expect(nowLabel(page)).toHaveText(`${players} playing`);
+}
+
+/** The page asks for my spot: my points are gone from the header. The message comes later. */
+export async function untilRejoining(page: Page) {
+  await expect(page.locator("main[data-clock=shared]")).toBeVisible();
+  await expect(page.getByRole("banner").getByText(/pts$/)).toHaveCount(0);
+  await settle(page);
+}
+
+/** The same, once the message has waited for 400 ms. */
+export async function expectRejoining(page: Page) {
+  await untilRejoining(page);
+  await page.clock.runFor(400);
+  await expect(notice(page)).toHaveText("Getting your spot back…");
 }
 
 export async function joinAsLee(page: Page) {
   await submitName(page, "Lee");
-  await expect(page.getByText("2 WATCHING")).toBeVisible();
+  await expectJoined(page);
 }
 
-/** Text of the banner, or under the form. */
-export const status = (page: Page) => page.getByRole("status").nth(0);
-/** Text under the title of the leaderboard. */
-export const scoresStatus = (page: Page) => page.getByRole("status").nth(1);
+// ---------- Zones, by role and name ----------
+
+const region = (page: Page, name: string) => page.getByRole("region", { name });
+export const score = (page: Page) => region(page, "Score");
+export const line = (page: Page) => region(page, "Lead over time");
+/** The label of the current moment, on the line: how many are playing, or "Now". */
+export const nowLabel = (page: Page) => line(page).locator("[data-now]");
+export const panel = (page: Page) => region(page, "Prediction");
+export const leaderboard = (page: Page) => region(page, "Leaderboard");
+export const plays = (page: Page) => region(page, "Scoring plays");
+
+/** The state of the connection: the only status outside `main`. */
+export const notice = (page: Page) => page.locator("header [role=status]");
+/** Why the nickname is refused. */
+export const nameStatus = (page: Page) => leaderboard(page).locator("[role=alert][data-status=join]");
+/** Text next to the title of the leaderboard. */
+export const scoresStatus = (page: Page) => leaderboard(page).locator("[role=status][data-status=board]");
 /** Text under the options. */
-export const pickStatus = (page: Page) => page.getByRole("status").nth(2);
+export const pickStatus = (page: Page) => panel(page).getByRole("status");
 
-export const option = (page: Page, name: string) => page.getByRole("button", { name });
+/** The page is on the shared clock, in this loop. */
+export const sharedLoop = (page: Page, loop: number) => page.locator(`main[data-loop="${loop}"][data-clock=shared]`);
+/** The first request for the anchor has no answer yet. */
+export const loadingMain = (page: Page) => page.locator("main[data-clock=loading]");
+/** The page is on its own clock. */
+export const localClock = (page: Page) => page.locator("main[data-clock=local]");
+/** Above the clock, during the break only. */
+export const finalLabel = (page: Page) => score(page).getByText("Final", { exact: true });
 
-export async function pick(page: Page, name: string) {
+/** The first line of the panel: which prediction, or the break, and the time that is left. */
+export const panelTop = (page: Page) => panel(page).locator("[data-panel-top]");
+/** The result of the previous prediction, recalled above the current one. */
+export const lastResult = (page: Page) => panel(page).locator("[data-last-result]");
+export const panelTitle = (page: Page) => panel(page).getByRole("heading", { level: 2 });
+/** The three lines of the break. */
+export const recapLines = (page: Page) => panel(page).getByRole("listitem");
+
+export const option = (page: Page, name: string) => panel(page).getByRole("button", { name });
+
+type Mark = "check" | "cross" | null;
+
+/** The mark on my choice: "check", "cross" once it is known to be wrong, or null while it is not saved yet. */
+export async function expectMark(page: Page, name: string, mark: Mark = "check") {
+  if (mark) await expect(option(page, name).locator(`[data-mark=${mark}]`)).toBeVisible();
+  await expect(option(page, name).locator("[data-mark]")).toHaveCount(mark ? 1 : 0);
+  await expect(option(page, name)).toHaveAttribute("aria-pressed", "true");
+}
+export async function expectNoMark(page: Page, name: string) {
+  await expect(option(page, name).locator("[data-mark]")).toHaveCount(0);
+  await expect(option(page, name)).toHaveAttribute("aria-pressed", "false");
+}
+
+/** `mark`: null when the pick is not saved at once. */
+export async function pick(page: Page, name: string, mark: Mark = "check") {
   await option(page, name).click();
-  await expect(option(page, name)).toContainText("✓");
+  await expectMark(page, name, mark);
 }
 
 // ---------- Reading the screen ----------
@@ -521,26 +668,36 @@ export async function pick(page: Page, name: string) {
 const shown = (pattern: string) => new RegExp(pattern.replaceAll(" ", "\\s+"));
 
 export async function expectScore(page: Page, france: number, australia: number) {
-  await expect(page.locator("section").first())
-    .toHaveText(shown(`^France ${france} Q\\d \\d\\d:\\d\\d Australia ${australia} `), { useInnerText: true });
+  await expect(score(page))
+    .toHaveText(shown(`^France ${france} (${LAST_PLAY})?Australia ${australia} (${LAST_PLAY})?Q\\d \\d\\d:\\d\\d `), { useInnerText: true });
 }
+const LAST_PLAY = "\\+[123] [A-Z][A-Za-z' ]+ "; // on a desktop, for the team that has scored last
+
+/** My side of the header, as it is read: the name, the rank and the points that are displayed. */
+export const expectMe = (page: Page, shownText: string) =>
+  expect(page.getByRole("banner").getByRole("paragraph")).toHaveText(shown(`^${shownText}$`), { useInnerText: true });
 
 export const expectPoints = (page: Page, points: number) =>
-  expect(page.getByText(`${points} PTS`, { exact: true })).toBeVisible();
+  expect(page.getByRole("banner").getByText(`${points} pts`, { exact: true })).toBeVisible();
 
-export const standingRows = (page: Page) =>
-  page.locator("section").filter({ hasText: "STANDINGS · THIS LOOP" }).locator("> div:last-child > div");
+export const standingRows = (page: Page) => leaderboard(page).getByRole("listitem");
+
+/** The row of a player who is me: their nickname, then the tag. */
+export const myRow = (page: Page, name: string) => standingRows(page).filter({ hasText: new RegExp(`${name}\\s*You`) });
+
+/** CPU players are always labelled. My own row may be, once I have a nickname. */
+const labelled = (name: string) => (BOT_NAMES.includes(name) ? `${name} CPU` : `${name}( You)?`);
 
 /** Checks the whole leaderboard: "rank name points" for each row, in order. */
 export async function expectStandings(page: Page, rows: string[]) {
   await expect(standingRows(page)).toHaveText(rows.map((row) => {
     const [rank, name, points] = row.split(" ");
-    const label = BOT_NAMES.includes(name) ? `🤖 CPU · ${name}` : `🧑 ${name}`;
-    return shown(`^${rank} ${label}( \\(you\\))? \\S+ ${points}$`);
+    return shown(`^${rank} ${labelled(name)}( \\D+)? ${points}$`);
   }), { useInnerText: true });
 }
 
-export const HIDDEN = "…";
+/** Nothing in the cell. */
+export const HIDDEN = "";
 export const SYNC = { action: "sync" };
 
 /** Checks the pick displayed on the row of each player. */
@@ -548,6 +705,29 @@ export async function expectPicks(page: Page, picks: Record<string, string>) {
   await expect(standingRows(page)).toHaveCount(Object.keys(picks).length);
   for (const [name, choice] of Object.entries(picks)) {
     await expect(standingRows(page).filter({ hasText: name }))
-      .toHaveText(shown(` ${name}( \\(you\\))? ${choice} \\d+$`), { useInnerText: true });
+      .toHaveText(shown(`^\\d+ ${labelled(name)}${choice && ` ${choice}`} \\d+$`), { useInnerText: true });
   }
+}
+
+// ---------- Marks of the leaderboard ----------
+
+/** What a mark says. "?": nothing to say yet, and nothing for a screen reader. */
+type MarkShown = "correct" | "missed" | "none" | "toCome" | "?";
+const MARK_TEXTS = { correct: "correct", missed: "missed", none: "no pick", toCome: "to come" };
+const SHORTS = ["Q1 leader", "Top scorer", "Bronze medal"];
+
+/** Checks the three marks of some rows, drawn and read, in the order of the match: "correct missed toCome". */
+export async function expectMarks(page: Page, rows: Record<string, `${MarkShown} ${MarkShown} ${MarkShown}`>) {
+  const expected = Object.fromEntries(Object.entries(rows).map(([name, marks]) => [name, marks.split(" ").map((mark, i) => {
+    if (mark === "?") return "unknown, hidden";
+    return `${mark === "toCome" ? "unknown" : mark}, img "${SHORTS[i]}: ${MARK_TEXTS[mark as keyof typeof MARK_TEXTS]}"`;
+  })]));
+  await expect.poll(async () => {
+    const shownRows = await standingRows(page).evaluateAll((items) => items.map((item) => [
+      item.children[1].firstElementChild!.textContent,
+      [...item.querySelectorAll("svg")].map((svg) => `${svg.dataset.mark}, ${svg.getAttribute("aria-hidden") === "true" && !svg.hasAttribute("aria-label")
+        ? "hidden" : `${svg.getAttribute("role")} "${svg.getAttribute("aria-label")}"`}`),
+    ] as [string, string[]]));
+    return Object.fromEntries(shownRows.filter(([name]) => name in rows));
+  }).toEqual(expected);
 }

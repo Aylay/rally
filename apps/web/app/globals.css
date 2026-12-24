@@ -1,24 +1,129 @@
-@import "tailwindcss";
+/* Tokens, base styles and structure of the page. The styles of a zone live next to its component. */
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
+
+  --ink: #0d1b16;
+  --ink-2: #46554e;
+  --paper: #fff;
+  --court: #eef1ea;
+  --rule: #cdd5cd;
+
+  /* Teams only, and never as a text colour. */
+  --fra: #3553f5;
+  --on-fra: #fff;
+  --aus: #ffc72c;
+  --on-aus: #0d1b16;
+
+  /* The prediction panel stays dark in both themes. */
+  --panel: #0d1b16;
+  --on-panel: #fff;
+  --bar: #3a4b44;
+  --ink-soft: #b9c6bf;
+  --ink-edge: #7f918a;
+
+  --error: #b3261e;
+  --error-on-panel: #ffb4a8;
+
+  /* --font-display and --font-text come from layout.tsx. */
+  --display: var(--font-display), "Arial Narrow", sans-serif;
+  --text: var(--font-text), system-ui, sans-serif;
+
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+
+  --gutter: 16px;
+  --head: 48px;
+  --score: 150px;
+  --worm: 148px;
+  --track: 28px;
+
+  --tick: 1500ms;
+  --quick: 180ms;
+  --settle: 320ms;
+  --ease: cubic-bezier(.2, .8, .2, 1);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+@media (min-width: 900px) {
+  :root { --gutter: 40px; --head: 60px; --score: 228px; --worm: 248px; --track: 36px; }
+}
+
+/* Short desktop windows, such as a 13 inch laptop with browser bars. */
+@media (min-width: 900px) and (max-height: 840px) {
+  :root { --score: 160px; --worm: 158px; --track: 32px; --head: 52px; }
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    color-scheme: dark;
+
+    --ink: #eef1ea;
+    --ink-2: #a9b8b0;
+    --paper: #0b1512;
+    --court: #13211b;
+    --rule: #2b3d35;
+
+    --fra: #4a66ff;
+    --aus: #e8b21f;
+
+    --panel: #1d3028;
+    --bar: #40564c;
+    --ink-edge: #83968d;
+
+    --error: #ffb4a8;
   }
 }
 
+/* ---------- Base ---------- */
+
+* { box-sizing: border-box; min-width: 0; margin: 0; }
+
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  font: 500 16px/1.4 var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+h1, h2 { font-family: var(--display); font-weight: 800; line-height: 1; }
+ol { list-style: none; padding: 0; }
+button, input { font: inherit; color: inherit; }
+
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; box-shadow: 0 0 0 2px var(--paper); }
+
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+
+/* ---------- Structure ---------- */
+
+main { flex: 1; display: flex; flex-direction: column; }
+.below { flex: 1; display: grid; }
+.prediction { position: relative; }
+
+/* One column. The prediction is fixed at the bottom, and the page keeps enough room to scroll past it. */
+@media (max-width: 899px) {
+  html { scroll-padding-bottom: 300px; }
+  .below { grid-template-rows: auto 1fr; padding-bottom: 300px; }
+  .prediction { position: fixed; inset: auto 0 0; z-index: 1; transition: transform var(--settle) var(--ease); }
+  /* It steps aside while it would hide the nickname field. */
+  .below:has(input:focus) > .prediction { transform: translateY(105%); }
+}
+
+/* The prediction on the whole width, then two columns. */
+@media (min-width: 900px) {
+  .below { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .prediction { grid-column: 1 / -1; }
+}
+
+@media (min-width: 1200px) {
+  .below { grid-template-columns: minmax(0, 1.18fr) minmax(0, 1.2fr) minmax(0, .92fr); grid-template-rows: auto; }
+  .prediction { grid-column: auto; }
 }

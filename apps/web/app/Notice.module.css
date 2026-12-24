@@ -1,0 +1,22 @@
+/* Under the header, on the whole width. */
+.notice {
+  grid-area: 2 / 1 / auto / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-inline: calc(-1 * var(--gutter));
+  padding: 9px var(--gutter);
+  background: var(--court);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.notice:empty { position: absolute; padding: 0; }
+.mark { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; }
+.mark path { stroke-width: 2.2; }
+
+/* In the header, where the name of the game was. It gives way to the player first, down to the width that keeps it on two lines. */
+@media (min-width: 900px) {
+  .notice { flex: 0 1000 auto; min-width: 310px; margin: 0 0 0 var(--s-2); padding: 0; background: none; font-size: 17px; }
+  .notice:empty { min-width: 0; }
+}

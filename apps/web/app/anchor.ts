@@ -1,7 +1,7 @@
 // anchor.ts — fetches the shared anchor, and tries again until it gets it.
 import type { ClockAnchor } from "@rally/engine";
 
-export type Anchor = ClockAnchor & { serverNow: number }; // serverNow: the time of the server when it answered
+type Anchor = ClockAnchor & { serverNow: number }; // serverNow: the time of the server when it answered
 
 const FIELDS = ["baseStartedAt", "lastSequence", "tickMs", "pauseMs", "serverNow"] as const;
 const TIMEOUT_MS = 5_000;

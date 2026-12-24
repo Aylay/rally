@@ -1,6 +1,8 @@
 // pickText.ts — what the screen says about my pick, derived from its entry.
 import type { Phase } from "@rally/engine";
 import type { PickRefusal } from "./messages";
+import type { TextId } from "./texts";
+import type { RoomView } from "./useRallyRoom";
 
 /** My pick on one prediction. On screen: `wanted` if there is one, otherwise `confirmed`. */
 export type PickEntry = {
@@ -18,22 +20,32 @@ export const choiceOf = (entry: PickEntry | undefined) => entry?.wanted ?? entry
 export type PlayMode = "visitor" | "offline" | "joined";
 
 const TEXTS = {
-  "pick-prompt": "Tap an option — picks close soon",
-  "pick-solo": "You can still change until picks close",
-  "pick-sending": "Saving your pick…",
-  "pick-unconfirmed": "Not saved yet. We'll retry if picks are still open.",
-  "pick-late": "Too late. Picks were already closed.",
-  "pick-late-kept": "Too late to change. Your earlier pick stands.",
-  "pick-limit": "Too many changes. Your last saved pick stands.",
-  "pick-failed": "That pick didn't go through. Try again.",
-  "pick-saved": "Pick saved. You can change it until picks close.",
-};
-export type PickText = keyof typeof TEXTS;
+  "pick-sending": "pick.sending",
+  "pick-unconfirmed": "pick.unconfirmed",
+  "pick-late": "pick.late",
+  "pick-late-kept": "pick.lateKept",
+  "pick-limit": "pick.limit",
+  "pick-failed": "pick.failed",
+  "pick-saved": "pick.saved",
+} as const satisfies Record<string, TextId>;
+/** "pick-prompt": nothing picked yet. "pick-solo": picked by a visitor. Their words depend on the room. */
+export type PickText = keyof typeof TEXTS | "pick-prompt" | "pick-solo";
 
 const OPEN_ONLY: PickText[] = ["pick-prompt", "pick-solo", "pick-limit", "pick-failed", "pick-saved"];
 
 export const isRefusalText = (text: PickText | undefined) =>
   text === "pick-late" || text === "pick-late-kept" || text === "pick-limit" || text === "pick-failed";
+
+/** The texts that say that something went wrong. */
+export const isErrorText = (text: PickText | null) => text !== null && (isRefusalText(text) || text === "pick-unconfirmed");
+
+/** "sent": just sent, the answer is on its way. "unsaved": the text says that it is not saved yet. */
+export type ChoiceState = "settled" | "sent" | "unsaved";
+
+export function choiceStateOf(entry: PickEntry, text: PickText | null): ChoiceState {
+  if (text === "pick-sending" || text === "pick-unconfirmed") return "unsaved";
+  return entry.sent ? "sent" : "settled";
+}
 
 function firstThatFits(entry: PickEntry, mode: PlayMode): PickText {
   if (mode === "visitor") return entry.wanted ? "pick-solo" : "pick-prompt";
@@ -54,4 +66,15 @@ export function pickTextOf(entry: PickEntry, phase: Phase, mode: PlayMode): Pick
   return phase === "locked" && OPEN_ONLY.includes(text) ? null : text;
 }
 
-export const wordsOf = (text: PickText | null) => text && TEXTS[text];
+/** The connection is open and the roster is up to date, with or without my spot. */
+export const isRosterLive = (view: RoomView) => view === "joined" || view === "joining" || view === "form";
+
+/** `hasOthers`: at least one other player is in the room. */
+export function wordsOf(text: PickText, { view, hasOthers }: { view: RoomView; hasOthers: boolean }): TextId {
+  if (text === "pick-prompt") return hasOthers && isRosterLive(view) ? "pick.open" : "pick.openAlone";
+  if (text === "pick-solo") {
+    const cannotJoin = view === "solo-offline" || view === "local-replay" || view === "hidden";
+    return cannotJoin ? "pick.soloOnly" : "pick.soloVisitor";
+  }
+  return TEXTS[text];
+}

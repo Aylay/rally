@@ -1,0 +1,46 @@
+/* Everything is placed in the drawing, and painted in the order of the page. */
+.line { position: relative; height: var(--worm); overflow: hidden; color: var(--ink-2); font: 700 18px/1 var(--display); white-space: nowrap; }
+.line > * { position: absolute; }
+
+.quarter { inset-block: 0; width: 1px; background: var(--rule); }
+.quarter > span { position: absolute; top: 8px; left: 6px; font-size: 17px; }
+.quarter:first-child { background: none; }
+.quarter:first-child > span { left: var(--gutter); }
+.quarter > .covered { visibility: hidden; }
+
+/* Half a pixel wider than its sequence, under the outline: no gap can show between two columns. */
+.column { padding-right: .5px; box-sizing: content-box; }
+.fra { bottom: 50%; background: var(--fra); transform-origin: bottom; }
+.aus { top: 50%; background: var(--aus); transform-origin: top; }
+
+.zero { inset-inline: 0; top: 50%; height: 2px; margin-top: -1px; background: var(--ink); }
+
+.side { left: var(--gutter); padding-right: 6px; background: var(--paper); }
+.early .side { left: auto; right: var(--gutter); padding: 0 0 0 6px; }
+.above { bottom: calc(50% + 4px); }
+.below { bottom: 4px; }
+
+.outline { inset: 0; width: 100%; height: 100%; }
+.outline path { fill: none; stroke: var(--ink); stroke-width: 3; vector-effect: non-scaling-stroke; }
+
+.lock { inset-block: 0; margin-left: -1.5px; border-left: 3px dashed var(--ink); color: var(--ink); font-weight: 800; }
+.lock > span { position: absolute; bottom: 0; left: 0; display: flex; align-items: center; gap: 5px; padding: 6px 8px 4px 9px; background: var(--paper); }
+.lock svg { flex: none; width: 14px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.4; }
+.lock rect { fill: currentColor; }
+.lock span > span { display: none; }
+
+.now { inset-block: 0; width: 3px; background: var(--ink); }
+.now > span { position: absolute; top: 0; right: 0; padding: 6px 8px 4px; background: var(--ink); color: var(--paper); font-weight: 800; }
+.early .now > span { right: auto; left: 0; }
+
+/* One event further: the current moment slides, and the new column grows from zero. */
+.step .now { transition: left var(--settle) var(--ease); }
+.step .latest { animation: grow var(--settle) var(--ease); }
+.step .quarter > span:not(.covered) { transition: visibility 0s var(--settle); } /* once the label has left it */
+
+@keyframes grow { from { transform: scaleY(0); } }
+
+@media (min-width: 900px) {
+  .line, .quarter > span { font-size: 21px; }
+  .lock span > span { display: inline; }
+}

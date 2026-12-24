@@ -1,0 +1,164 @@
+import { PREDICTIONS, type MatchPrediction, type Phase, type PredictionId } from "@rally/engine";
+import { answerOf, outcomeOf, shortOf, winnersOf } from "./outcome";
+import ErrorMark from "./ErrorMark";
+import OutcomeMark from "./OutcomeMark";
+import { choiceStateOf, isErrorText, pickTextOf, wordsOf, type ChoiceState, type PickEntry, type PickText, type PlayMode } from "./pickText";
+import Recap, { recapTitleOf, type FinalRank } from "./Recap";
+import TeamMark from "./TeamMark";
+import { labelOf, teamOf } from "./teams";
+import { partsOf, text, type TextId } from "./texts";
+import type { RoomView } from "./useRallyRoom";
+import styles from "./Prediction.module.css";
+
+const QUESTIONS: Record<PredictionId, TextId> = {
+  pred_q1_leader: "prediction.q1.question",
+  pred_h1_topscorer: "prediction.h1.question",
+  pred_bronze: "prediction.bronze.question",
+};
+
+const LAST_RESULT_SEQUENCES = 5; // how long the last result is recalled, from the opening of the next prediction
+
+type Props = {
+  isLoading: boolean; // the moment of the match is not known yet
+  seq: number;
+  active: MatchPrediction | null; // null: no question yet
+  phase: Phase;
+  choices: Record<string, string>; // mine, by prediction
+  arePicksUnknown: boolean;        // the server has not given them back yet: `choices` may lack some
+  entry: PickEntry;                // my pick on `active`
+  mode: PlayMode;
+  secondsToLock: number;
+  lockFraction: number; // what is left before picks close, from 1 to 0
+  breakLeft: { seconds: number; share: number } | null; // null: the match is on
+  finalRank: FinalRank | null; // null: not known yet
+  room: { view: RoomView; hasOthers: boolean };
+  onPick: (predictionId: string, option: string) => void;
+};
+
+const timeOf = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+
+/** What the panel says about my pick on `active`. Empty while the page does not know it. */
+function statusOf(pick: string | null, pickText: PickText | null, { active, phase, arePicksUnknown, room }: Props): string[] {
+  if (pickText) return partsOf(wordsOf(pickText, room));
+  if (!active || (phase !== "locked" && phase !== "resolved") || (!pick && arePicksUnknown)) return [];
+  if (phase === "locked") return pick ? partsOf("pick.locked", { option: labelOf(pick) }) : partsOf("pick.lockedNone");
+  const winners = winnersOf(active), answer = answerOf(winners);
+  if (!pick) return partsOf("pick.none", { answer });
+  return winners.includes(pick) ? partsOf("pick.hit", { answer }) : partsOf("pick.miss", { answer, pick: labelOf(pick) });
+}
+
+/** The result of the prediction before `active`, at the start of this one. */
+function LastResult({ seq, active, phase, choices, arePicksUnknown }: Props) {
+  const last = active && PREDICTIONS[PREDICTIONS.indexOf(active) - 1];
+  if (!last || phase !== "open" || seq >= active.openAtSequence + LAST_RESULT_SEQUENCES) return null;
+  const pick = choices[last.id] ?? null, winners = winnersOf(last), outcome = outcomeOf(pick, winners, arePicksUnknown);
+  if (outcome === "unknown") return null;
+  const values = { short: shortOf(last), answer: answerOf(winners) };
+  return (
+    <p className={styles.last} data-last-result="">
+      <OutcomeMark outcome={outcome} />
+      <span>{outcome === "missed" ? text("last.miss", { ...values, pick: labelOf(pick ?? "") })
+        : text(outcome === "correct" ? "last.hit" : "last.none", values)}</span>
+    </p>
+  );
+}
+
+type OptionProps = {
+  id: string;
+  phase: Phase;
+  pick: string | null;
+  choiceState: ChoiceState;
+  winners: string[]; // none before the result
+  onClick: () => void;
+};
+
+/** An answer, full in the colour of its team or empty. On mine, a check or a cross takes the place of the team mark. */
+function Option({ id, phase, pick, choiceState, winners, onClick }: OptionProps) {
+  const isMine = id === pick, isResolved = phase === "resolved", team = teamOf(id);
+  const isFull = isResolved ? winners.includes(id) : isMine || (phase === "open" && !pick);
+  const mark = !isMine ? null : isResolved ? (isFull ? "check" : "cross") : choiceState === "settled" ? "check" : null;
+  const isDashed = isMine && !isResolved && choiceState === "unsaved";
+  return (
+    <button type="button" aria-pressed={isMine} disabled={phase !== "open"} onClick={onClick}
+            className={[styles.option, isFull && team && styles[team], isMine && styles.mine, isDashed && styles.dashed].filter(Boolean).join(" ")}>
+      {mark ? (
+        <svg className={styles.mark} viewBox="0 0 24 24" aria-hidden="true" data-mark={mark}>
+          <path d={mark === "check" ? "M4 13l5.5 5.5L20 6" : "M5 5l14 14M19 5L5 19"} />
+        </svg>
+      ) : <TeamMark team={team} isPlain={isFull} />}
+      <span>{labelOf(id)}</span>
+    </button>
+  );
+}
+
+function Question(props: Props & { active: MatchPrediction; pick: string | null; pickText: PickText | null }) {
+  const { active, phase, pick, pickText, entry, secondsToLock, onPick } = props;
+  const winners = phase === "resolved" ? winnersOf(active) : [];
+  return <>
+    <div className={styles.top} data-panel-top="">
+      <span>{text("panel.position", { n: PREDICTIONS.indexOf(active) + 1 })}</span>
+      <span className={styles.state}>
+        {phase === "open" ? <>
+          <span className="sr">{text("a11y.countdown")} </span>
+          <span>{text("panel.countdown", { time: timeOf(secondsToLock) })}</span>
+        </> : text(phase === "locked" ? "panel.locked" : "panel.result")}
+      </span>
+    </div>
+    <h2 className={styles.title}>{text(QUESTIONS[active.id])}</h2>
+    <div className={`${styles.options} ${active.options.length > 2 ? styles.three : ""}`}>
+      {active.options.map((option) => (
+        <Option key={option} id={option} phase={phase} pick={pick} choiceState={choiceStateOf(entry, pickText)}
+                winners={winners} onClick={() => onPick(active.id, option)} />
+      ))}
+    </div>
+  </>;
+}
+
+const Loading = () => <>
+  <p className={styles.top} data-panel-top="">{text("header.replay")}</p>
+  <h2 className={styles.title}>{text("loading.title")}</h2>
+  <p className={styles.note}>{text("loading.note")}</p>
+</>;
+
+/** Before the first prediction. */
+const Start = () => <>
+  <p className={styles.top} data-panel-top="">{text("panel.position", { n: 1 })}</p>
+  <h2 className={styles.title}>{text("restart.title")}</h2>
+  <p className={styles.note}>{text("restart.note")}</p>
+</>;
+
+export default function Prediction(props: Props) {
+  const { isLoading, active, phase, choices, arePicksUnknown, entry, mode, lockFraction, breakLeft, finalRank } = props;
+  const pick = active ? choices[active.id] ?? null : null;
+  const pickText = active && !breakLeft ? pickTextOf(entry, phase, mode) : null;
+  const isError = isErrorText(pickText);
+  const [first, rest] = breakLeft ? [] : statusOf(pick, pickText, props);
+  const share = breakLeft ? breakLeft.share : phase === "open" ? lockFraction : null;
+  return (
+    <section aria-label={text("a11y.panel")} className={`prediction ${styles.panel}`}>
+      <div className={styles.bar}>
+        {/* The key: the bar of another countdown starts full, it does not fill up. */}
+        {share !== null && <div key={breakLeft ? "break" : active?.id} style={{ width: `${share * 100}%` }}
+                                className={`${styles.left} ${breakLeft ? styles.seconds : ""}`} data-bar="" />}
+      </div>
+      <div className={styles.content}>
+        {breakLeft ? <>
+          <div className={styles.top} data-panel-top="">
+            <span>{text("recap.countdown")}</span>
+            <span className={styles.state}>{timeOf(breakLeft.seconds)}</span>
+          </div>
+          <h2 className={styles.title}>{recapTitleOf(finalRank, Object.keys(choices).length > 0)}</h2>
+          <Recap choices={choices} arePicksUnknown={arePicksUnknown} />
+        </> : active ? <>
+          <LastResult {...props} />
+          <Question key={active.id} {...props} active={active} pick={pick} pickText={pickText} />
+        </> : isLoading ? <Loading /> : <Start />}
+        {/* Always rendered, so that a change is announced. */}
+        <p role="status" className={`${styles.status} ${active && !breakLeft ? "" : styles.unused} ${isError ? styles.error : ""}`}>
+          {isError && <ErrorMark />}
+          <span>{rest === undefined ? first : <><b>{first}</b> {rest}</>}</span>
+        </p>
+      </div>
+    </section>
+  );
+}

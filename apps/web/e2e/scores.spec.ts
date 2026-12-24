@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
-  HIDDEN, MAX_RANDOM, bannersSeen, checkConsoleAfterEachTest, expectPicks, expectPoints, expectRetryAfter, expectStandings,
-  joinAsLee, openLocal, openSynced, pick, scoresStatus, standingRows, standings, status, submitName, untilArmed,
+  expectCanJoin, HIDDEN, MAX_RANDOM, checkConsoleAfterEachTest, expectJoined, expectPicks, expectPoints,
+  expectRetryAfter, expectStandings, joinAsLee, notice, openLocal, openSynced, panel, pick, pickStatus, scoresStatus,
+  sharedLoop, standingRows, standings, submitName, textsSeen, untilArmed,
 } from "./app";
 
 checkConsoleAfterEachTest();
@@ -13,7 +14,7 @@ const at = (sequence: number, loop = 1) => ({ loop, sequence });
 const START = at(5);
 const Q1 = "pred_q1_leader", H1 = "pred_h1_topscorer";
 const AUS = { [Q1]: "team_aus" };
-const UPDATING = "Updating scores…", STALE = "Scores may be out of date.";
+const UPDATING = "Updating points…", STALE = "Points may be out of date.";
 const RECONNECTING = "Connection lost. Reconnecting…";
 
 type App = Awaited<ReturnType<typeof openSynced>>;
@@ -41,7 +42,7 @@ test.describe("requests", () => {
     await expectSyncs(app, 2);
     await app.room.cutConnection();
     await expectRetryAfter(page, "socket", 2000);
-    await expect(page.getByText("2 WATCHING")).toBeVisible();
+    await expectJoined(page);
     await expectSyncs(app, 3);
   });
 
@@ -85,7 +86,7 @@ test.describe("requests", () => {
     app.room.savedPicks = AUS;
     await app.room.cutConnection();
     await expectRetryAfter(page, "socket", 2000);
-    await expect(page.getByText("2 WATCHING")).toBeVisible();
+    await expectJoined(page);
     await expectSyncs(app, 3); // the standings had no row for me: see the last test of this group
     await untilArmed(page, 400, () => app.jumpTo(at(11)));
     await app.run(400);
@@ -163,7 +164,7 @@ test.describe("requests", () => {
     await app.room.cutConnection();
     app.room.syncAnswer = "silent";
     await expectRetryAfter(page, "socket", 2000);
-    await expect(page.getByText("2 WATCHING")).toBeVisible();
+    await expectJoined(page);
     await expectSyncs(app, 3);
   });
 });
@@ -222,7 +223,7 @@ test.describe("answers", () => {
     await expectSyncs(app, 4);
 
     await app.jumpTo(at(2, 2));
-    await expect(page.getByText("LOOP #2 · SERVER-SYNCED")).toBeVisible();
+    await expect(sharedLoop(page, 2)).toBeVisible();
     await expect(scoresStatus(page)).toHaveText("");
   });
 
@@ -247,15 +248,15 @@ test.describe("answers", () => {
     await app.run(800);
     await expect(scoresStatus(page)).toHaveText(UPDATING);
     await app.room.cutConnection();
-    await expect(status(page)).toHaveText(RECONNECTING);
+    await expect(notice(page)).toHaveText(RECONNECTING);
     await expect(scoresStatus(page)).toHaveText("");
 
     await expectRetryAfter(page, "socket", 2000);
-    await expect(page.getByText("2 WATCHING")).toBeVisible();
+    await expectJoined(page);
     await app.run(12_000);
     await expect(scoresStatus(page)).toHaveText(STALE);
     await app.room.cutConnection();
-    await expect(status(page)).toHaveText(RECONNECTING);
+    await expect(notice(page)).toHaveText(RECONNECTING);
     await expect(scoresStatus(page)).toHaveText("");
   });
 
@@ -312,7 +313,7 @@ test.describe("leaderboard", () => {
     await joinAsLee(page);
     await pick(page, "France");
     await jumpTo(at(16));
-    await expect(page.getByText("Missed — Australia")).toBeVisible();
+    await expect(pickStatus(page)).toHaveText("Australia. You picked France.");
     room.send(standings(at(16), ["1 Lee 30", "2 Rebel 10"], { picks: { Lee: { [Q1]: "team_fra" } } }));
     await expectPoints(page, 30);
     await jumpTo(at(2, 2));
@@ -327,38 +328,38 @@ test.describe("leaderboard", () => {
     room.sendRoster(["Lee", "Zed", "Zoe", "Max"]);
     room.sendPicked("Zed", Q1);
     room.send(standings(START, ["1 Lee 0", "1 Zoe 0"], { picked: [Q1, "Lee", "Zoe"] }));
-    await expectPicks(page, { Lee: "AUS", Max: HIDDEN, Zed: "Picked", Zoe: "Picked" });
+    await expectPicks(page, { Lee: "Australia", Max: HIDDEN, Zed: "Picked", Zoe: "Picked" });
     // A choice that comes too early stays hidden.
     room.send(standings(START, ["1 Lee 0", "1 Zoe 0"], { picks: { Zoe: AUS }, picked: [Q1, "Lee", "Zoe"] }));
-    await expectPicks(page, { Lee: "AUS", Max: HIDDEN, Zed: "Picked", Zoe: "Picked" });
+    await expectPicks(page, { Lee: "Australia", Max: HIDDEN, Zed: "Picked", Zoe: "Picked" });
 
     await jumpTo(at(11));
-    await expect(page.getByText("PICKS CLOSED")).toBeVisible();
+    await expect(panel(page).getByText("Locked", { exact: true })).toBeVisible();
     room.send(standings(at(11), ["1 Chalk 0", "1 Flip 0", "1 Lee 0", "1 Rebel 0", "1 Zoe 0"],
       { picks: { Lee: AUS, Zoe: { [Q1]: "team_fra" } } }));
-    await expectPicks(page, { Chalk: "FRA", Flip: "FRA", Lee: "AUS", Max: HIDDEN, Rebel: "AUS", Zed: "Picked", Zoe: "FRA" });
+    await expectPicks(page, { Chalk: "France", Flip: "France", Lee: "Australia", Max: HIDDEN, Rebel: "Australia", Zed: "Picked", Zoe: "France" });
   });
 
   test("\"constructor\" is a player like any other", async ({ page }) => {
     const { room } = await openSynced(page, at(12));
     room.sendRoster(["constructor"]);
-    await expectPicks(page, { You: HIDDEN, constructor: HIDDEN, Chalk: "FRA", Flip: "FRA", Rebel: "AUS" });
+    await expectPicks(page, { You: HIDDEN, constructor: HIDDEN, Chalk: "France", Flip: "France", Rebel: "Australia" });
     room.send(standings(at(12), ["1 constructor 10"], { picks: { constructor: AUS } }));
     await expectStandings(page, ["1 constructor 10", "2 You 0"]);
-    await expectPicks(page, { You: HIDDEN, constructor: "AUS" });
+    await expectPicks(page, { You: HIDDEN, constructor: "Australia" });
   });
 
   test("\"constructor\" can be me", async ({ page }) => {
     const { room, jumpTo } = await openSynced(page, START);
     await submitName(page, "constructor");
-    await expect(page.getByText("2 WATCHING")).toBeVisible();
+    await expectJoined(page);
     await pick(page, "Australia");
     await jumpTo(at(16));
     await expectStandings(page, ["1 Rebel 10", "1 constructor 10", "3 Chalk 0", "3 Flip 0", "3 Zed 0"]);
     await expectPoints(page, 10);
     room.send(standings(at(16), ["1 constructor 20"], { picks: { constructor: AUS } }));
     await expectStandings(page, ["1 constructor 20", "2 Zed 0"]);
-    await expectPicks(page, { constructor: "AUS", Zed: HIDDEN });
+    await expectPicks(page, { constructor: "Australia", Zed: HIDDEN });
     await expectPoints(page, 20);
   });
 
@@ -367,7 +368,7 @@ test.describe("leaderboard", () => {
       const { room } = await openSynced(page, at(12));
       const names = Array.from({ length: count }, (_, i) => `P${String(i + 1).padStart(3, "0")}`);
       room.send(standings(at(12), names.map((name) => `1 ${name} 0`), { picks: { P001: AUS } }));
-      await expect(standingRows(page).filter({ hasText: "P001" })).toContainText("AUS");
+      await expect(standingRows(page).filter({ hasText: "P001" })).toContainText("Australia");
       await expect(standingRows(page)).toHaveCount(count + extra); // Zed, and me
       await expectPoints(page, 0);
     });
@@ -380,10 +381,10 @@ test.describe("leaderboard", () => {
     await expectStandings(page, ROWS);
     room.door = "refused";
     await room.cutConnection();
-    await expect(status(page)).toHaveText(RECONNECTING);
+    await expect(notice(page)).toHaveText(RECONNECTING);
     await expectStandings(page, ROWS);
     for (const delay of [2000, 4000, 8000, 15000]) await expectRetryAfter(page, "socket", delay);
-    await expect(status(page)).toHaveText("Shared play is unavailable. You're playing solo against the CPUs.");
+    await expect(notice(page)).toHaveText("Shared play is unavailable. You're playing solo against the CPUs.");
     await expectStandings(page, ["1 Rebel 10", "2 Chalk 0", "2 Flip 0", "2 Lee 0"]);
   });
 
@@ -401,13 +402,13 @@ test("players count themselves before the roster comes", async ({ page }) => {
   const { room } = await openSynced(page, START);
   room.sendsRosterOnOpen = false;
   await page.reload();
-  await expect(page.getByText("JOIN THE GAME")).toBeVisible();
+  await expectCanJoin(page);
   room.joinAnswer = { type: "joined", name: "Lee", cycleIndex: 1, seq: 5, picks: {} };
   await submitName(page, "Lee");
-  await expect(page.getByText("1 WATCHING")).toBeVisible();
+  await expectJoined(page, 1);
   room.sendRoster(["Zed", "Lee"]);
-  await expect(page.getByText("2 WATCHING")).toBeVisible();
-  expect((await bannersSeen(page)).join()).not.toContain("0 WATCHING");
+  await expectJoined(page);
+  expect((await textsSeen(page, "line")).join()).not.toMatch(/\b0 playing/);
 });
 
 test("a local replay sends nothing and computes everything", async ({ page }) => {

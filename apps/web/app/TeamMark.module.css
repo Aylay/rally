@@ -1,0 +1,4 @@
+.mark { display: inline-block; flex: none; width: 12px; height: 12px; border: 1.5px solid currentColor; }
+.team_fra { background: var(--fra); border-radius: 50%; }
+.team_aus { background: var(--aus); }
+.plain { background: currentColor; }
