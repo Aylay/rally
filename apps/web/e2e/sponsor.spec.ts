@@ -241,6 +241,8 @@ for (const [title, first, recalled] of [
     await expect(lastResult(page)).toBeVisible();
     await expectBand(page, 18, "presented");
     await expect(panelTitle(page)).toBeVisible();
+    // On some systems the letters are a little narrower, and the error fits on one line: with less room, it takes two everywhere.
+    await pickStatus(page).evaluate((status) => { status.style.paddingRight = "24px"; });
     const { lines, kept } = await pickStatus(page).evaluate((status) => {
       const range = document.createRange();
       range.selectNodeContents(status.querySelector("span")!);
