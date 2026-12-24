@@ -1,5 +1,6 @@
 "use client";
 import { useRef } from "react";
+import Footer from "./Footer";
 import Header from "./Header";
 import JoinForm from "./JoinForm";
 import Leaderboard from "./Leaderboard";
@@ -87,6 +88,7 @@ export default function Home() {
           <Plays isLoading={isLoading} plays={plays} seq={seq} />
         </div>
       </main>
+      <Footer />
     </>
   );
 }

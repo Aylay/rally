@@ -1,0 +1,4 @@
+.footer { padding: var(--s-2) var(--gutter); border-top: 1px solid var(--rule); color: var(--ink-2); font-size: 14px; line-height: 24px; white-space: nowrap; }
+/* A block of its own, so that the whole height of the line can be pressed. */
+.link { display: inline-block; color: inherit; text-decoration: underline; }
+.link:hover { color: var(--ink); }
