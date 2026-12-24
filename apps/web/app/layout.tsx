@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
+import shareImage from "./share-image.png";
 import { text } from "./texts";
 import "./globals.css";
 
@@ -19,14 +20,19 @@ const body = localFont({
 
 const SITE_URL = "https://rally.lucas-attali.me";
 const TITLE = text("meta.title"), DESCRIPTION = text("meta.description");
-const IMAGE_ALT = text("meta.imageAlt");
+// Not named opengraph-image.png: Next.js would then use the file without its alternative text.
+const IMAGES = [{
+  url: shareImage.src, type: "image/png", width: shareImage.width, height: shareImage.height, alt: text("meta.imageAlt"),
+}];
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: TITLE,
   description: DESCRIPTION,
-  openGraph: { title: TITLE, description: DESCRIPTION, url: SITE_URL, siteName: text("meta.siteName"), type: "website", locale: "en_AU" },
-  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION },
+  openGraph: {
+    title: TITLE, description: DESCRIPTION, url: SITE_URL, siteName: text("meta.siteName"), type: "website", locale: "en_AU", images: IMAGES,
+  },
+  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION, images: IMAGES },
 };
 
 export default function RootLayout({
@@ -36,13 +42,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en-AU" className={`${display.variable} ${body.variable}`}>
-      <body suppressHydrationWarning>
-        {/* The image itself comes from opengraph-image.png, for both. Next.js only reads its alternative text from
-            a file of its own, which would repeat texts.json: these two tags add it, and React moves them to the head. */}
-        <meta property="og:image:alt" content={IMAGE_ALT} />
-        <meta name="twitter:image:alt" content={IMAGE_ALT} />
-        {children}
-      </body>
+      <body suppressHydrationWarning>{children}</body>
     </html>
   );
   }

@@ -1,13 +1,24 @@
 // What a shared link and a browser tab read: the tags in the HTML of the server, the images, and the texts they use.
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { text } from "../app/texts";
 import TEXTS from "../app/texts.json";
 
 const APP = path.resolve(__dirname, "../app");
 const SITE = "https://rally.lucas-attali.me";
 const TITLE = text("meta.title"), DESCRIPTION = text("meta.description"), IMAGE_ALT = text("meta.imageAlt");
+
+/** The site serves `file`, unchanged, at `address`. */
+async function expectServed(request: APIRequestContext, address: string, file: string, type: string, size: readonly number[] | null) {
+  const response = await request.get(address);
+  expect(response.status()).toBe(200);
+  expect(response.headers()["content-type"]).toBe(type);
+  const body = await response.body();
+  expect(body.equals(readFileSync(path.join(APP, file)))).toBe(true);
+  // The header of a PNG gives its width, then its height.
+  if (size) expect([body.readUInt32BE(16), body.readUInt32BE(20)]).toEqual(size);
+}
 
 test.describe("the HTML of the server", () => {
   test.use({ javaScriptEnabled: false });
@@ -52,12 +63,21 @@ test.describe("the HTML of the server", () => {
     });
   }
 
-  test("one share image, the same for both, at an absolute address that the site serves", async ({ page, request }) => {
+  test("one share image, the same for both, that the site serves as it is in the repository", async ({ page, request }) => {
     const address = await contentOf(page, "og:image");
-    const { origin, pathname } = new URL(address!); // the query, which Next.js adds, changes with the image
-    expect(origin + pathname).toBe(`${SITE}/opengraph-image.png`);
     expect(await contentOf(page, "twitter:image")).toBe(address);
-    expect((await request.get(pathname)).status()).toBe(200);
+    const { origin, pathname, search } = new URL(address!); // not a relative address: that would throw
+    expect(origin).toBe(SITE);
+    await expectServed(request, pathname + search, "share-image.png", "image/png", [1200, 630]);
+  });
+
+  test("the alternative text comes after its image", async ({ page }) => {
+    const names = await page.locator("meta").evaluateAll((tags) =>
+      tags.map((tag) => tag.getAttribute("property") ?? tag.getAttribute("name")));
+    for (const image of ["og:image", "twitter:image"]) {
+      expect(names).toContain(image);
+      expect(names.indexOf(`${image}:alt`)).toBeGreaterThan(names.indexOf(image));
+    }
   });
 
   test("three icons, one tag each, that the site serves", async ({ page, request }) => {
@@ -70,19 +90,12 @@ test.describe("the HTML of the server", () => {
 });
 
 for (const [file, type, size] of [
-  ["opengraph-image.png", "image/png", [1200, 630]],
   ["apple-icon.png", "image/png", [180, 180]],
   ["icon.svg", "image/svg+xml", null],
   ["favicon.ico", "image/x-icon", null],
 ] as const) {
   test(`${file} is served as it is in the repository, with its type`, async ({ request }) => {
-    const response = await request.get(`/${file}`);
-    expect(response.status()).toBe(200);
-    expect(response.headers()["content-type"]).toBe(type);
-    const body = await response.body();
-    expect(body.equals(readFileSync(path.join(APP, file)))).toBe(true);
-    // The header of a PNG gives its width, then its height.
-    if (size) expect([body.readUInt32BE(16), body.readUInt32BE(20)]).toEqual(size);
+    await expectServed(request, `/${file}`, file, type, size);
   });
 }
 
