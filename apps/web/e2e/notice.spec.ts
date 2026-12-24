@@ -137,6 +137,7 @@ test.describe("390 px", () => {
   test("after a cut, a quick return moves the page twice: the message comes, then goes", async ({ page }) => {
     const { room } = await openSynced(page, START);
     await joinAsLee(page);
+    await page.evaluate(() => scrollTo(0, 0)); // the focus of the nickname field has scrolled the page
     const placesSeen = await watchPlaces(page);
     await room.cutConnection();
     await expectRetryAfter(page, "socket", 2000);
@@ -213,6 +214,7 @@ for (const [width, height] of [[360, 844], [390, 844], [899, 900], [900, 900], [
     room.door = "stuck";
     await room.cutConnection();
     await expect(notice(page)).toHaveText(RECONNECTING);
+    await page.evaluate(() => scrollTo(0, 0)); // the focus of the nickname field has scrolled the page
     for (const text of Object.values(NOTICE_TEXTS)) expect.soft(await flawsOf(page, text), text).toEqual([]);
   });
 }

@@ -1,9 +1,10 @@
-import { PREDICTIONS, type MatchPrediction, type Phase, type PredictionId } from "@rally/engine";
+import { PREDICTIONS, type Activation, type MatchPrediction, type Phase, type PredictionId } from "@rally/engine";
 import { answerOf, outcomeOf, shortOf, winnersOf } from "./outcome";
 import ErrorMark from "./ErrorMark";
 import OutcomeMark from "./OutcomeMark";
 import { choiceStateOf, isErrorText, pickTextOf, wordsOf, type ChoiceState, type PickEntry, type PickText, type PlayMode } from "./pickText";
 import Recap, { recapTitleOf, type FinalRank } from "./Recap";
+import { SponsorBand } from "./Sponsor";
 import TeamMark from "./TeamMark";
 import { labelOf, teamOf } from "./teams";
 import { partsOf, text, type TextId } from "./texts";
@@ -31,6 +32,8 @@ type Props = {
   lockFraction: number; // what is left before picks close, from 1 to 0
   breakLeft: { seconds: number; share: number } | null; // null: the match is on
   finalRank: FinalRank | null; // null: not known yet
+  activation: Activation | null; // what the sponsor shows now
+  presentedId: PredictionId | null; // the prediction it presents, for the break
   room: { view: RoomView; hasOthers: boolean };
   onPick: (predictionId: string, option: string) => void;
 };
@@ -128,7 +131,7 @@ const Start = () => <>
 </>;
 
 export default function Prediction(props: Props) {
-  const { isLoading, active, phase, choices, arePicksUnknown, entry, mode, lockFraction, breakLeft, finalRank } = props;
+  const { isLoading, active, phase, choices, arePicksUnknown, entry, mode, lockFraction, breakLeft, finalRank, activation, presentedId } = props;
   const pick = active ? choices[active.id] ?? null : null;
   const pickText = active && !breakLeft ? pickTextOf(entry, phase, mode) : null;
   const isError = isErrorText(pickText);
@@ -142,13 +145,14 @@ export default function Prediction(props: Props) {
                                 className={`${styles.left} ${breakLeft ? styles.seconds : ""}`} data-bar="" />}
       </div>
       <div className={styles.content}>
+        {activation && !breakLeft && <SponsorBand activation={activation} />}
         {breakLeft ? <>
           <div className={styles.top} data-panel-top="">
             <span>{text("recap.countdown")}</span>
             <span className={styles.state}>{timeOf(breakLeft.seconds)}</span>
           </div>
           <h2 className={styles.title}>{recapTitleOf(finalRank, Object.keys(choices).length > 0)}</h2>
-          <Recap choices={choices} arePicksUnknown={arePicksUnknown} />
+          <Recap choices={choices} arePicksUnknown={arePicksUnknown} presentedId={presentedId} />
         </> : active ? <>
           <LastResult {...props} />
           <Question key={active.id} {...props} active={active} pick={pick} pickText={pickText} />

@@ -351,6 +351,7 @@ test.describe("countdown of the break", () => {
 });
 
 const ANSWERS = ["Q1 leader: Australia", "Top scorer: Ingles", "Bronze medal: France"];
+const BRANDS = ["", "Cuppledown CoffeeFictional brand", ""]; // under the prediction that the sponsor presents
 
 /** The three lines: the mark, its name for a screen reader, the text and the points. */
 const expectRecap = (page: Page, marks: ("correct" | "missed" | "none" | "unknown")[]) =>
@@ -359,7 +360,7 @@ const expectRecap = (page: Page, marks: ("correct" | "missed" | "none" | "unknow
     return [mark.getAttribute("data-mark"), mark.getAttribute("role"), mark.getAttribute("aria-label"), li.textContent];
   }))).toEqual(marks.map((mark, i) => [
     mark, mark === "unknown" ? null : "img", { correct: "Correct", missed: "Missed", none: "No pick", unknown: null }[mark],
-    `${ANSWERS[i]}${mark === "correct" ? "+10" : ""}`,
+    `${ANSWERS[i]}${mark === "correct" ? "+10" : ""}${BRANDS[i]}`,
   ]));
 
 test.describe("recap", () => {

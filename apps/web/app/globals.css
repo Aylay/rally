@@ -22,6 +22,10 @@
   --ink-soft: #b9c6bf;
   --ink-edge: #7f918a;
 
+  /* The sponsor only: never an answer, a team or an error. The same in both themes. */
+  --sponsor: #d9b8f5;
+  --on-sponsor: #2e1140;
+
   --error: #b3261e;
   --error-on-panel: #ffb4a8;
 
@@ -110,8 +114,8 @@ main { flex: 1; display: flex; flex-direction: column; }
 
 /* One column. The prediction is fixed at the bottom, and the page keeps enough room to scroll past it. */
 @media (max-width: 899px) {
-  html { scroll-padding-bottom: 300px; }
-  body { padding-bottom: 300px; }
+  html { scroll-padding-bottom: 320px; }
+  body { padding-bottom: 320px; }
   .below { grid-template-rows: auto 1fr; }
   .prediction { position: fixed; inset: auto 0 0; z-index: 1; transition: transform var(--settle) var(--ease); }
   /* It steps aside while it would hide the nickname field. */

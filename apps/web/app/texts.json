@@ -107,5 +107,9 @@
   "meta.imageAlt": "Rally replay. Final score: France 67, Australia 59, 2019 bronze medal game. A line below the score shows the lead across the four quarters.",
   "footer.credit": "Built by {author}",
   "footer.author": "Lucas Attali",
-  "footer.writeUp": "How it works"
+  "footer.writeUp": "How it works",
+  "sponsor.brand": "Cuppledown Coffee",
+  "sponsor.presented": "Presented by {brand}",
+  "sponsor.win": "{brand}: great pick!",
+  "sponsor.fictional": "Fictional brand"
 }
