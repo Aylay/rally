@@ -1,0 +1,105 @@
+// What a shared link and a browser tab read: the tags in the HTML of the server, the images, and the texts they use.
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { text } from "../app/texts";
+import TEXTS from "../app/texts.json";
+
+const APP = path.resolve(__dirname, "../app");
+const SITE = "https://rally.lucas-attali.me";
+const TITLE = text("meta.title"), DESCRIPTION = text("meta.description"), IMAGE_ALT = text("meta.imageAlt");
+
+/** The site serves `file`, unchanged, at `address`. */
+async function expectServed(request: APIRequestContext, address: string, file: string, type: string, size: readonly number[] | null) {
+  const response = await request.get(address);
+  expect(response.status()).toBe(200);
+  expect(response.headers()["content-type"]).toBe(type);
+  const body = await response.body();
+  expect(body.equals(readFileSync(path.join(APP, file)))).toBe(true);
+  // The header of a PNG gives its width, then its height.
+  if (size) expect([body.readUInt32BE(16), body.readUInt32BE(20)]).toEqual(size);
+}
+
+test.describe("the HTML of the server", () => {
+  test.use({ javaScriptEnabled: false });
+  test.beforeEach(async ({ page }) => { await page.goto("/"); });
+
+  /** The value of a tag that must be there once in the whole page, and in its head. */
+  async function contentOf(page: Page, name: string): Promise<string | null> {
+    const tag = page.locator(`meta[name="${name}"], meta[property="${name}"]`);
+    await expect(tag).toHaveCount(1);
+    await expect(page.locator("head").locator(tag)).toHaveCount(1);
+    return tag.getAttribute("content");
+  }
+
+  test("the language and the title", async ({ page }) => {
+    await expect(page.locator("html")).toHaveAttribute("lang", "en-AU");
+    await expect(page.locator("title")).toHaveCount(1);
+    expect(await page.locator("head > title").textContent()).toBe(TITLE);
+  });
+
+  for (const [name, value] of Object.entries({
+    "description": DESCRIPTION,
+    "og:title": TITLE,
+    "og:description": DESCRIPTION,
+    "og:site_name": text("meta.siteName"),
+    "og:url": SITE,
+    "og:type": "website",
+    "og:locale": "en_AU",
+    "og:image:alt": IMAGE_ALT,
+    "og:image:type": "image/png",
+    "og:image:width": "1200",
+    "og:image:height": "630",
+    "twitter:card": "summary_large_image",
+    "twitter:title": TITLE,
+    "twitter:description": DESCRIPTION,
+    "twitter:image:alt": IMAGE_ALT,
+    "twitter:image:type": "image/png",
+    "twitter:image:width": "1200",
+    "twitter:image:height": "630",
+  })) {
+    test(`${name}, once`, async ({ page }) => {
+      expect(await contentOf(page, name)).toBe(value);
+    });
+  }
+
+  test("one share image, the same for both, that the site serves as it is in the repository", async ({ page, request }) => {
+    const address = await contentOf(page, "og:image");
+    expect(await contentOf(page, "twitter:image")).toBe(address);
+    const { origin, pathname, search } = new URL(address!); // not a relative address: that would throw
+    expect(origin).toBe(SITE);
+    await expectServed(request, pathname + search, "share-image.png", "image/png", [1200, 630]);
+  });
+
+  test("the alternative text comes after its image", async ({ page }) => {
+    const names = await page.locator("meta").evaluateAll((tags) =>
+      tags.map((tag) => tag.getAttribute("property") ?? tag.getAttribute("name")));
+    for (const image of ["og:image", "twitter:image"]) {
+      expect(names).toContain(image);
+      expect(names.indexOf(`${image}:alt`)).toBeGreaterThan(names.indexOf(image));
+    }
+  });
+
+  test("three icons, one tag each, that the site serves", async ({ page, request }) => {
+    const icons = await page.locator('link[rel~="icon"], link[rel^="apple-touch-icon"]').evaluateAll((links) =>
+      links.map((link) => ({ rel: link.getAttribute("rel"), href: link.getAttribute("href")! })));
+    const found = icons.map(({ rel, href }) => `${rel} ${new URL(href, SITE).pathname}`).sort();
+    expect(found).toEqual(["apple-touch-icon /apple-icon.png", "icon /favicon.ico", "icon /icon.svg"]);
+    for (const { href } of icons) expect((await request.get(href)).status()).toBe(200);
+  });
+});
+
+for (const [file, type, size] of [
+  ["apple-icon.png", "image/png", [180, 180]],
+  ["icon.svg", "image/svg+xml", null],
+  ["favicon.ico", "image/x-icon", null],
+] as const) {
+  test(`${file} is served as it is in the repository, with its type`, async ({ request }) => {
+    await expectServed(request, `/${file}`, file, type, size);
+  });
+}
+
+test("every text is used by the interface", () => {
+  const code = readdirSync(APP).filter((file) => /\.tsx?$/.test(file)).map((file) => readFileSync(path.join(APP, file), "utf8")).join("\n");
+  expect(Object.keys(TEXTS).filter((id) => !code.includes(`"${id}"`))).toEqual([]);
+});

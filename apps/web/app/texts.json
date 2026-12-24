@@ -100,5 +100,9 @@
   "a11y.row.toCome": "{short}: to come",
   "a11y.mark.correct": "Correct",
   "a11y.mark.missed": "Missed",
-  "a11y.mark.none": "No pick"
+  "a11y.mark.none": "No pick",
+  "meta.title": "Rally: a shared real-time match companion",
+  "meta.description": "Everyone sees the same second of a replay: France v Australia, 2019 FIBA World Cup bronze medal game. Make three predictions and climb the leaderboard.",
+  "meta.siteName": "Rally",
+  "meta.imageAlt": "Rally replay. Final score: France 67, Australia 59, 2019 bronze medal game. A line below the score shows the lead across the four quarters."
 }
