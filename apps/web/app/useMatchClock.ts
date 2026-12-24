@@ -2,7 +2,7 @@
 // useMatchClock — the position of the match. Derived from the shared anchor as soon as it is there.
 // Nothing is known before the first answer; if it is a failure, a local replay starts at the first loop.
 import { useEffect, useState } from "react";
-import { SEED_EVENTS, deriveClock, type ClockAnchor } from "@rally/engine";
+import { SEED_EVENTS, deriveClock, loopStartOf, type ClockAnchor } from "@rally/engine";
 import { watchAnchor } from "./anchor";
 
 // Public endpoint of the anchor. Missing → the app is in local replay at once, without any request.
@@ -21,8 +21,9 @@ const NO_BREAK: Break = { secondsLeft: 0, breakShare: 0 };
 export type Clock = "loading" | "shared" | "local";
 
 // `clock` changes together with the position: no render mixes the local replay and the shared clock.
-type Position = { clock: Clock; seq: number; cycle: number; paused: boolean } & Break;
-const START = { seq: 1, cycle: 1, paused: false, ...NO_BREAK };
+// `loopStartedAt`: start of the loop in ms, on the clock of the server. Null without the shared clock.
+type Position = { clock: Clock; seq: number; cycle: number; paused: boolean; loopStartedAt: number | null } & Break;
+const START = { seq: 1, cycle: 1, paused: false, loopStartedAt: null, ...NO_BREAK };
 
 function breakOf(msLeft: number, pauseMs: number): Break {
   const secondsLeft = Math.max(1, Math.ceil(msLeft / 1000)); // never 0:00: the break is over then
@@ -51,7 +52,7 @@ export default function useMatchClock() {
           const now = Date.now() + offset;
           const { seq, cycleIndex, paused } = deriveClock(anchor, now);
           const left = paused ? breakOf(msToNextLoop(anchor, cycleIndex, now), anchor.pauseMs) : NO_BREAK;
-          const next: Position = { clock: "shared", seq, cycle: cycleIndex, paused, ...left };
+          const next: Position = { clock: "shared", seq, cycle: cycleIndex, paused, loopStartedAt: loopStartOf(anchor, cycleIndex), ...left };
           setPosition((previous) => (isSame(previous, next) ? previous : next));
         };
         tick();
@@ -69,7 +70,7 @@ export default function useMatchClock() {
       : seq >= LAST_SEQUENCE ? { seq, cycle, paused: true }
       : { seq: seq + 1, cycle, paused };
     const left = next.paused ? breakOf(PAUSE_MS, PAUSE_MS) : NO_BREAK;
-    const timer = setTimeout(() => setPosition({ clock, ...next, ...left }), paused ? PAUSE_MS : TICK_MS);
+    const timer = setTimeout(() => setPosition({ clock, loopStartedAt: null, ...next, ...left }), paused ? PAUSE_MS : TICK_MS);
     if (!paused) return () => clearTimeout(timer);
 
     const end = performance.now() + PAUSE_MS;

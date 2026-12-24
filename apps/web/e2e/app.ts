@@ -1,4 +1,5 @@
 // Shared helpers: the simulated backend, the controlled clock and the reading of the screen.
+import AxeBuilder from "@axe-core/playwright";
 import { PREDICTIONS, SEED_EVENTS, computeStandings, lifecycle } from "@rally/engine";
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 
@@ -551,6 +552,20 @@ export async function expectFontsLoaded(page: Page) {
   expect(new Set(families.filter(Boolean)).size).toBe(2);
   await expect.poll(() => page.evaluate(() => [...document.fonts].filter((f) => f.status === "loaded")
     .map((f) => f.family.replaceAll(/["']/g, "")))).toEqual(expect.arrayContaining(families));
+}
+
+// ---------- Accessibility ----------
+
+/** Every rule that axe runs by default. */
+export async function violationsOf(page: Page) {
+  // By default axe ends in a blank page, where the controlled clock acts too: the legacy mode does without it.
+  let isDone = false;
+  const analysis = new AxeBuilder({ page }).setLegacyMode().analyze().finally(() => { isDone = true; });
+  // axe waits for timers of the page, whose clock is stopped.
+  while (!isDone) await page.clock.runFor(1);
+  const { violations, passes } = await analysis;
+  expect(passes.length).toBeGreaterThan(0);
+  return violations.map(({ id, nodes }) => `${id}: ${nodes.map((node) => node.html).join(" ")}`);
 }
 
 // ---------- Player actions ----------

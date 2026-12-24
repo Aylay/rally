@@ -1,0 +1,29 @@
+/* The colour of the sponsor. Never on an answer, a team or an error. */
+.band {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: -9px calc(-1 * var(--gutter)) 10px;
+  padding: 5px var(--gutter);
+  background: var(--sponsor);
+  color: var(--on-sponsor);
+  font-size: 15px;
+  line-height: 22px;
+}
+.cup { flex: none; width: 20px; height: 20px; }
+.tag { flex: none; margin-left: auto; font-size: 14px; }
+.line { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; color: var(--ink-soft); font-size: 14px; line-height: 20px; }
+.line b { color: var(--sponsor); }
+.line .cup { color: var(--sponsor); width: 18px; height: 18px; }
+.line .tag { margin: 0; }
+.who { display: flex; align-items: center; gap: 5px; }
+
+@media (min-width: 900px) {
+  .band { margin: -17px calc(-1 * var(--gutter)) 14px; padding-block: 7px; font-size: 17px; line-height: 24px; }
+  .cup { width: 24px; height: 24px; }
+  .tag { font-size: 15px; }
+  .line { font-size: 15px; }
+}
+@media (min-width: 900px) and (max-height: 840px) {
+  .band { margin: -11px calc(-1 * var(--gutter)) 8px; padding-block: 4px; }
+}

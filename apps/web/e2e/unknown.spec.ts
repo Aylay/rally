@@ -64,8 +64,8 @@ for (const [state, open] of Object.entries(OPENS)) {
 
     test("the break: three dots, without a word for a screen reader", async ({ page }) => {
       await open(page, 76);
-      await expect(recapLines(page)).toHaveText(["Q1 leader: Australia", "Top scorer: Ingles", "Bronze medal: France"]);
-      expect(await recapLines(page).locator("svg").evaluateAll((marks) => marks.map((mark) =>
+      await expect(recapLines(page)).toHaveText(["Q1 leader: Australia", "Top scorer: InglesCuppledown CoffeeFictional brand", "Bronze medal: France"]);
+      expect(await recapLines(page).locator("> svg").evaluateAll((marks) => marks.map((mark) =>
         [mark.getAttribute("data-mark"), mark.getAttribute("aria-hidden"), mark.getAttribute("role"), mark.getAttribute("aria-label")])))
         .toEqual(Array(3).fill(["unknown", "true", null, null]));
       await expectTrack(page, ["unknown", "unknown", "unknown"]);

@@ -14,9 +14,10 @@ import useIsSlow from "./useIsSlow";
 import useRallyRoom from "./useRallyRoom";
 
 import { boardOf, chipOf, isMine, marksOf, myRankSince } from "./board";
+import { outcomeOf, winnersOf } from "./outcome";
 import { choiceOf, isRosterLive } from "./pickText";
 import { SLOW_MS } from "./scores";
-import { SEED_EVENTS, PREDICTIONS, deriveState, lifecycle } from "@rally/engine";
+import { CAMPAIGN, SEED_EVENTS, PREDICTIONS, activationOf, deriveState, isCampaignOn, lifecycle } from "@rally/engine";
 import type { Phase } from "@rally/engine";
 
 // Points by event type — DISPLAY only (the +2/+3 of the scoring plays). The score itself
@@ -24,7 +25,7 @@ import type { Phase } from "@rally/engine";
 const PTS: Record<string, number> = { shot_2pts: 2, shot_3pts: 3, free_throw: 1 };
 
 export default function Home() {
-  const { clock, seq, cycle, paused, secondsLeft, breakShare } = useMatchClock();
+  const { clock, seq, cycle, paused, loopStartedAt, secondsLeft, breakShare } = useMatchClock();
   const isLoading = clock === "loading"; // neither the loop nor the sequence means anything yet
 
   // THE shared room: identity, presence, picks and scores, a single connection for everything.
@@ -62,6 +63,12 @@ export default function Home() {
   const points = isWaiting || (isSpotUnknown && !mine) ? null : mine?.points ?? 0;
   const finalRank = scores.isStale ? null : myRankSince(PREDICTIONS[PREDICTIONS.length - 1], standings, board, isWaiting);
 
+  // The sponsor: the engine alone decides when it is shown.
+  const presented = isCampaignOn(CAMPAIGN, loopStartedAt) ? PREDICTIONS.find((p) => p.id === CAMPAIGN.predictionId) : undefined;
+  const isCorrect = presented !== undefined
+    && outcomeOf(choices[presented.id] ?? null, winnersOf(presented), arePicksUnknown) === "correct";
+  const activation = activationOf(CAMPAIGN, { seq, loopStartedAt, isCorrect });
+
   return (
     <>
       <Header me={isLoading ? null : { name: me, rank, points }} notice={notice} />
@@ -78,6 +85,7 @@ export default function Home() {
                       entry={(active && room.picks.get(active.id)) ?? {}} mode={room.mode}
                       secondsToLock={secondsToLock} lockFraction={lockFraction}
                       breakLeft={paused ? { seconds: secondsLeft, share: breakShare } : null} finalRank={finalRank}
+                      activation={activation} presentedId={presented?.id ?? null}
                       room={{ view, hasOthers: roster.some((name) => name !== me) }} onPick={room.click} />
           <Leaderboard isLoading={isLoading} rows={standings} me={me} titleRef={boardTitleRef} marksOf={(row) => marksOf(row, board)}
                        pickOf={(row) => (active && !paused ? chipOf(row, active, board) : null)}

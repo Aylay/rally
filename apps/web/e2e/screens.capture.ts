@@ -9,6 +9,7 @@ import {
 import { BOARD_STATES } from "./boardStates";
 import { LONG_NAME_STATES } from "./noticeStates";
 import { PANEL_STATES, openResult } from "./panelStates";
+import { SPONSOR_STATES } from "./sponsorStates";
 
 checkConsoleAfterEachTest();
 
@@ -57,6 +58,7 @@ async function openSilentSync(page: Page, message: string, silence: number) {
 
 const STATES: Record<string, (page: Page) => Promise<unknown>> = {
   ...PANEL_STATES,
+  ...SPONSOR_STATES,
   "loading": async (page) => {
     await openPage(page, EARLY, { anchor: ["silent"] });
     await expect(loadingMain(page)).toBeVisible();
@@ -181,6 +183,15 @@ for (const colorScheme of ["light", "dark"] as const) {
     }
   });
 }
+
+test.describe("360 px, light", () => {
+  test.use({ viewport: { width: 360, height: 844 }, colorScheme: "light" });
+  test("sponsor-presented", async ({ page }) => {
+    await SPONSOR_STATES["sponsor-presented"](page);
+    await expectFontsLoaded(page);
+    await page.screenshot({ path: path.join(OUTPUT, "sponsor-presented-360-light.png"), animations: "disabled" });
+  });
+});
 
 for (const viewport of SIZES) {
   for (const colorScheme of ["light", "dark"] as const) {

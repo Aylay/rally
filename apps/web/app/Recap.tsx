@@ -1,6 +1,7 @@
-import { PREDICTIONS } from "@rally/engine";
+import { PREDICTIONS, type PredictionId } from "@rally/engine";
 import { answerOf, outcomeOf, shortOf, winnersOf } from "./outcome";
 import OutcomeMark from "./OutcomeMark";
+import { SponsorLine } from "./Sponsor";
 import { ordinalOf, text } from "./texts";
 import styles from "./Recap.module.css";
 
@@ -17,10 +18,11 @@ const LABELS = { correct: "a11y.mark.correct", missed: "a11y.mark.missed", none:
 type Props = {
   choices: Record<string, string>; // mine, by prediction
   arePicksUnknown: boolean;        // the server has not given them back yet: `choices` may lack some
+  presentedId: PredictionId | null; // the prediction of the sponsor
 };
 
 /** How my three picks went, in the order of the match. */
-export default function Recap({ choices, arePicksUnknown }: Props) {
+export default function Recap({ choices, arePicksUnknown, presentedId }: Props) {
   return (
     <ol>
       {PREDICTIONS.map((prediction) => {
@@ -31,6 +33,7 @@ export default function Recap({ choices, arePicksUnknown }: Props) {
             <OutcomeMark outcome={outcome} label={outcome === "unknown" ? undefined : text(LABELS[outcome])} />
             <span>{text("recap.line", { short: shortOf(prediction), answer: answerOf(winners) })}</span>
             {outcome === "correct" && <b className={styles.points}>{text("recap.points")}</b>}
+            {prediction.id === presentedId && <SponsorLine />}
           </li>
         );
       })}

@@ -1,0 +1,36 @@
+// The sponsor of a prediction. Its brand is invented: the screen says so next to its name, which is never a link.
+import type { Activation } from "@rally/engine";
+import { aroundOf, text } from "./texts";
+import styles from "./Sponsor.module.css";
+
+const Cup = () => (
+  <svg className={styles.cup} viewBox="0 0 24 24" aria-hidden="true">
+    <path fill="currentColor" d="M9.2 4h5.6v1.8h1.1L18 17H6L8.1 5.8H9.2z" />
+    <path fill="none" stroke="currentColor" strokeWidth="1.9" d="M17 8.2h1.3a2.9 2.9 0 010 5.8h-.4" />
+    <path fill="currentColor" d="M3 18.6h18v2.2H3z" />
+  </svg>
+);
+
+const Tag = () => <span className={styles.tag}>{text("sponsor.fictional")}</span>;
+
+/** At the top of the panel. Not announced: the status of the panel says the result. */
+export function SponsorBand({ activation }: { activation: Activation }) {
+  const [before, brand, after] = aroundOf(activation === "win" ? "sponsor.win" : "sponsor.presented", "brand", { brand: text("sponsor.brand") });
+  return (
+    <p className={styles.band} data-sponsor={activation}>
+      <Cup />
+      <span>{before}<b>{brand}</b>{after}</span>
+      <Tag />
+    </p>
+  );
+}
+
+/** During the break, under the result of the prediction it has presented. */
+export function SponsorLine() {
+  return (
+    <div className={styles.line} data-sponsor="recap">
+      <span className={styles.who}><Cup /><b>{text("sponsor.brand")}</b></span>
+      <Tag />
+    </div>
+  );
+}
