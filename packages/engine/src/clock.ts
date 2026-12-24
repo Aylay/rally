@@ -28,3 +28,9 @@ export function deriveClock(anchor: ClockAnchor, nowMs: number): Clock {
     paused: within >= playMs,
   };
 }
+
+/** Start of the loop `cycleIndex`, in ms: the instant when `deriveClock` enters it. */
+export function loopStartOf(anchor: ClockAnchor, cycleIndex: number): number {
+  const cycleMs = anchor.lastSequence * anchor.tickMs + anchor.pauseMs;
+  return anchor.baseStartedAt + (cycleIndex - 1) * cycleMs;
+}
