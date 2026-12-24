@@ -205,9 +205,8 @@ test.describe("on a phone", () => {
     await expectPanelTop(page, true);
   });
 
-  test("the panel is away until the first sequence", async ({ page }) => {
+  test("the panel is there from the first sequence", async ({ page }) => {
     const replay = await openLocal(page);
-    await expectPanelTop(page, false);
     for (const sequence of [1, 2, 3]) {
       await replay.playTo(sequence);
       await expectPanelTop(page, true);

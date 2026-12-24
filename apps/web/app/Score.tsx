@@ -9,8 +9,8 @@ type Props = {
   period: number;
   gameClock: string;
   isBreak: boolean;
-  plays: Play[]; // the baskets already scored, the latest first
-  seq: number;   // the event of the moment
+  lastPlay: Play | undefined; // the last basket of the match
+  seq: number;                // the event of the moment
 };
 
 /**
@@ -32,12 +32,21 @@ function LastPlay({ play: { event, points } }: { play: Play }) {
   return <p className={styles.last}><b>{before}</b>{player}{after}</p>;
 }
 
-export default function Score({ score, period, gameClock, isBreak, plays, seq }: Props) {
+/** The two teams alone, while the moment of the match is not known. */
+export const LoadingScore = () => (
+  <section aria-label={text("a11y.score")} className={styles.score}>
+    {TEAMS.map((team) => (
+      <div key={team.id} className={`${styles.team} ${styles[team.id]}`}><p className={styles.name}>{team.name}</p></div>
+    ))}
+  </section>
+);
+
+export default function Score({ score, period, gameClock, isBreak, lastPlay, seq }: Props) {
   const lead = score.team_fra - score.team_aus;
   return (
     <section aria-label={text("a11y.score")} className={styles.score}>
       {TEAMS.map((team) => {
-        const last = plays.find(({ event }) => event.teamId === team.id);
+        const last = lastPlay?.event.teamId === team.id ? lastPlay : null;
         return (
           <div key={team.id} className={`${styles.team} ${styles[team.id]}`}>
             <p className={styles.name}>{team.name}</p>
@@ -47,7 +56,7 @@ export default function Score({ score, period, gameClock, isBreak, plays, seq }:
         );
       })}
       <div className={styles.clock}>
-        <p>{isBreak ? text("score.final") : text("score.period", { period: period || 1 })}</p>
+        <p>{isBreak ? text("score.final") : text("score.period", { period })}</p>
         <p className={styles.time}>{gameClock}</p>
       </div>
       <p className={styles.lead}>

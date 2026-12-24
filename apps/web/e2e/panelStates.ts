@@ -1,8 +1,8 @@
 // Every state of the prediction panel, shared by the checks of layout and accessibility and by the screenshots.
 import { expect, type Page } from "@playwright/test";
 import {
-  expectJoined, joinAsLee, lastResult, notice, openPage, openSynced, option, panel, panelTitle, pick, pickStatus, recapLines, sharedLoop, standings,
-  untilArmed,
+  expectRejoining, expectJoined, joinAsLee, lastResult, notice, openPage, openSynced, option, panel, panelTitle, pick, pickStatus,
+  recapLines, sharedLoop, standings, untilArmed,
 } from "./app";
 
 export const LEE = JSON.stringify({ name: "Lee", token: "0b5f1c52-6b0e-4c0f-9a57-3f1f0f6f5d11" });
@@ -72,7 +72,7 @@ async function openBreak(page: Page, picks: Record<string, string>, rows: string
 async function rejoinAt(page: Page, sequence: number) {
   await openPage(page, at(sequence), { storage: LEE, door: "stuck" });
   await expect(sharedLoop(page, 1)).toBeVisible();
-  await expect(notice(page)).toHaveText("Getting your spot back…");
+  await expectRejoining(page);
 }
 
 export const PANEL_STATES: Record<string, (page: Page) => Promise<unknown>> = {

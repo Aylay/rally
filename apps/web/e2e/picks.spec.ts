@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
-  HIDDEN, checkConsoleAfterEachTest, expectJoined, expectMark, expectNoMark, expectPicks, expectPoints,
-  expectRetryAfter, expectStandings, invite, joinAsLee, nameStatus, notice, openSynced, option, panel, pick,
-  pickStatus, savedPlayer, sharedLoop, standings, submitName, untilArmed,
+  expectCanJoin, HIDDEN, checkConsoleAfterEachTest, expectJoined, expectMark, expectNoMark, expectPicks, expectPoints,
+  expectRetryAfter, expectStandings, joinAsLee, nameStatus, notice, openSynced, option, panel, pick, pickStatus,
+  savedPlayer, sharedLoop, standings, submitName, untilArmed,
 } from "./app";
 
 checkConsoleAfterEachTest();
@@ -430,7 +430,7 @@ test.describe("nickname lost", () => {
       await room.cutConnection();
       room.joinAnswer = answer;
       await expectRetryAfter(page, "socket", 2000);
-      await expect(invite(page)).toBeVisible();
+      await expectCanJoin(page);
       await expectChoice(page, null);
       expect(await savedPlayer(page)).toBeNull();
       expect(room.picks).toHaveLength(1);

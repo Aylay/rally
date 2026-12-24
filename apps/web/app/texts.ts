@@ -2,7 +2,7 @@
 import TEXTS from "./texts.json";
 
 export type TextId = keyof typeof TEXTS;
-export type TextValues = Record<string, string | number>;
+type TextValues = Record<string, string | number>;
 
 /**
  * The text in one or two parts: "|" separates a first sentence, shown in bold, from the rest.

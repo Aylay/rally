@@ -26,7 +26,7 @@
 .marks { display: flex; gap: 3px; }
 .pick { display: flex; align-items: center; justify-content: flex-end; gap: 5px; color: var(--ink-2); font-size: 14px; }
 .points { padding-top: 2px; text-align: right; font: 800 24px/1 var(--display); }
-.alone { padding-block: var(--s-3); border-top: 1px solid var(--rule); color: var(--ink-2); }
+.sentence { padding-block: var(--s-3); border-top: 1px solid var(--rule); color: var(--ink-2); }
 
 @media (min-width: 900px) {
   .board { --end: 28px; padding-block: 20px var(--s-3); }

@@ -2,8 +2,8 @@
 import { PREDICTIONS, SEED_EVENTS, deriveState } from "@rally/engine";
 import { expect, test, type Page } from "@playwright/test";
 import {
-  checkConsoleAfterEachTest, expectConnecting, expectFontsLoaded, expectJoined, expectScore, joinAsLee, line, notice, nowLabel, openLocal,
-  openPage, openSynced, pick, sharedLoop,
+  expectRejoining, checkConsoleAfterEachTest, expectConnecting, expectFontsLoaded, expectJoined, expectScore,
+  joinAsLee, line, nowLabel, openLocal, openPage, openSynced, pick, sharedLoop,
 } from "./app";
 
 checkConsoleAfterEachTest();
@@ -204,7 +204,7 @@ test.describe("track", () => {
   test("a dot until the server gives my picks back, then the real marks", async ({ page }) => {
     const room = await openPage(page, at(36), { door: "stuck", storage: SAVED });
     room.savedPicks = { pred_q1_leader: "team_aus" };
-    await expect(notice(page)).toHaveText("Getting your spot back…");
+    await expectRejoining(page);
     await expectMarks(page, ["unknown", "unknown", null]);
     room.unblock("open");
     await expectJoined(page);
@@ -254,10 +254,8 @@ test.describe("sentence", () => {
     await expect(line(page).locator("[role=status], [aria-live]")).toHaveCount(0);
   });
 
-  test("before the first event", async ({ page }) => {
-    const replay = await openLocal(page);
-    await expect(sentence(page)).toHaveText("Loading the game.");
-    await replay.playTo(1);
+  test("at the start of the local replay", async ({ page }) => {
+    await openLocal(page);
     await expect(sentence(page)).toHaveText("Scores level in Q1, 10:00 left.");
   });
 });

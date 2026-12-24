@@ -19,11 +19,12 @@ const QUESTIONS: Record<PredictionId, TextId> = {
 const LAST_RESULT_SEQUENCES = 5; // how long the last result is recalled, from the opening of the next prediction
 
 type Props = {
+  isLoading: boolean; // the moment of the match is not known yet
   seq: number;
   active: MatchPrediction | null; // null: no question yet
   phase: Phase;
   choices: Record<string, string>; // mine, by prediction
-  isWaiting: boolean;              // the server has not given my picks back yet
+  arePicksUnknown: boolean;        // the server has not given them back yet: `choices` may lack some
   entry: PickEntry;                // my pick on `active`
   mode: PlayMode;
   secondsToLock: number;
@@ -36,10 +37,10 @@ type Props = {
 
 const timeOf = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
-/** What the panel says about my pick on `active`. Empty while the server has not told it. */
-function statusOf(pick: string | null, pickText: PickText | null, { active, phase, isWaiting, room }: Props): string[] {
+/** What the panel says about my pick on `active`. Empty while the page does not know it. */
+function statusOf(pick: string | null, pickText: PickText | null, { active, phase, arePicksUnknown, room }: Props): string[] {
   if (pickText) return partsOf(wordsOf(pickText, room));
-  if (!active || (phase !== "locked" && phase !== "resolved") || (!pick && isWaiting)) return [];
+  if (!active || (phase !== "locked" && phase !== "resolved") || (!pick && arePicksUnknown)) return [];
   if (phase === "locked") return pick ? partsOf("pick.locked", { option: labelOf(pick) }) : partsOf("pick.lockedNone");
   const winners = winnersOf(active), answer = answerOf(winners);
   if (!pick) return partsOf("pick.none", { answer });
@@ -47,10 +48,10 @@ function statusOf(pick: string | null, pickText: PickText | null, { active, phas
 }
 
 /** The result of the prediction before `active`, at the start of this one. */
-function LastResult({ seq, active, phase, choices, isWaiting }: Props) {
+function LastResult({ seq, active, phase, choices, arePicksUnknown }: Props) {
   const last = active && PREDICTIONS[PREDICTIONS.indexOf(active) - 1];
   if (!last || phase !== "open" || seq >= active.openAtSequence + LAST_RESULT_SEQUENCES) return null;
-  const pick = choices[last.id] ?? null, winners = winnersOf(last), outcome = outcomeOf(pick, winners, isWaiting);
+  const pick = choices[last.id] ?? null, winners = winnersOf(last), outcome = outcomeOf(pick, winners, arePicksUnknown);
   if (outcome === "unknown") return null;
   const values = { short: shortOf(last), answer: answerOf(winners) };
   return (
@@ -113,6 +114,12 @@ function Question(props: Props & { active: MatchPrediction; pick: string | null;
   </>;
 }
 
+const Loading = () => <>
+  <p className={styles.top} data-panel-top="">{text("header.replay")}</p>
+  <h2 className={styles.title}>{text("loading.title")}</h2>
+  <p className={styles.note}>{text("loading.note")}</p>
+</>;
+
 /** Before the first prediction. */
 const Start = () => <>
   <p className={styles.top} data-panel-top="">{text("panel.position", { n: 1 })}</p>
@@ -121,14 +128,14 @@ const Start = () => <>
 </>;
 
 export default function Prediction(props: Props) {
-  const { seq, active, phase, choices, isWaiting, entry, mode, lockFraction, breakLeft, finalRank } = props;
+  const { isLoading, active, phase, choices, arePicksUnknown, entry, mode, lockFraction, breakLeft, finalRank } = props;
   const pick = active ? choices[active.id] ?? null : null;
   const pickText = active && !breakLeft ? pickTextOf(entry, phase, mode) : null;
   const isError = isErrorText(pickText);
   const [first, rest] = breakLeft ? [] : statusOf(pick, pickText, props);
   const share = breakLeft ? breakLeft.share : phase === "open" ? lockFraction : null;
   return (
-    <section aria-label={text("a11y.panel")} className={`prediction ${styles.panel}`} data-empty={seq === 0 ? "" : undefined}>
+    <section aria-label={text("a11y.panel")} className={`prediction ${styles.panel}`}>
       <div className={styles.bar}>
         {/* The key: the bar of another countdown starts full, it does not fill up. */}
         {share !== null && <div key={breakLeft ? "break" : active?.id} style={{ width: `${share * 100}%` }}
@@ -141,11 +148,11 @@ export default function Prediction(props: Props) {
             <span className={styles.state}>{timeOf(breakLeft.seconds)}</span>
           </div>
           <h2 className={styles.title}>{recapTitleOf(finalRank, Object.keys(choices).length > 0)}</h2>
-          <Recap choices={choices} isWaiting={isWaiting} />
+          <Recap choices={choices} arePicksUnknown={arePicksUnknown} />
         </> : active ? <>
           <LastResult {...props} />
           <Question key={active.id} {...props} active={active} pick={pick} pickText={pickText} />
-        </> : seq > 0 && <Start />}
+        </> : isLoading ? <Loading /> : <Start />}
         {/* Always rendered, so that a change is announced. */}
         <p role="status" className={`${styles.status} ${active && !breakLeft ? "" : styles.unused} ${isError ? styles.error : ""}`}>
           {isError && <ErrorMark />}

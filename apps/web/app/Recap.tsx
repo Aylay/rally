@@ -16,16 +16,16 @@ const LABELS = { correct: "a11y.mark.correct", missed: "a11y.mark.missed", none:
 
 type Props = {
   choices: Record<string, string>; // mine, by prediction
-  isWaiting: boolean;              // the server has not given my picks back yet
+  arePicksUnknown: boolean;        // the server has not given them back yet: `choices` may lack some
 };
 
 /** How my three picks went, in the order of the match. */
-export default function Recap({ choices, isWaiting }: Props) {
+export default function Recap({ choices, arePicksUnknown }: Props) {
   return (
     <ol>
       {PREDICTIONS.map((prediction) => {
         const winners = winnersOf(prediction);
-        const outcome = outcomeOf(choices[prediction.id] ?? null, winners, isWaiting);
+        const outcome = outcomeOf(choices[prediction.id] ?? null, winners, arePicksUnknown);
         return (
           <li key={prediction.id} className={styles.line}>
             <OutcomeMark outcome={outcome} label={outcome === "unknown" ? undefined : text(LABELS[outcome])} />

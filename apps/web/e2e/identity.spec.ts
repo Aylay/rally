@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 import {
-  HIDDEN, SYNC, checkConsoleAfterEachTest, expectJoined, expectNoMark, expectNoTokenLeak, expectPicks,
-  expectRetryAfter, expectStandings, invite, joinAsLee, joinButton, joiningButton, myRow, nameField, nameStatus,
-  notice, noticesSeen, nowLabel, openPage, openSynced, pick, pickStatus, savedPlayer, submitName, textsSeen,
+  expectCanJoin, expectRejoining, HIDDEN, SYNC, checkConsoleAfterEachTest, expectJoined, expectNoMark,
+  expectNoTokenLeak, expectPicks, expectRetryAfter, expectStandings, joinAsLee, joinButton, joiningButton, myRow,
+  nameField, nameStatus, notice, noticesSeen, nowLabel, openPage, openSynced, pick, pickStatus, savedPlayer,
+  submitName, textsSeen,
 } from "./app";
 
 checkConsoleAfterEachTest();
@@ -50,7 +51,7 @@ test.describe("joining", () => {
     await nameField(page).fill("Lee");
     room.sendRoster(["Zed", "Lee"]);
     await room.handled();
-    await expect(invite(page)).toBeVisible();
+    await expectCanJoin(page);
     expect(room.received).toEqual([SYNC]);
   });
 
@@ -166,19 +167,18 @@ test.describe("resuming", () => {
     await expectJoined(page);
     expect(room.joins).toEqual([1, 2].map(() => ({ action: "join", v: 2, name: "Lee", token: room.joins[0].token })));
     expect(room.connections).toBe(2);
-    const banners = await noticesSeen(page);
-    expect(banners).toContain("Getting your spot back…");
+    expect(await noticesSeen(page)).not.toContain("Getting your spot back…"); // a quick return
     expect((await textsSeen(page, "join")).join()).not.toContain("Add a nickname");
   });
 
   test("shows that the spot is on its way until the server answers", async ({ page }) => {
     const room = await openPage(page, START, { storage: LEE_SAVED, door: "stuck" });
     await expect.poll(() => room.connections).toBe(1);
-    await expect(notice(page)).toHaveText("Getting your spot back…");
+    await expectRejoining(page);
     room.joinAnswer = "silent";
     room.unblock("open");
     await expect.poll(() => room.joins).toEqual([{ action: "join", v: 2, name: "Lee", token: TOKEN }]);
-    await expect(notice(page)).toHaveText("Getting your spot back…");
+    await expectRejoining(page);
     await expectStandings(page, ["1 Chalk 0", "1 Flip 0", "1 Rebel 0", "1 Zed 0"]); // not a row of mine that may be wrong
     room.sendJoined("Lee");
     await expectJoined(page);
@@ -218,7 +218,7 @@ test.describe("duplicated tab", () => {
     room.replace();
     await expect(notice(page)).toHaveText(REPLACED);
     await expect(nameField(page)).toHaveValue("Lee");
-    await expect(invite(page)).toBeVisible();
+    await expectCanJoin(page);
     await expectNoMark(page, "Australia"); // the pick belongs to the nickname
     await room.handled();
     await expectPicks(page, { You: HIDDEN, Zed: HIDDEN, Chalk: HIDDEN, Flip: HIDDEN, Rebel: HIDDEN });

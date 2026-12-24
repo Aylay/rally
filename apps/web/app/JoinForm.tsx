@@ -55,7 +55,7 @@ export default function JoinForm({ view, name, setName, refusal, join, exitRef }
   return (
     <div ref={zoneRef} className={isShown ? styles.join : undefined}>
       {isShown && <>
-        {view !== "waiting" && <p className={styles.invite}>{text("join.invite")}</p>}
+        <p className={styles.invite}>{text("join.invite")}</p>
         <form className={styles.form} onSubmit={(event) => { event.preventDefault(); submit(); }}>
           <label className="sr" htmlFor={fieldId}>{text("join.label")}</label>
           <input ref={fieldRef} id={fieldId} className={styles.field} value={name} onChange={(event) => setName(event.target.value)}

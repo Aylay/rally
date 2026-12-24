@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import {
-  SYNC, checkConsoleAfterEachTest, countAttempts, expectJoined, expectMark, expectRetryAfter, expectStandings,
-  finalLabel, invite, joinAsLee, joiningButton, myRow, nameField, notice, noticesSeen, openPage, openSynced, pick,
-  score, setTabHidden, submitName, waitForRetryArmed,
+  expectCanJoin, expectRejoining, SYNC, checkConsoleAfterEachTest, countAttempts, expectJoined, expectMark,
+  expectRetryAfter, expectStandings, finalLabel, joinAsLee, joiningButton, myRow, nameField, notice, noticesSeen,
+  openPage, openSynced, pick, score, setTabHidden, submitName, waitForRetryArmed,
 } from "./app";
 
 checkConsoleAfterEachTest();
@@ -47,7 +47,7 @@ test.describe("player", () => {
     await expect(notice(page)).toHaveText(SOLO); // an attempt is not a connection
     room.joinAnswer = "silent";
     room.unblock("open");
-    await expect(notice(page)).toHaveText(REJOINING);
+    await expectRejoining(page);
     await expect.poll(() => room.joins.length).toBe(2);
     room.sendJoined("Lee");
     await expectJoined(page);
@@ -109,14 +109,14 @@ test.describe("player", () => {
 
     await expectRetryAfter(page, "socket", 2000);
     await expect.poll(() => room.joins.length).toBe(2);
-    await expect(notice(page)).toHaveText(REJOINING);
+    await expectRejoining(page);
 
     // The first connection ends only now: the second one must not suffer from it.
     await room.endLate(1);
     await room.handled();
     await expect(notice(page)).toHaveText(REJOINING);
 
-    await page.clock.runFor(8000);
+    await page.clock.runFor(8000 - 400);
     await expect(notice(page)).toHaveText(RECONNECTING);
     room.joinAnswer = "joined";
     await expectRetryAfter(page, "socket", 4000);
@@ -150,7 +150,7 @@ test.describe("visitor", () => {
     await expectRetryAfter(page, "socket", 4000);
     room.door = "open";
     await expectRetryAfter(page, "socket", 8000);
-    await expect(invite(page)).toBeVisible();
+    await expectCanJoin(page);
     await expect(nameField(page)).toBeEnabled();
     expect(room.connections).toBe(4);
 
@@ -160,7 +160,7 @@ test.describe("visitor", () => {
     await expect(notice(page)).toHaveText(SOLO);
     await expectStandings(page, ["1 Chalk 0", "1 Flip 0", "1 Rebel 0", "1 You 0"]);
     await expectRetryAfter(page, "socket", 2000);
-    await expect(invite(page)).toBeVisible();
+    await expectCanJoin(page);
     expect(room.connections).toBe(5);
     expect(room.received).toEqual([SYNC, SYNC]);
   });
@@ -246,7 +246,7 @@ test.describe("hidden tab", () => {
     await page.clock.runFor(6 * MINUTE);
     await expect.poll(() => room.closedByPage).toBe(1);
     await setTabHidden(page, false);
-    await expect(invite(page)).toBeVisible();
+    await expectCanJoin(page);
     expect(room.connections).toBe(2);
     expect(room.received).toEqual([SYNC, SYNC]);
     expect(await noticesSeen(page)).not.toContain(SOLO);

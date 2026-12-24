@@ -2,10 +2,11 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import {
   checkConsoleAfterEachTest, expectConnecting, finalLabel, joinAsLee, leaderboard, nameStatus, notice, openLocal, openPage, openSynced, panel, pick, pickStatus,
-  submitName,
+  loadingMain, submitName,
 } from "./app";
 import { BOARD_STATES } from "./boardStates";
-import { PANEL_STATES } from "./panelStates";
+import { NOTICE_STATES, NOTICE_TEXTS } from "./noticeStates";
+import { LEE, PANEL_STATES } from "./panelStates";
 
 checkConsoleAfterEachTest();
 
@@ -26,6 +27,10 @@ const openBronze = (choice: string, then: (app: Awaited<ReturnType<typeof openSy
   };
 
 const STATES: Record<string, State> = {
+  "loading": async (page) => {
+    await openPage(page, BRONZE, { anchor: ["silent"], storage: LEE });
+    return () => expect(loadingMain(page)).toBeVisible();
+  },
   "waiting": async (page) => {
     await openPage(page, { loop: 1, sequence: 2 }, { door: "stuck" });
     return () => expectConnecting(page);
@@ -70,6 +75,13 @@ for (const name of ["loop-start", "name-taken", "name-empty", "joining", "alone"
     await BOARD_STATES[name](page);
     const shown = await leaderboard(page).innerText();
     return async () => expect(await leaderboard(page).innerText()).toBe(shown);
+  };
+}
+
+for (const [name, open] of Object.entries(NOTICE_STATES)) {
+  STATES[`message, ${name}`] = async (page) => {
+    await open(page);
+    return () => expect(notice(page)).toHaveText(NOTICE_TEXTS[name]);
   };
 }
 

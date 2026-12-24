@@ -1,8 +1,8 @@
 // The nickname form: what it says, and where the focus goes.
 import { expect, test, type Page } from "@playwright/test";
 import {
-  SYNC, checkConsoleAfterEachTest, expectJoined, expectRetryAfter, invite, joinButton, joiningButton, leaderboard, nameField, nameStatus, notice, openPage, openSynced, option,
-  panel,
+  expectCanJoin, expectRejoining, SYNC, checkConsoleAfterEachTest, expectJoined, expectRetryAfter, joinButton,
+  joiningButton, leaderboard, nameField, nameStatus, notice, openPage, openSynced, option, panel,
 } from "./app";
 import { LEE } from "./panelStates";
 
@@ -138,7 +138,7 @@ for (const viewport of [PHONE, { width: 1440, height: 900 }]) {
         const isReload = when === "after a reload";
         const room = isReload ? await openPage(page, START, { storage: LEE, door: "stuck" }) : (await openSynced(page, START)).room;
         if (isReload) {
-          await expect(notice(page)).toHaveText("Getting your spot back…");
+          await expectRejoining(page);
           room.joinAnswer = answer;
           room.unblock("open");
         } else {
@@ -214,7 +214,7 @@ test("an error that is still there after a cut does not take the focus again", a
   await option(page, "France").focus();
   await option(page, "France").blur();
   await expectRetryAfter(page, "socket", 2000);
-  await expect(invite(page)).toBeVisible();
+  await expectCanJoin(page);
   await expect(nameField(page)).not.toBeFocused();
 });
 
