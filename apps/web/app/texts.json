@@ -104,5 +104,8 @@
   "meta.title": "Rally: a shared real-time match companion",
   "meta.description": "Everyone sees the same second of a replay: France v Australia, 2019 FIBA World Cup bronze medal game. Make three predictions and climb the leaderboard.",
   "meta.siteName": "Rally",
-  "meta.imageAlt": "Rally replay. Final score: France 67, Australia 59, 2019 bronze medal game. A line below the score shows the lead across the four quarters."
+  "meta.imageAlt": "Rally replay. Final score: France 67, Australia 59, 2019 bronze medal game. A line below the score shows the lead across the four quarters.",
+  "footer.credit": "Built by {author}",
+  "footer.author": "Lucas Attali",
+  "footer.writeUp": "How it works"
 }
