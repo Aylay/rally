@@ -2,8 +2,8 @@
 import { PREDICTIONS } from "@rally/engine";
 import { expect, type Page } from "@playwright/test";
 import {
-  expectJoined, expectPicks, finalLabel, joinButton, joiningButton, leaderboard, myRow, nameStatus, notice, openPage, openSynced, scoresStatus, sharedLoop,
-  standingRows, submitName, untilArmed, type Choices,
+  expectRejoining, expectJoined, expectPicks, finalLabel, joinButton, joiningButton, leaderboard, myRow, nameStatus, notice, openPage,
+  openSynced, scoresStatus, sharedLoop, standingRows, submitName, untilArmed, type Choices,
 } from "./app";
 import { LEE } from "./panelStates";
 
@@ -58,7 +58,7 @@ export async function openRejoining(page: Page, sequence: number, isKnown: boole
   room.savedPicks = pickedBy(sequence, Lee);
   room.knows(isKnown ? ANSWERS : others);
   room.unblock("open");
-  await expect(notice(page)).toHaveText("Getting your spot back…");
+  await expectRejoining(page);
   await expect(standingRows(page)).toHaveCount(isKnown ? 7 : 6);
   await expect(myRow(page, "Lee")).toHaveCount(isKnown ? 1 : 0);
   return room;
@@ -123,7 +123,6 @@ export const BOARD_STATES: Record<string, (page: Page) => Promise<unknown>> = {
   },
   "rejoining": async (page) => {
     await openRejoining(page, 40, false);
-    await page.clock.runFor(400);
     await expect(scoresStatus(page)).toHaveText("Updating points…");
   },
   "rejoining-with-row": (page) => openRejoining(page, 40, true),

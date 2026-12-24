@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
-  HIDDEN, MAX_RANDOM, checkConsoleAfterEachTest, expectJoined, expectPicks, expectPoints, expectRetryAfter,
-  expectStandings, invite, joinAsLee, notice, openLocal, openSynced, panel, pick, pickStatus,
-  scoresStatus, sharedLoop, standingRows, standings, submitName, textsSeen, untilArmed,
+  expectCanJoin, HIDDEN, MAX_RANDOM, checkConsoleAfterEachTest, expectJoined, expectPicks, expectPoints,
+  expectRetryAfter, expectStandings, joinAsLee, notice, openLocal, openSynced, panel, pick, pickStatus, scoresStatus,
+  sharedLoop, standingRows, standings, submitName, textsSeen, untilArmed,
 } from "./app";
 
 checkConsoleAfterEachTest();
@@ -402,7 +402,7 @@ test("players count themselves before the roster comes", async ({ page }) => {
   const { room } = await openSynced(page, START);
   room.sendsRosterOnOpen = false;
   await page.reload();
-  await expect(invite(page)).toBeVisible();
+  await expectCanJoin(page);
   room.joinAnswer = { type: "joined", name: "Lee", cycleIndex: 1, seq: 5, picks: {} };
   await submitName(page, "Lee");
   await expectJoined(page, 1);

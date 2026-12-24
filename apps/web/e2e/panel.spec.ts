@@ -1,9 +1,9 @@
 // The prediction panel in all its states: answers, last result, break, start, layout, keyboard and movement.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
-  checkConsoleAfterEachTest, expectJoined, expectPicks, expectRetryAfter, expectStandings, finalLabel, joinAsLee, lastResult, leaderboard,
-  notice, openLocal, openPage, openSynced, option, panel, panelTitle, panelTop, pick, pickStatus, plays, recapLines, score, sharedLoop,
-  standings, submitName, untilArmed, type Room,
+  expectRejoining, checkConsoleAfterEachTest, expectJoined, expectPicks, expectRetryAfter, expectStandings, finalLabel, joinAsLee,
+  lastResult, leaderboard, notice, openLocal, openPage, openSynced, option, panel, panelTitle, panelTop, pick, pickStatus, plays,
+  recapLines, score, sharedLoop, standings, submitName, untilArmed, type Room,
 } from "./app";
 import { LEE, PANEL_STATES, TEXTS } from "./panelStates";
 
@@ -66,7 +66,7 @@ async function openAsLee(page: Page, sequence: number) {
 async function openRejoining(page: Page, sequence: number) {
   const room = await openPage(page, at(sequence), { storage: LEE, door: "stuck" });
   await expect(sharedLoop(page, 1)).toBeVisible();
-  await expect(notice(page)).toHaveText("Getting your spot back…");
+  await expectRejoining(page);
   return room;
 }
 
@@ -261,7 +261,7 @@ test.describe("while the server has not given my picks back", () => {
     room.joinAnswer = "silent";
     await room.cutConnection();
     await expectRetryAfter(page, "socket", 2000);
-    await expect(notice(page)).toHaveText("Getting your spot back…");
+    await expectRejoining(page);
     await jumpTo(at(12));
     await expect(pickStatus(page)).toHaveText("Your pick: Australia. Waiting for the result.");
   });
@@ -346,7 +346,7 @@ test.describe("countdown of the break", () => {
     await replay.runInBreak(7_800);
     await expectCountdown(page, "0:01", 1);
     await replay.playToNextLoop();
-    await expect(panel(page)).toHaveText("");
+    await expect(panelTitle(page)).toHaveText("Tip-off! First prediction opens in a moment.");
   });
 });
 
@@ -468,11 +468,8 @@ for (const viewport of [PHONE, { width: 1440, height: 900 }]) {
       await expect(panelTitle(page)).toBeInViewport({ ratio: 1 });
     });
 
-    test("nothing before the first sequence", async ({ page }) => {
-      const replay = await openLocal(page);
-      await expect(panel(page)).toHaveText("");
-      if (viewport === PHONE) await expect(panel(page)).not.toBeInViewport();
-      await replay.playTo(1);
+    test("the same in the local replay, at once", async ({ page }) => {
+      await openLocal(page);
       await expect(panelTitle(page)).toHaveText("Tip-off! First prediction opens in a moment.");
       await expect(panelTitle(page)).toBeInViewport({ ratio: 1 });
     });

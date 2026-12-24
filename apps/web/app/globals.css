@@ -33,8 +33,6 @@
   --s-2: 8px;
   --s-3: 12px;
   --s-4: 16px;
-  --s-5: 24px;
-  --s-6: 40px;
 
   --gutter: 16px;
   --head: 48px;
@@ -115,8 +113,8 @@ main { flex: 1; display: flex; flex-direction: column; }
   html { scroll-padding-bottom: 300px; }
   .below { grid-template-rows: auto 1fr; padding-bottom: 300px; }
   .prediction { position: fixed; inset: auto 0 0; z-index: 1; transition: transform var(--settle) var(--ease); }
-  /* It steps aside before the match starts, and while it would hide the nickname field. */
-  .prediction[data-empty], .below:has(input:focus) > .prediction { transform: translateY(105%); }
+  /* It steps aside while it would hide the nickname field. */
+  .below:has(input:focus) > .prediction { transform: translateY(105%); }
 }
 
 /* The prediction on the whole width, then two columns. */

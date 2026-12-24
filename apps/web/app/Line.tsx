@@ -16,12 +16,11 @@ type Props = {
   isBreak: boolean;
   playing: number | null; // null: not known
   choices: Record<string, string>;
-  isWaiting: boolean;
+  arePicksUnknown: boolean;
 };
 
 /** The drawing in one sentence, for a screen reader. */
 function sentenceOf({ seq, isBreak }: Props): string {
-  if (seq === 0) return text("a11y.line.loading");
   if (isBreak) return text("a11y.line.final");
   const state = deriveState(SEED_EVENTS, seq);
   const lead = leadOf(state), { period, gameClock: clock } = state;
@@ -53,13 +52,36 @@ function useSizes() {
   return { zoneRef, sizes };
 }
 
+/** What does not depend on the moment, painted before the lead. */
+const Quarters = ({ isCovered }: { isCovered?: (index: number) => boolean }) => QUARTERS.map(({ period, first }, i) => (
+  <div key={period} className={styles.quarter} style={{ left: startOf(first) }} data-quarter={period}>
+    <span className={isCovered?.(i) ? styles.covered : undefined}>{text("score.period", { period })}</span>
+  </div>
+));
+
+/** The same, painted after it. */
+const Zero = () => <>
+  <div className={styles.zero} />
+  <span className={`${styles.side} ${styles.above}`}>{text("line.above")}</span>
+  <span className={`${styles.side} ${styles.below}`}>{text("line.below")}</span>
+</>;
+
+/** The scale and the windows alone, while the moment of the match is not known. */
+export const LoadingLine = () => (
+  <section aria-label={text("a11y.line")}>
+    <p className="sr">{text("a11y.line.loading")}</p>
+    <div aria-hidden="true" className={`${styles.line} ${styles.early}`}><Quarters /><Zero /></div>
+    <Track seq={null} choices={{}} arePicksUnknown={false} />
+  </section>
+);
+
 /**
  * The lead over time, event by event, up to the current moment. Below, the windows of the predictions.
  * Something moves only when the match goes one event further, not when the page opens nor when it catches
  * up. A new loop, or the shared clock taking over, mounts it again: see its key.
  */
 export default function Line(props: Props) {
-  const { seq, playing, choices, isWaiting } = props;
+  const { seq, playing, choices, arePicksUnknown } = props;
   const [shown, setShown] = useState({ seq, isStep: false });
   if (shown.seq !== seq) setShown({ seq, isStep: seq === shown.seq + 1 });
   const { zoneRef, sizes } = useSizes();
@@ -83,19 +105,13 @@ export default function Line(props: Props) {
       <p className="sr">{sentenceOf(props)}</p>
       <div ref={zoneRef} aria-hidden="true"
            className={`${styles.line} ${isEarly ? styles.early : ""} ${shown.isStep ? styles.step : ""}`}>
-        {QUARTERS.map(({ period, first }, i) => (
-          <div key={period} className={styles.quarter} style={{ left: startOf(first) }} data-quarter={period}>
-            <span className={isCovered(i) ? styles.covered : undefined}>{text("score.period", { period })}</span>
-          </div>
-        ))}
+        <Quarters isCovered={isCovered} />
         {past.map(({ sequence, lead }) => lead !== 0 && (
           <div key={sequence} data-lead={lead} data-sequence={sequence}
                className={`${styles.column} ${lead > 0 ? styles.fra : styles.aus} ${sequence === seq ? styles.latest : ""}`}
                style={{ ...spanOf(sequence, sequence), height: `${(Math.abs(lead) / FULL_LEAD) * 50}%` }} />
         ))}
-        <div className={styles.zero} />
-        <span className={`${styles.side} ${styles.above}`}>{text("line.above")}</span>
-        <span className={`${styles.side} ${styles.below}`}>{text("line.below")}</span>
+        <Zero />
         <svg className={styles.outline} viewBox={`0 ${-FULL_LEAD} ${LEADS.length} ${FULL_LEAD * 2}`} preserveAspectRatio="none">
           <path d={`M0 0${past.map(({ sequence, lead }) => `V${-lead}H${sequence}`).join("")}`} />
         </svg>
@@ -111,7 +127,7 @@ export default function Line(props: Props) {
           <span>{playing === null ? text("line.now") : text("line.playing", { count: playing })}</span>
         </div>
       </div>
-      <Track seq={seq} choices={choices} isWaiting={isWaiting} />
+      <Track seq={seq} choices={choices} arePicksUnknown={arePicksUnknown} />
     </section>
   );
 }

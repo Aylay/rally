@@ -10,6 +10,7 @@ import { text } from "./texts";
 import styles from "./Leaderboard.module.css";
 
 type Props = {
+  isLoading: boolean; // the moment of the match is not known yet: no row
   rows: Standing[];
   me: string | null;
   titleRef: Ref<HTMLHeadingElement>;
@@ -21,7 +22,7 @@ type Props = {
   children: ReactNode; // the form to join
 };
 
-export default function Leaderboard({ rows, me, titleRef, marksOf, pickOf, isUpdating, isStale, isAlone, children }: Props) {
+export default function Leaderboard({ isLoading, rows, me, titleRef, marksOf, pickOf, isUpdating, isStale, isAlone, children }: Props) {
   const isError = isStale && !isUpdating;
   const news = isUpdating ? text("board.updating") : isStale ? text("board.stale") : null;
   return (
@@ -30,7 +31,7 @@ export default function Leaderboard({ rows, me, titleRef, marksOf, pickOf, isUpd
         {/* Out of the keyboard order: it only takes the focus that the form loses once the player is in. */}
         <h2 id="board-title" ref={titleRef} tabIndex={-1} className={styles.title}>{text("board.title")}</h2>
         <p className={styles.note}>
-          {!news && <span>{text("board.note")}</span>}
+          {!news && !isLoading && <span>{text("board.note")}</span>}
           {/* Always rendered, so that a change is announced. */}
           <span role="status" data-status="board" className={isError ? styles.stale : undefined}>
             {isError && <ErrorMark />}{news && <span>{news}</span>}
@@ -38,7 +39,7 @@ export default function Leaderboard({ rows, me, titleRef, marksOf, pickOf, isUpd
         </p>
       </div>
       {children}
-      <ol>
+      {isLoading ? <p className={styles.sentence}>{text("loading.board")}</p> : <ol>
         {rows.map((row) => {
           const isMe = isMine(row, me), isVisitor = isMe && me === null;
           const tag = row.isBot ? text("board.cpu") : isMe && !isVisitor ? text("board.you") : null;
@@ -63,8 +64,8 @@ export default function Leaderboard({ rows, me, titleRef, marksOf, pickOf, isUpd
             </li>
           );
         })}
-      </ol>
-      {isAlone && <p className={styles.alone}>{text("board.alone")}</p>}
+      </ol>}
+      {isAlone && <p className={styles.sentence}>{text("board.alone")}</p>}
     </section>
   );
 }

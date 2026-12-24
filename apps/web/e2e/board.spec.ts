@@ -1,9 +1,9 @@
 // The leaderboard: the marks of each row, my row, the note, the sentence under the list and the layout.
 import { expect, test, type Page } from "@playwright/test";
 import {
-  checkConsoleAfterEachTest, expectJoined, expectMarks, expectMe, expectPicks, expectPoints, expectRetryAfter, expectStandings, finalLabel, joinAsLee,
-  leaderboard, line, myRow, notice, openLocal, openPage, openSynced, option, panel, pick, plays, scoresStatus, sharedLoop, standingRows, standings,
-  submitName, untilArmed,
+  untilRejoining, expectRejoining, checkConsoleAfterEachTest, expectJoined, expectMarks, expectMe, expectPicks, expectPoints,
+  expectRetryAfter, expectStandings, finalLabel, joinAsLee, leaderboard, line, myRow, notice, openLocal, openPage, openSynced, option,
+  panel, pick, plays, scoresStatus, sharedLoop, standingRows, standings, submitName, untilArmed,
 } from "./app";
 import { ALONE, ANSWERS, BOARD_STATES, BRONZE, H1, LONG, Q1, crowd, openRejoining, openRoom, openRoomIn } from "./boardStates";
 import { LEE } from "./panelStates";
@@ -304,7 +304,7 @@ test.describe("my row, while I get my spot back", () => {
   test("before any standings, the page does not add it either", async ({ page }) => {
     await openPage(page, at(20), { storage: LEE, door: "stuck" });
     await expect(sharedLoop(page, 1)).toBeVisible();
-    await expect(notice(page)).toHaveText("Getting your spot back…");
+    await expectRejoining(page);
     await expectStandings(page, ["1 Rebel 10", "2 Chalk 0", "2 Flip 0"]);
   });
 
@@ -343,7 +343,8 @@ test.describe("my row, while I get my spot back", () => {
       await expect.poll(() => room.connections).toBe(2);
       await expect(myRow(page, "Lee")).toHaveCount(isKnown ? 1 : 0);
       room.unblock("open");
-      await expect(notice(page)).toHaveText(REJOINING);
+      await expect.poll(() => room.joins.length).toBe(2);
+      await expectRejoining(page);
       await room.handled();
       await expect(myRow(page, "Lee")).toHaveCount(isKnown ? 1 : 0);
       await expectMe(page, "Lee");
@@ -368,7 +369,7 @@ test.describe("my row, while I get my spot back", () => {
     await expect.poll(() => room.connections).toBe(2);
     await expectMe(page, "Lee Rank 2 10 pts");
     room.unblock("open");
-    await expect(notice(page)).toHaveText(REJOINING);
+    await expectRejoining(page);
     await expect(myRow(page, "Lee")).toContainText("10");
   });
 
@@ -395,7 +396,7 @@ test.describe("my row, while I get my spot back", () => {
     await expect(notice(page)).toHaveText("Connection lost. Reconnecting…");
     await expect(myRow(page, "Lee")).toBeVisible();
     await expectRetryAfter(page, "socket", 2000);
-    await expect(notice(page)).toHaveText("Getting your spot back…");
+    await expectRejoining(page);
     await room.handled();
     await expect(myRow(page, "Lee")).toContainText("Australia");
   });
@@ -404,12 +405,13 @@ test.describe("my row, while I get my spot back", () => {
 test.describe("the note, while I get my spot back", () => {
   test("says so after 400 ms, not before", async ({ page }) => {
     const room = await openPage(page, at(5), { storage: LEE, door: "stuck" });
-    await expect(notice(page)).toHaveText("Getting your spot back…");
-    await expect(sharedLoop(page, 1)).toBeVisible();
+    await untilRejoining(page);
     await page.clock.runFor(399);
+    await expect(notice(page)).toHaveText("");
     await expect(scoresStatus(page)).toHaveText("");
     await expect(leaderboard(page).getByText("This loop")).toBeVisible();
     await page.clock.runFor(1);
+    await expect(notice(page)).toHaveText(REJOINING);
     await expect(scoresStatus(page)).toHaveText("Updating points…");
     await expect(leaderboard(page).getByText("This loop")).toHaveCount(0);
     room.unblock("open");
@@ -426,11 +428,13 @@ test.describe("the note, while I get my spot back", () => {
       await expect(notice(page)).toHaveText("Connection lost. Reconnecting…");
       await expect(scoresStatus(page)).toHaveText("");
       await untilArmed(page, 400, () => expectRetryAfter(page, "socket", 2000 * (i + 1)));
-      await expect(notice(page)).toHaveText("Getting your spot back…");
+      await untilRejoining(page);
       await room.handled();
       await page.clock.runFor(399);
+      await expect(notice(page)).toHaveText(RECONNECTING);
       await expect(scoresStatus(page)).toHaveText("");
       await page.clock.runFor(1);
+      await expect(notice(page)).toHaveText(REJOINING);
       await expect(scoresStatus(page)).toHaveText("Updating points…");
     }
   });

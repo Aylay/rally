@@ -7,7 +7,7 @@ import { outcomeOf, winnersOf, type Outcome } from "./outcome";
 import type { Scores } from "./scores";
 import type { TextId } from "./texts";
 
-export const WIN_POINTS = 10;
+const WIN_POINTS = 10;
 const VISITOR = "You"; // the key of my row, not its text. A reserved nickname: no player has it
 const MAX_HUMAN_ROWS = 100; // the server cuts the table there
 

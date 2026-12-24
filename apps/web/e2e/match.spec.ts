@@ -79,20 +79,49 @@ test.describe("scoring plays", () => {
 const expectWholeScore = (page: Page, text: string) =>
   expect.poll(async () => (await score(page).innerText()).replaceAll(/\s+/g, " ").trim()).toBe(text);
 
-test.describe("last basket of each team", () => {
-  test("none before the first one, then the one of the right team, a free throw included", async ({ page }) => {
+test.describe("last basket", () => {
+  test("none before the first one, then the one of the match, on the side of its team, a free throw included", async ({ page }) => {
     const { jumpTo } = await openSynced(page, at(2));
     await expectWholeScore(page, "France 0 Australia 0 Q1 10:00 Scores level");
     await jumpTo(at(3));
     await expectWholeScore(page, "France 0 Australia 2 +2 Kay Q1 08:35 Australia by 2");
     await jumpTo(at(5));
-    await expectWholeScore(page, "France 2 +2 Fournier Australia 5 +3 Mills Q1 07:45 Australia by 3");
+    await expectWholeScore(page, "France 2 +2 Fournier Australia 5 Q1 07:45 Australia by 3");
     await jumpTo(at(8));
-    await expectWholeScore(page, "France 4 +2 Ntilikina Australia 8 +1 Mills Q1 05:31 Australia by 4");
+    await expectWholeScore(page, "France 4 Australia 8 +1 Mills Q1 05:31 Australia by 4");
     await jumpTo(at(55));
-    await expectWholeScore(page, "France 46 +1 De Colo Australia 46 +2 Dellavedova Q4 09:01 Scores level");
+    await expectWholeScore(page, "France 46 +1 De Colo Australia 46 Q4 09:01 Scores level");
     await jumpTo(at(2, 2));
     await expectWholeScore(page, "France 0 Australia 0 Q1 10:00 Scores level");
+  });
+
+  test("at every event of a loop, only one, on the right side, with its points and its player", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const { jumpTo, jumpToBreak } = await openSynced(page, at(1));
+    /** The two sides: what follows the name and the points, and where these are. */
+    const sidesOf = () => score(page).evaluate((zone) => [...zone.children].slice(0, 2).map((side) => {
+      const [name, points, ...rest] = side.children;
+      const places = [name, points].map((e) => { const { x, y, width, height } = e.getBoundingClientRect(); return [x, y, width, height].join(" "); });
+      return { last: rest.map((e) => (e as HTMLElement).innerText.replaceAll(/\s+/g, " ")), places };
+    }));
+    const expectedAt = (sequence: number) => {
+      const last = BASKETS.findLast((event) => event.sequence <= sequence);
+      return ["team_fra", "team_aus"].map((team) => (last?.teamId === team
+        ? [`+${POINTS[last.type]} ${last.descriptionEn!.split(" \u2014 ")[0]}`] : []));
+    };
+    const places = (await sidesOf()).map((side) => side.places);
+    for (const { sequence } of SEED_EVENTS) {
+      if (sequence > 1) await jumpTo(at(sequence));
+      await expect(page.locator(`[data-now="${sequence}"]`)).toBeVisible();
+      const sides = await sidesOf();
+      expect(sides.map((side) => side.last), String(sequence)).toEqual(expectedAt(sequence));
+      expect(sides.map((side) => side.places), String(sequence)).toEqual(places);
+    }
+    await jumpToBreak(1);
+    expect((await sidesOf()).map((side) => side.last)).toEqual([["+1 Batum"], []]);
+    await jumpTo(at(1, 2));
+    await expect(sharedLoop(page, 2)).toBeVisible();
+    expect((await sidesOf()).map((side) => side.last)).toEqual([[], []]);
   });
 
   test("not below 900 px", async ({ page }) => {
@@ -100,7 +129,7 @@ test.describe("last basket of each team", () => {
     await openSynced(page, at(8));
     await expectWholeScore(page, "France 4 Australia 8 Q1 05:31 Australia by 4");
     await page.setViewportSize({ width: 900, height: 900 });
-    await expectWholeScore(page, "France 4 +2 Ntilikina Australia 8 +1 Mills Q1 05:31 Australia by 4");
+    await expectWholeScore(page, "France 4 Australia 8 +1 Mills Q1 05:31 Australia by 4");
   });
 });
 
@@ -208,7 +237,7 @@ for (const [width, height] of [[360, 844], [390, 844], [899, 900], [900, 900], [
 
       const check = async () => {
         expect(await collisionsIn(page, "header")).toEqual({ count: isWide ? 6 : 4, problems: [] });
-        expect(await collisionsIn(page, "section[aria-label=Score]")).toEqual({ count: isWide ? 8 : 6, problems: [] });
+        expect(await collisionsIn(page, "section[aria-label=Score]")).toEqual({ count: isWide ? 7 : 6, problems: [] });
       };
       await expectScore(page, 42, 46);
       await check(); // Dellavedova, the longest name

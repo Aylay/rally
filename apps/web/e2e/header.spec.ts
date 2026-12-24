@@ -1,8 +1,8 @@
 // The header: my name, my rank and my points.
 import { expect, test, type Page } from "@playwright/test";
 import {
-  checkConsoleAfterEachTest, expectJoined, expectMe, expectRetryAfter, expectStandings, joinAsLee, notice, openLocal, openPage, openSynced, pick,
-  sharedLoop, standings,
+  expectRejoining, checkConsoleAfterEachTest, expectJoined, expectMe, expectRetryAfter, expectStandings, joinAsLee, notice, openLocal,
+  openPage, openSynced, pick, sharedLoop, standings,
 } from "./app";
 
 checkConsoleAfterEachTest();
@@ -141,7 +141,7 @@ test("neither has a visitor in the local replay", async ({ page }) => {
 
 test("while the spot is on its way, the name alone", async ({ page }) => {
   const room = await openPage(page, at(40), { storage: SAVED, door: "stuck" });
-  await expect(notice(page)).toHaveText("Getting your spot back…");
+  await expectRejoining(page);
   await expectMe(page, "Lee");
   room.joinAnswer = "silent";
   room.unblock("open");

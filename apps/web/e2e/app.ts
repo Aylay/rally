@@ -342,7 +342,7 @@ async function installProbe(page: Page) {
     });
     new MutationObserver(() => {
       const elements = {
-        notice: document.querySelector("header + [role=status]"),
+        notice: document.querySelector("header [role=status]"),
         join: document.querySelector("form")?.parentElement,
         line: document.querySelector('section[aria-label="Lead over time"] [data-now]'),
       };
@@ -455,7 +455,7 @@ async function settle(page: Page) {
 export async function openSynced(page: Page, start: Position, options: Options = {}) {
   const room = await openPage(page, start, options);
   await expect(sharedLoop(page, start.loop)).toBeVisible();
-  await expect(invite(page)).toBeVisible();
+  await expectCanJoin(page);
 
   let now = elapsed(start);
   const goTo = (target: number) => {
@@ -523,7 +523,7 @@ export async function openLocal(page: Page) {
   await page.goto("/");
   await nextBeatArmed();
 
-  let sequence = 0, spentInBreak = 0;
+  let sequence = 1, spentInBreak = 0;
   return {
     async playTo(target: number) {
       for (; sequence < target; sequence++) await beat(TICK_MS);
@@ -531,7 +531,7 @@ export async function openLocal(page: Page) {
     /** From the last sequence to the break. */
     async playToBreak() { await beat(TICK_MS); },
     /** From the break to the start of the next loop. */
-    async playToNextLoop() { await beat(LOCAL_PAUSE_MS - spentInBreak); sequence = spentInBreak = 0; },
+    async playToNextLoop() { await beat(LOCAL_PAUSE_MS - spentInBreak); sequence = 1; spentInBreak = 0; },
     /** Lets a part of the break pass. */
     async runInBreak(ms: number) { spentInBreak += ms; await page.clock.runFor(ms); },
   };
@@ -558,7 +558,6 @@ export async function expectFontsLoaded(page: Page) {
 export const nameField = (page: Page) => page.getByRole("textbox", { name: "Nickname" });
 export const joinButton = (page: Page) => page.getByRole("button", { name: "Join the game" });
 export const joiningButton = (page: Page) => page.getByRole("button", { name: "Joining…" });
-/** Shown only when it is possible to join. */
 export const invite = (page: Page) => page.getByText("Add a nickname to play on the shared board.");
 
 export async function submitName(page: Page, name: string) {
@@ -566,18 +565,38 @@ export async function submitName(page: Page, name: string) {
   await joinButton(page).click();
 }
 
-/** The first connection is on its way: a disabled form, without the invitation. */
+/** The connection is open: the form is ready. */
+export async function expectCanJoin(page: Page) {
+  await expect(invite(page)).toBeVisible();
+  await expect(nameField(page)).toBeEnabled();
+}
+
+/** The first connection is on its way: the same form, disabled. */
 export async function expectConnecting(page: Page) {
   await expect(nameField(page)).toBeVisible();
   await expect(nameField(page)).toBeDisabled();
   await expect(joinButton(page)).toBeDisabled();
-  await expect(invite(page)).toHaveCount(0);
+  await expect(invite(page)).toBeVisible();
 }
 
 /** I have my spot: the form is gone, and the players are counted. */
 export async function expectJoined(page: Page, players = 2) {
   await expect(nameField(page)).toHaveCount(0);
   await expect(nowLabel(page)).toHaveText(`${players} playing`);
+}
+
+/** The page asks for my spot: my points are gone from the header. The message comes later. */
+export async function untilRejoining(page: Page) {
+  await expect(page.locator("main[data-clock=shared]")).toBeVisible();
+  await expect(page.getByRole("banner").getByText(/pts$/)).toHaveCount(0);
+  await settle(page);
+}
+
+/** The same, once the message has waited for 400 ms. */
+export async function expectRejoining(page: Page) {
+  await untilRejoining(page);
+  await page.clock.runFor(400);
+  await expect(notice(page)).toHaveText("Getting your spot back…");
 }
 
 export async function joinAsLee(page: Page) {
@@ -597,7 +616,7 @@ export const leaderboard = (page: Page) => region(page, "Leaderboard");
 export const plays = (page: Page) => region(page, "Scoring plays");
 
 /** The state of the connection: the only status outside `main`. */
-export const notice = (page: Page) => page.locator("header + [role=status]");
+export const notice = (page: Page) => page.locator("header [role=status]");
 /** Why the nickname is refused. */
 export const nameStatus = (page: Page) => leaderboard(page).locator("[role=alert][data-status=join]");
 /** Text next to the title of the leaderboard. */
@@ -607,6 +626,8 @@ export const pickStatus = (page: Page) => panel(page).getByRole("status");
 
 /** The page is on the shared clock, in this loop. */
 export const sharedLoop = (page: Page, loop: number) => page.locator(`main[data-loop="${loop}"][data-clock=shared]`);
+/** The first request for the anchor has no answer yet. */
+export const loadingMain = (page: Page) => page.locator("main[data-clock=loading]");
 /** The page is on its own clock. */
 export const localClock = (page: Page) => page.locator("main[data-clock=local]");
 /** Above the clock, during the break only. */
@@ -650,7 +671,7 @@ export async function expectScore(page: Page, france: number, australia: number)
   await expect(score(page))
     .toHaveText(shown(`^France ${france} (${LAST_PLAY})?Australia ${australia} (${LAST_PLAY})?Q\\d \\d\\d:\\d\\d `), { useInnerText: true });
 }
-const LAST_PLAY = "\\+[123] [A-Z][A-Za-z' ]+ "; // on a desktop, once the team has scored
+const LAST_PLAY = "\\+[123] [A-Z][A-Za-z' ]+ "; // on a desktop, for the team that has scored last
 
 /** My side of the header, as it is read: the name, the rank and the points that are displayed. */
 export const expectMe = (page: Page, shownText: string) =>

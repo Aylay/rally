@@ -2,10 +2,12 @@
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import {
-  checkConsoleAfterEachTest, expectConnecting, expectFontsLoaded, expectPicks, expectRetryAfter, joinAsLee, nameField, nameStatus, notice,
-  openLocal, openPage, openSynced, pick, pickStatus, score, scoresStatus, sharedLoop, standings, submitName, untilArmed,
+  loadingMain, expectRejoining, checkConsoleAfterEachTest, expectConnecting, expectFontsLoaded, expectPicks, expectRetryAfter, joinAsLee, nameField,
+  nameStatus, notice, openLocal, openPage, openSynced, pick, pickStatus, score, scoresStatus, sharedLoop, standings, submitName,
+  untilArmed,
 } from "./app";
 import { BOARD_STATES } from "./boardStates";
+import { LONG_NAME_STATES } from "./noticeStates";
 import { PANEL_STATES, openResult } from "./panelStates";
 
 checkConsoleAfterEachTest();
@@ -55,6 +57,12 @@ async function openSilentSync(page: Page, message: string, silence: number) {
 
 const STATES: Record<string, (page: Page) => Promise<unknown>> = {
   ...PANEL_STATES,
+  "loading": async (page) => {
+    await openPage(page, EARLY, { anchor: ["silent"] });
+    await expect(loadingMain(page)).toBeVisible();
+  },
+  "last-basket-france": (page) => openSynced(page, { loop: 1, sequence: 57 }),
+  "last-basket-australia": (page) => openSynced(page, { loop: 1, sequence: 51 }),
   "local-waiting": async (page) => {
     await openLocal(page);
     await expect(page.getByText("Waiting for the first basket.")).toBeVisible();
@@ -71,7 +79,7 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
   "rejoining": async (page) => {
     await openPage(page, EARLY, { door: "stuck", storage: SAVED });
     await expect(sharedLoop(page, 1)).toBeVisible();
-    await expect(notice(page)).toHaveText("Getting your spot back…");
+    await expectRejoining(page);
   },
   "reconnecting": async (page) => {
     const { room } = await openSynced(page, { loop: 1, sequence: 5 });
@@ -146,7 +154,7 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
   "rejoining-late": async (page) => {
     await openPage(page, { loop: 1, sequence: 36 }, { door: "stuck", storage: SAVED });
     await expect(sharedLoop(page, 1)).toBeVisible();
-    await expect(notice(page)).toHaveText("Getting your spot back…");
+    await expectRejoining(page);
   },
   "first-sequence": async (page) => {
     await openSynced(page, { loop: 1, sequence: 1 });
@@ -159,6 +167,20 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
     await expect(pickStatus(page)).toHaveText("Your pick: France. Waiting for the result.");
   },
 };
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test.describe(`900 px, ${colorScheme}`, () => {
+    test.use({ viewport: { width: 900, height: 844 }, colorScheme });
+    for (const [state, open] of Object.entries(LONG_NAME_STATES)) {
+      test(`long name, ${state}`, async ({ page }) => {
+        await open(page);
+        await expectFontsLoaded(page);
+        await page.evaluate(() => scrollTo(0, 0));
+        await page.screenshot({ path: path.join(OUTPUT, `long-name-${state}-900-${colorScheme}.png`), animations: "disabled" });
+      });
+    }
+  });
+}
 
 for (const viewport of SIZES) {
   for (const colorScheme of ["light", "dark"] as const) {
