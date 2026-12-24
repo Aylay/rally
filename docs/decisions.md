@@ -41,6 +41,40 @@ The points on screen are those of the current loop. Every loop starts from zero,
 
 Real-time NBA data, other sports and leagues, accounts, badges, trivia and a permanent leaderboard are not part of this version.
 
+## Interface
+
+### One line tells the match
+
+The lead is drawn over time, France above and Australia below. On the same axis, a solid marker shows where the room is and a dashed one shows where picks close. A score says who leads, and the line says how the match got there.
+
+### Colour belongs to the teams
+
+Blue is France and gold is Australia, and nothing else uses them. What belongs to the player is in the colour of the text. A single red is kept for errors, and a lost connection is not one. A colour never carries information alone: a shape, a word or a position says the same thing.
+
+### Light and dark, from the system
+
+The page follows the setting of the device and has no switch of its own. Both versions are tested.
+
+### Nothing moves without the match
+
+An animation only runs when the match or the player does something. There is no idle loop, no pulse and no animated placeholder. When the device asks for reduced motion, every change is immediate.
+
+### The page never states what it does not know
+
+Until the first request for the shared clock succeeds or fails, there is no score, no time and no rank. After a reload, a pick that the server has not given back yet is shown as unknown, never as missing. A result appears on a row of the leaderboard together with its points, never before.
+
+### The words live in one file
+
+Every sentence of the interface is in `texts.json`, in Australian English, except the descriptions of the baskets, which come from the match data. The code holds no sentence of its own.
+
+### Nothing comes from a third party
+
+The site serves its own fonts, under an open licence. There is no analytics tool and no cookie. The browser only talks to the site and to the backend.
+
+### No logo, no photo
+
+The two teams and the match are named as facts. Rally shows no official logo, no player photo and no competition brand.
+
 ## Shared clock
 
 ### Derive, don't store

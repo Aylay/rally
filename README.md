@@ -10,6 +10,15 @@ Everyone who opens Rally sees the exact same second of a replayed basketball gam
 
 ---
 
+## What you see
+
+- **One line tells the game.** The lead is drawn over time: France above, Australia below. A solid marker shows where everyone is right now, a dashed one shows where picks close.
+- **Three predictions per loop.** Who leads at quarter time, who is top scorer at half time, who wins bronze. Each one is worth 10 points. You can change your pick until picks close.
+- **A leaderboard you can check.** Every row shows how each prediction went. Tied players share a rank, and CPU players are always labelled.
+- **A replay that says so.** The Replay label sits next to the name in every state. A loop lasts about two minutes, then the game tips off again.
+
+The interface follows your system's light or dark setting, works with a keyboard, respects reduced motion and never relies on colour alone.
+
 ## The two rules that shape the system
 
 1. **Derive, don't store.** The whole game clock is one fixed timestamp (`baseStartedAt`) in DynamoDB. Current event, loop index and breaks are all modulo arithmetic, computed on demand. The game "runs" around the clock because nothing has to run at all.
@@ -85,7 +94,7 @@ The backend only accepts browsers from the origins listed in its `AllowedOrigins
 Two jobs run on every pull request, and both must pass before anything reaches `main`.
 
 - **checks**: lint, types, engine and backend tests, production build, and a lint of the AWS template. The backend tests run without AWS, and also load the bundle that gets deployed.
-- **e2e**: a real browser plays the app against a simulated backend. It covers the shared clock, nicknames, reconnection, picks and their refusals, the leaderboard, and the fallback to a local replay.
+- **e2e**: a real browser plays the app against a simulated backend. It covers the shared clock, nicknames, reconnection, picks and their refusals, the leaderboard, and the fallback to a local replay. It also checks the layout on phones and desktops, keyboard use, and accessibility with axe, in light and dark.
 
 The engine tests replay the match event by event and check the 67-59 final score. A hash of the match data makes sure that it cannot change unnoticed.
 
@@ -115,7 +124,9 @@ Outputs include the public anchor URL and the WSS endpoint. On a new stack, the 
 
 **Never in scope:** real money, in any form.
 
-Rally is an independent project, not affiliated with FIBA or with either team.
+## Credits
+
+Typefaces: Sofia Sans and Sofia Sans Extra Condensed, under the SIL Open Font License. Rally is an independent project, not affiliated with FIBA or with either team.
 
 ---
 
