@@ -1,9 +1,10 @@
 // The rules of the room: who may connect, who owns a nickname, who receives what. The picks are
-// judged by referee.mjs.
+// judged by referee.mjs, and what the campaign counts is told by campaign.mjs.
 // No AWS here: the store, the channel, the clock and the configuration are given.
 import { createHash, randomBytes } from "node:crypto";
 import { canonicalNickname, checkNickname, deriveClock } from "../../../../packages/engine/src/index.ts";
-import { parseJoin, parsePick } from "./messages.mjs";
+import { campaignIn, countPlayers, isPresented } from "./campaign.mjs";
+import { parseJoin, parsePick, parseSeen } from "./messages.mjs";
 import { choicesOf, judgePick, standingsMessage } from "./referee.mjs";
 
 const MINUTE = 60_000;
@@ -28,10 +29,12 @@ const header = (headers, name) =>
 
 /**
  * `config`: `allowedOrigins` (array) and `maxConnections`. `now()` gives the time in ms.
+ * `campaign`: the campaign of the engine. Without one, nothing is counted.
  * Returns the function that handles one event, with the channel to answer on.
  */
-export function createRoom({ store, now, config }) {
+export function createRoom({ store, now, config, campaign }) {
   let anchor; // fixed once seeded, so it is read once per instance
+  let countedLoop; // the last loop whose players are known to be counted
 
   return async function handle({ route, connectionId, headers, body }, channel) {
     // The time of the event, read once, before anything else: a slow table must not make a pick late.
@@ -90,6 +93,28 @@ export function createRoom({ store, now, config }) {
     /** Answers the sender, when no roster is about to follow. */
     async function answer(message) {
       if (await deliver(connectionId, message)) await broadcastRoster();
+    }
+
+    // ----- Campaign counters -----
+
+    /** Runs a write of the counters. Its failure is logged, and never disturbs anything else. */
+    async function count(write) {
+      try {
+        await write();
+      } catch (e) {
+        logError(route, "stats-failed", e);
+      }
+    }
+
+    /** Counts the players of the loop, once, from its result to the end of the break. */
+    async function countLoop({ cycleIndex, seq }, items) {
+      if (countedLoop === cycleIndex) return;
+      const shown = campaignIn(campaign, anchor, cycleIndex);
+      if (!shown || seq < shown.prediction.resolveAtSequence) return;
+      const counts = countPlayers(shown.prediction, items);
+      if (counts.players === 0) return;
+      await store.addLoop(campaign.id, shown.day, cycleIndex, counts); // refused when another request came first
+      countedLoop = cycleIndex;
     }
 
     // ----- Routes -----
@@ -232,6 +257,28 @@ export function createRoom({ store, now, config }) {
         store.listPicks(clock.cycleIndex), validConnections({ consistent: false }),
       ]);
       await answer(standingsMessage({ clock, items, connections, sender }));
+      await count(() => countLoop(clock, items));
+    }
+
+    // Open to spectators, and never answered. A connection sends it again after taking a nickname.
+    async function onSeen() {
+      const seen = parseSeen(body);
+      if (!seen) return logRefusal(route, "malformed");
+      const connection = await store.getConnection(connectionId);
+      if (!isValid(connection)) return logRefusal(route, "unknown-connection");
+      const clock = await getClock();
+      if (!clock) return;
+      const { cycleIndex, seq } = clock;
+      if (seen.cycleIndex !== cycleIndex) return logRefusal(route, "wrong_cycle");
+      const shown = campaignIn(campaign, anchor, cycleIndex);
+      if (!shown) return;
+      if (!isPresented(shown.prediction, seq)) return logRefusal(route, "not_open");
+
+      await count(async () => {
+        if ((await store.markConnectionSeen(connectionId, cycleIndex)).ok) await store.addView(campaign.id, shown.day);
+      });
+      const { playerId } = connection;
+      if (playerId) await count(() => store.markPlayerSeen(cycleIndex, playerId, at + PICKS_TTL_MS));
     }
 
     async function onDisconnect() {
@@ -244,6 +291,7 @@ export function createRoom({ store, now, config }) {
         case "join": await onJoin(); break;
         case "pick": await onPick(); break;
         case "sync": await onSync(); break;
+        case "seen": await onSeen(); break;
         case "$disconnect": await onDisconnect(); break;
       }
       return reply(200);

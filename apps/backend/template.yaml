@@ -56,6 +56,14 @@ Parameters:
     Type: Number
     Default: 4
     Description: Write capacity units of the picks table.
+  StatsReadCapacity:
+    Type: Number
+    Default: 1
+    Description: Read capacity units of the campaign counters table.
+  StatsWriteCapacity:
+    Type: Number
+    Default: 1
+    Description: Write capacity units of the campaign counters table.
 
 Globals:
   Function:
@@ -179,7 +187,44 @@ Resources:
         - { AttributeName: playerId, KeyType: RANGE }
       TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
 
-  WsFunction:                        # ONE Lambda for every route ($connect / join / pick / sync / $disconnect)
+  StatsTable:                        # one item per campaign and per UTC day: counters, nothing about a player
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "RallyStats${Suffix}"
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: !Ref StatsReadCapacity
+        WriteCapacityUnits: !Ref StatsWriteCapacity
+      AttributeDefinitions:
+        - { AttributeName: campaignId, AttributeType: S }
+        - { AttributeName: day, AttributeType: S }
+      KeySchema:
+        - { AttributeName: campaignId, KeyType: HASH }
+        - { AttributeName: day, KeyType: RANGE }
+
+  # Public GET endpoint: publishes the daily counters of the campaign. Read-only.
+  StatsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "rally-stats${Suffix}"
+      CodeUri: dist/stats/           # built from src/stats/ by `pnpm backend:build`
+      Handler: index.handler
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref StatsTable
+      Policies:
+        - Statement:                   # least privilege: this Lambda only reads the days of a campaign
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !GetAtt StatsTable.Arn
+      FunctionUrlConfig:
+        AuthType: NONE                 # public endpoint (non-sensitive data, read-only)
+        Cors:
+          AllowOrigins: !Ref AllowedOrigins
+          AllowMethods: ["GET"]
+
+  WsFunction:                        # ONE Lambda for every route ($connect / join / pick / sync / seen / $disconnect)
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub "rally-ws${Suffix}"
@@ -192,6 +237,7 @@ Resources:
           NAMES_TABLE: !Ref NamesTable
           PICKS_TABLE: !Ref PicksTable
           STATE_TABLE: !Ref RallyStateTable
+          STATS_TABLE: !Ref StatsTable
           MATCH_PK: "match#fra_aus_2019"
           ALLOWED_ORIGINS: !Join [",", !Ref AllowedOrigins]
           MAX_CONNECTIONS: !Ref MaxConnections
@@ -219,6 +265,10 @@ Resources:
                 - dynamodb:UpdateItem
                 - dynamodb:Query
               Resource: !GetAtt PicksTable.Arn
+            - Effect: Allow          # counters are only ever added to
+              Action:
+                - dynamodb:UpdateItem
+              Resource: !GetAtt StatsTable.Arn
             - Effect: Allow          # sends messages; `prod` is written out, a !Ref would be circular
               Action:
                 - execute-api:ManageConnections
@@ -255,10 +305,13 @@ Resources:
   SyncRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties: { ApiId: !Ref WebSocketApi, RouteKey: "sync", Target: !Sub "integrations/${WsIntegration}" }
+  SeenRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref WebSocketApi, RouteKey: "seen", Target: !Sub "integrations/${WsIntegration}" }
 
   WsStage:
     Type: AWS::ApiGatewayV2::Stage
-    DependsOn: [ConnectRoute, JoinRoute, PickRoute, SyncRoute]   # a route must exist before its settings
+    DependsOn: [ConnectRoute, JoinRoute, PickRoute, SyncRoute, SeenRoute]   # a route must exist before its settings
     Properties:
       ApiId: !Ref WebSocketApi
       StageName: prod
@@ -268,6 +321,7 @@ Resources:
         join: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 20 }
         pick: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 }
         sync: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 100 }
+        seen: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 }
 
   WsInvokePermission:                # allows API Gateway to invoke the Lambda
     Type: AWS::Lambda::Permission
@@ -285,6 +339,9 @@ Outputs:
   StateUrl:
     Description: Public URL of the anchor (used by the web app)
     Value: !GetAtt StateFunctionUrl.FunctionUrl
+  StatsUrl:
+    Description: Public URL of the campaign counters (used by the web app)
+    Value: !GetAtt StatsFunctionUrl.FunctionUrl
   WebSocketUrl:
     Description: WSS URL (used by the web app)
     Value: !Sub "wss://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/${WsStage}"
