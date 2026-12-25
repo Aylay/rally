@@ -131,6 +131,27 @@ async function simulateAnchor(page: Page, start: Position, replies: AnchorReply[
   });
 }
 
+// ---------- Simulated numbers of the campaign ----------
+
+export type Day = { day: string; views: number; players: number; entries: number; correct: number };
+/** `days`: a valid answer. `body`: any other one, as text. */
+export type StatsReply = { days: unknown[] } | { body: string } | "network" | "status-500" | "silent";
+
+/** Gives the number of requests received. */
+export async function simulateStats(page: Page, reply: StatsReply) {
+  const headers = { "access-control-allow-origin": "*" };
+  let requests = 0;
+  await page.route("https://stats.test/", (route) => {
+    requests += 1;
+    if (reply === "silent") return;
+    if (reply === "network") return route.abort();
+    if (reply === "status-500") return route.fulfill({ headers, status: 500, json: { campaignId: "cuppledown-halftime", days: [] } });
+    if ("body" in reply) return route.fulfill({ headers, body: reply.body });
+    return route.fulfill({ headers, json: { campaignId: "cuppledown-halftime", days: reply.days } });
+  });
+  return () => requests;
+}
+
 // ---------- Simulated room ----------
 
 export type Choices = Record<string, string>;
@@ -302,6 +323,7 @@ export class Room {
 
   get joins() { return this.received.filter((m) => m.action === "join"); }
   get picks() { return this.received.filter((m) => m.action === "pick"); }
+  get seens() { return this.received.filter((m) => m.action === "seen"); }
   get syncs() { return this.received.filter((m) => m.action === "sync").length; }
   /** Token of the last `join`. */
   get token() { return String(this.joins.at(-1)?.token); }
@@ -442,6 +464,16 @@ export async function openPage(page: Page, start: Position, options: Options = {
   if (options.storage !== undefined) await prepareStorage(page, options.storage);
   await page.goto("/");
   return room;
+}
+
+/** Opens the page of the campaign, and waits for nothing. Gives the number of requests for the numbers. */
+export async function openCampaign(page: Page, reply: StatsReply) {
+  watchConsole(page);
+  await blockOutsideHosts(page);
+  await stopClock(page, SERVER_NOW);
+  const countRequests = await simulateStats(page, reply);
+  await page.goto("/campaign");
+  return countRequests;
 }
 
 /**

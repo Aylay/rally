@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
-import shareImage from "./share-image.png";
+import { SITE_URL, metadataOf } from "./siteMetadata";
 import { text } from "./texts";
 import "./globals.css";
 
@@ -18,21 +18,9 @@ const body = localFont({
   adjustFontFallback: false,
 });
 
-const SITE_URL = "https://rally.lucas-attali.me";
-const TITLE = text("meta.title"), DESCRIPTION = text("meta.description");
-// Not named opengraph-image.png: Next.js would then use the file without its alternative text.
-const IMAGES = [{
-  url: shareImage.src, type: "image/png", width: shareImage.width, height: shareImage.height, alt: text("meta.imageAlt"),
-}];
-
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: TITLE,
-  description: DESCRIPTION,
-  openGraph: {
-    title: TITLE, description: DESCRIPTION, url: SITE_URL, siteName: text("meta.siteName"), type: "website", locale: "en_AU", images: IMAGES,
-  },
-  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION, images: IMAGES },
+  ...metadataOf({ title: text("meta.title"), description: text("meta.description"), url: SITE_URL }),
 };
 
 export default function RootLayout({

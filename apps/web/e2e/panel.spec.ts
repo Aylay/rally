@@ -351,7 +351,7 @@ test.describe("countdown of the break", () => {
 });
 
 const ANSWERS = ["Q1 leader: Australia", "Top scorer: Ingles", "Bronze medal: France"];
-const BRANDS = ["", "Cuppledown CoffeeFictional brand", ""]; // under the prediction that the sponsor presents
+const BRANDS = ["", "Cuppledown CoffeeFictional brandCampaign results", ""]; // under the prediction that the sponsor presents
 
 /** The three lines: the mark, its name for a screen reader, the text and the points. */
 const expectRecap = (page: Page, marks: ("correct" | "missed" | "none" | "unknown")[]) =>

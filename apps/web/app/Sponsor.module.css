@@ -16,6 +16,7 @@
 .line b { color: var(--sponsor); }
 .line .cup { color: var(--sponsor); width: 18px; height: 18px; }
 .line .tag { margin: 0; }
+.results { padding-block: 2px; color: var(--on-panel); }
 .who { display: flex; align-items: center; gap: 5px; }
 
 @media (min-width: 900px) {
