@@ -28,8 +28,11 @@ export default function Home() {
   const { clock, seq, cycle, paused, loopStartedAt, secondsLeft, breakShare } = useMatchClock();
   const isLoading = clock === "loading"; // neither the loop nor the sequence means anything yet
 
+  // The sponsor: the engine alone decides when it is shown.
+  const presented = isCampaignOn(CAMPAIGN, loopStartedAt) ? PREDICTIONS.find((p) => p.id === CAMPAIGN.predictionId) : undefined;
+
   // THE shared room: identity, presence, picks and scores, a single connection for everything.
-  const room = useRallyRoom({ cycle, seq, clock });
+  const room = useRallyRoom({ cycle, seq, clock, presented: presented ?? null });
   const { me, scores, view, roster } = room;
 
   // The choices on screen: confirmed by the server or not yet.
@@ -63,8 +66,6 @@ export default function Home() {
   const points = isWaiting || (isSpotUnknown && !mine) ? null : mine?.points ?? 0;
   const finalRank = scores.isStale ? null : myRankSince(PREDICTIONS[PREDICTIONS.length - 1], standings, board, isWaiting);
 
-  // The sponsor: the engine alone decides when it is shown.
-  const presented = isCampaignOn(CAMPAIGN, loopStartedAt) ? PREDICTIONS.find((p) => p.id === CAMPAIGN.predictionId) : undefined;
   const isCorrect = presented !== undefined
     && outcomeOf(choices[presented.id] ?? null, winnersOf(presented), arePicksUnknown) === "correct";
   const activation = activationOf(CAMPAIGN, { seq, loopStartedAt, isCorrect });
@@ -86,7 +87,7 @@ export default function Home() {
                       secondsToLock={secondsToLock} lockFraction={lockFraction}
                       breakLeft={paused ? { seconds: secondsLeft, share: breakShare } : null} finalRank={finalRank}
                       activation={activation} presentedId={presented?.id ?? null}
-                      room={{ view, hasOthers: roster.some((name) => name !== me) }} onPick={room.click} />
+                      room={{ view, hasOthers: roster.some((name) => name !== me) }} onPick={room.click} onShown={room.showPanel} />
           <Leaderboard isLoading={isLoading} rows={standings} me={me} titleRef={boardTitleRef} marksOf={(row) => marksOf(row, board)}
                        pickOf={(row) => (active && !paused ? chipOf(row, active, board) : null)}
                        isUpdating={isRejoinSlow || (room.isOpen && scores.isUpdating)} isStale={room.isOpen && scores.isStale}
@@ -96,7 +97,7 @@ export default function Home() {
           <Plays isLoading={isLoading} plays={plays} seq={seq} />
         </div>
       </main>
-      <Footer />
+      <Footer page="game" />
     </>
   );
 }

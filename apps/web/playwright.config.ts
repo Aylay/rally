@@ -27,6 +27,7 @@ export default defineConfig({
     env: {
       NEXT_PUBLIC_RALLY_STATE_URL: "https://anchor.test/state",
       NEXT_PUBLIC_RALLY_WS_URL: "wss://room.test",
+      NEXT_PUBLIC_RALLY_STATS_URL: "https://stats.test/",
     },
   },
 });

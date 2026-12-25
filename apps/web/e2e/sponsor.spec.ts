@@ -13,6 +13,7 @@ const at = (sequence: number, loop = 1) => ({ loop, sequence });
 const TICK_MS = 1500;
 const H1 = "pred_h1_topscorer";
 const BRAND = "Cuppledown Coffee", FICTIONAL = "Fictional brand";
+const RESULTS = "Campaign results"; // the link at the end of the line of the break
 const SENTENCES = { presented: `Presented by ${BRAND}`, win: `${BRAND}: great pick!` };
 
 /**
@@ -32,8 +33,8 @@ async function expectBand(page: Page, sequence: number, activation: keyof typeof
   await expectLabelled(page, activation ? 1 : 0);
 }
 
-/** The brand is written `count` times on the page, each time next to its label. */
-async function expectLabelled(page: Page, count: number) {
+/** The brand is written `count` times on the page, each time next to its label. `links`: those of its zone, never on the brand. */
+async function expectLabelled(page: Page, count: number, links: string[] = []) {
   const zones = page.locator("[data-sponsor]");
   await expect(zones).toHaveCount(count);
   for (const zone of await zones.all()) {
@@ -44,7 +45,7 @@ async function expectLabelled(page: Page, count: number) {
   expect(shown.split(BRAND)).toHaveLength(count + 1);
   expect(shown.split(FICTIONAL)).toHaveLength(count + 1);
   await expect(page.locator("a").filter({ hasText: BRAND })).toHaveCount(0);
-  await expect(page.locator("a [data-sponsor], [data-sponsor] a")).toHaveCount(0);
+  await expect(page.locator("a [data-sponsor], [data-sponsor] a")).toHaveText(links);
   await expect(page.locator("[role=status], [role=alert], [aria-live]").filter({ hasText: new RegExp(`${BRAND}|${FICTIONAL}`) })).toHaveCount(0);
   await expect(page.locator(":is([role=status], [role=alert], [aria-live]) [data-sponsor]")).toHaveCount(0);
 }
@@ -136,10 +137,11 @@ async function expectBreak(page: Page) {
   await expect(recapLines(page)).toHaveCount(3);
   await expect(band(page)).toHaveCount(0);
   const line = recapLines(page).nth(1).locator("> [data-sponsor=recap]:last-child");
-  await expect(line).toHaveText(`${BRAND}${FICTIONAL}`);
+  await expect(line).toHaveText(`${BRAND}${FICTIONAL}${RESULTS}`);
+  await expect(line.locator("> a:last-child")).toHaveAttribute("href", "/campaign");
   await expect(line.locator("b")).toHaveText(BRAND);
   await expect(line.locator("svg[aria-hidden=true]")).toBeVisible();
-  await expectLabelled(page, 1);
+  await expectLabelled(page, 1, [RESULTS]);
   const [answer, brand] = [(await recapLines(page).nth(1).getByText("Top scorer: Ingles").boundingBox())!, (await line.boundingBox())!];
   expect(brand.y).toBeGreaterThanOrEqual(answer.y + answer.height);
 }
@@ -187,12 +189,12 @@ const flawsOf = (page: Page) => panel(page).evaluate((zone, leastRoom) => {
   const outer = boxOf(zone), inner = boxOf(sponsor);
   if (sponsor.scrollWidth > sponsor.clientWidth) flaws.push("the zone is cut");
   if (inner.bottom > outer.bottom || inner.bottom > innerHeight && innerWidth < 900) flaws.push("the zone leaves the panel");
-  for (const e of [...sponsor.querySelectorAll("svg"), ...sponsor.querySelectorAll("span")]) {
+  for (const e of [...sponsor.querySelectorAll("svg"), ...sponsor.querySelectorAll("span, a")]) {
     for (const rect of e instanceof SVGElement ? [boxOf(e)] : linesOf(e)) {
       if (rect.left < inner.left || rect.right > inner.right + .1 || rect.top < inner.top - 1 || rect.bottom > inner.bottom + 1) flaws.push(`"${e.textContent}" leaves its zone`);
     }
   }
-  const [words, label] = [...sponsor.children].slice(-2);
+  const [words, label] = [...sponsor.children].filter((e) => !e.matches("svg, a"));
   const right = Math.max(...linesOf(words).map((rect) => rect.right)), isBeside = boxOf(label).top < boxOf(words).bottom;
   if (isBeside && linesOf(label)[0].left - right < leastRoom) flaws.push(`${(linesOf(label)[0].left - right).toFixed(1)} px before the label`);
   if (new Set(linesOf(label).map((rect) => Math.round(rect.top))).size !== 1) flaws.push("the label is on several lines");

@@ -7,6 +7,7 @@ import {
   untilArmed,
 } from "./app";
 import { BOARD_STATES } from "./boardStates";
+import { CAMPAIGN_STATES } from "./campaignStates";
 import { LONG_NAME_STATES } from "./noticeStates";
 import { PANEL_STATES, openResult } from "./panelStates";
 import { SPONSOR_STATES } from "./sponsorStates";
@@ -173,6 +174,11 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
 for (const colorScheme of ["light", "dark"] as const) {
   test.describe(`900 px, ${colorScheme}`, () => {
     test.use({ viewport: { width: 900, height: 844 }, colorScheme });
+    test("campaign-widest", async ({ page }) => {
+      await CAMPAIGN_STATES["campaign-widest"](page);
+      await expectFontsLoaded(page);
+      await page.screenshot({ path: path.join(OUTPUT, `campaign-widest-900-${colorScheme}.png`), animations: "disabled", fullPage: true });
+    });
     for (const [state, open] of Object.entries(LONG_NAME_STATES)) {
       test(`long name, ${state}`, async ({ page }) => {
         await open(page);
@@ -207,6 +213,20 @@ for (const viewport of SIZES) {
           await page.screenshot({ path: path.join(OUTPUT, `${state}-${viewport.width}-${colorScheme}.png`), animations: "disabled" });
         });
       }
+      // The whole page of the campaign: nothing is fixed there.
+      for (const [state, open] of Object.entries(CAMPAIGN_STATES)) {
+        test(state, async ({ page }) => {
+          await open(page);
+          await expectFontsLoaded(page);
+          await page.screenshot({ path: path.join(OUTPUT, `${state}-${viewport.width}-${colorScheme}.png`), animations: "disabled", fullPage: true });
+        });
+      }
+      test("footer", async ({ page }) => {
+        await openSynced(page, { loop: 1, sequence: 18 });
+        await expectFontsLoaded(page);
+        await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+        await page.screenshot({ path: path.join(OUTPUT, `footer-${viewport.width}-${colorScheme}.png`), animations: "disabled" });
+      });
       // The whole page. On a phone, without the prediction: it is fixed, and would hide some rows.
       for (const [state, open] of Object.entries(BOARD_STATES)) {
         test(`leaderboard, ${state}`, async ({ page }) => {

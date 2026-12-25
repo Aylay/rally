@@ -25,6 +25,8 @@
   /* The sponsor only: never an answer, a team or an error. The same in both themes. */
   --sponsor: #d9b8f5;
   --on-sponsor: #2e1140;
+  /* Its large numbers only. */
+  --plum: #6b2c91;
 
   --error: #b3261e;
   --error-on-panel: #ffb4a8;
@@ -76,6 +78,8 @@
     --bar: #40564c;
     --ink-edge: #83968d;
 
+    --plum: #d9b8f5;
+
     --error: #ffb4a8;
   }
 }
@@ -112,10 +116,10 @@ main { flex: 1; display: flex; flex-direction: column; }
 .below { flex: 1; display: grid; }
 .prediction { position: relative; }
 
-/* One column. The prediction is fixed at the bottom, and the page keeps enough room to scroll past it. */
+/* One column. The prediction is fixed at the bottom, and a page that has one keeps enough room to scroll past it. */
 @media (max-width: 899px) {
-  html { scroll-padding-bottom: 320px; }
-  body { padding-bottom: 320px; }
+  html:has(.prediction) { scroll-padding-bottom: 320px; }
+  body:has(.prediction) { padding-bottom: 320px; }
   .below { grid-template-rows: auto 1fr; }
   .prediction { position: fixed; inset: auto 0 0; z-index: 1; transition: transform var(--settle) var(--ease); }
   /* It steps aside while it would hide the nickname field. */

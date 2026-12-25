@@ -100,6 +100,7 @@ for (const [file, type, size] of [
 }
 
 test("every text is used by the interface", () => {
-  const code = readdirSync(APP).filter((file) => /\.tsx?$/.test(file)).map((file) => readFileSync(path.join(APP, file), "utf8")).join("\n");
+  const files = readdirSync(APP, { recursive: true, encoding: "utf8" });
+  const code = files.filter((file) => /\.tsx?$/.test(file)).map((file) => readFileSync(path.join(APP, file), "utf8")).join("\n");
   expect(Object.keys(TEXTS).filter((id) => !code.includes(`"${id}"`))).toEqual([]);
 });

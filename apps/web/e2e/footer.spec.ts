@@ -1,4 +1,4 @@
-// The line at the bottom of the page: who built Rally, and how it works.
+// The bottom of the page: the other page of Rally, then who built it and how it works.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   checkConsoleAfterEachTest, expectFontsLoaded, joinButton, lastResult, loadingMain, localClock, openLocal, openPage, openSynced, option, panel,
@@ -10,8 +10,9 @@ checkConsoleAfterEachTest();
 
 const START = { loop: 1, sequence: 5 };
 const LINKS = [
-  ["Lucas Attali", "https://lucas-attali.me/en"],
-  ["How it works", "https://lucas-attali.me/en/projets/rally/write-up"],
+  ["Campaign results", "/campaign"],
+  ["Lucas Attali (on lucas-attali.me)", "https://lucas-attali.me/en"],
+  ["How it works (on lucas-attali.me)", "https://lucas-attali.me/en/projets/rally/write-up"],
 ] as const;
 
 const footer = (page: Page) => page.getByRole("contentinfo");
@@ -36,11 +37,18 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
 };
 
 for (const [state, open] of Object.entries(STATES)) {
-  test(`${state}: the two links, their names and their addresses`, async ({ page }) => {
+  test(`${state}: the three links, their names and their addresses`, async ({ page }) => {
     await open(page);
     await expect(page.locator("body > main + footer")).toHaveCount(1);
-    await expect(footer(page)).toHaveText("Built by Lucas Attali · How it works", { useInnerText: true });
-    await expect(footer(page).locator("[aria-hidden=true]")).toHaveText("·");
+    await expect(footer(page).locator("> *")).toHaveText(["Campaign results",
+      "Built by Lucas Attali (on lucas-attali.me) · How it works (on lucas-attali.me)"]);
+    await expect(footer(page).locator("span[aria-hidden=true]")).toHaveText("·");
+    await expect(footer(page).locator("p > a > svg[aria-hidden=true]")).toHaveCount(2);
+    await expect(footer(page).locator("svg")).toHaveCount(2);
+    // What only a screen reader reads.
+    for (const hidden of await footer(page).getByText("(on lucas-attali.me)", { exact: true }).all()) {
+      expect((await hidden.boundingBox())!.width).toBe(1);
+    }
     await expect(page.getByRole("link")).toHaveCount(LINKS.length);
     for (const [name, address] of LINKS) {
       await expect(link(page, name)).toBeVisible();
@@ -51,7 +59,7 @@ for (const [state, open] of Object.entries(STATES)) {
 }
 
 for (const width of [360, 390, 899, 900, 1024, 1200, 1440]) {
-  test(`${width} px, at the bottom of the page: one line, and nothing over it`, async ({ page }) => {
+  test(`${width} px, at the bottom of the page: ${width < 900 ? "two lines" : "one line"}, and nothing over it`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     // The question with three answers, and the last result above it: the highest panel.
     await PANEL_STATES["last-result-miss"](page);
@@ -62,16 +70,22 @@ for (const width of [360, 390, 899, 900, 1024, 1200, 1440]) {
 
     const zone = await boxOf(footer(page)), links = await Promise.all(LINKS.map(([name]) => boxOf(link(page, name))));
     expect([zone.x, zone.width]).toEqual([0, width]);
-    expect(zone.height).toBeLessThan(48);
-    expect(links[0].y).toBe(links[1].y);
+    expect(zone.height).toBeLessThan(width < 900 ? 96 : 48);
+    expect(links[1].y).toBe(links[2].y);
+    if (width < 900) expect(links[0].bottom).toBeLessThanOrEqual(links[1].y);
+    else expect(links[0].y).toBe(links[1].y);
     for (const { height } of links) expect(height).toBeGreaterThanOrEqual(24);
 
     // The text itself: it starts under the title, and stays on the screen.
     const text = await footer(page).evaluate((e) => {
-      const range = document.createRange();
-      range.selectNodeContents(e);
-      const { left, right } = range.getBoundingClientRect();
-      return { left, right };
+      const rects: DOMRect[] = [], texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+      while (texts.nextNode()) {
+        if (texts.currentNode.parentElement!.closest(".sr")) continue; // read, not shown
+        const range = document.createRange();
+        range.selectNodeContents(texts.currentNode);
+        rects.push(range.getBoundingClientRect());
+      }
+      return { left: Math.min(...rects.map((rect) => rect.left)), right: Math.max(...rects.map((rect) => rect.right)) };
     });
     expect(text.left).toBeCloseTo((await boxOf(page.getByRole("heading", { level: 1 }))).x, 0);
     expect(text.right).toBeLessThanOrEqual(width);
@@ -83,7 +97,7 @@ for (const width of [360, 390, 899, 900, 1024, 1200, 1440]) {
 }
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
-  test(`keyboard, ${viewport.width} px: after the button to join, Tab reaches the two links, in full view`, async ({ page }) => {
+  test(`keyboard, ${viewport.width} px: after the button to join, Tab reaches the three links, in full view`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await openSynced(page, { loop: 1, sequence: 18 });
     await joinButton(page).focus();
