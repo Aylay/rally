@@ -4,7 +4,7 @@ import { PREDICTIONS } from "@rally/engine";
 import { expect, test, type Page } from "@playwright/test";
 import { createSeen } from "../app/seen";
 import {
-  MAX_RANDOM, checkConsoleAfterEachTest, expectJoined, expectRetryAfter, joinAsLee, nameField, notice, openLocal, openPage, openSynced,
+  MAX_RANDOM, checkConsoleAfterEachTest, expectCanJoin, expectJoined, expectRetryAfter, joinAsLee, nameField, notice, openLocal, openPage, openSynced,
   panel, setTabHidden, sharedLoop, untilArmed, type Room,
 } from "./app";
 import { LEE } from "./panelStates";
@@ -220,13 +220,13 @@ for (const [who, storage] of [["a known player", LEE], ["a visitor", undefined]]
   test(`${who}: once, even after a cut and the return`, async ({ page }) => {
     const room = await openPage(page, at(17), { storage });
     await expect(sharedLoop(page, 1)).toBeVisible();
-    if (storage) await expectJoined(page);
+    await (storage ? expectJoined(page) : expectCanJoin(page));
     await room.handled();
     await page.clock.runFor(SENT_MS);
     await expectSeen(room, [seen()]);
     await room.cutConnection();
     await expectRetryAfter(page, "socket", 2_000);
-    if (storage) await expectJoined(page);
+    await (storage ? expectJoined(page) : expectCanJoin(page));
     await room.handled();
     await page.clock.runFor(4_000);
     await expectSeen(room, [seen()]);
@@ -240,6 +240,7 @@ test("a cut before the message: the second starts again on the next connection",
   await app.run(2_000);
   await app.room.cutConnection();
   await expectRetryAfter(page, "socket", 2_000);
+  await expectCanJoin(page);
   await app.room.handled();
   await app.run(2_499);
   await expectSeen(app.room, []);
