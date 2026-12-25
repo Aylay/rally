@@ -1,4 +1,4 @@
-// Checks dist/ws/, produced by `pnpm backend:build`.
+// Checks dist/ws/ and dist/stats/, produced by `pnpm backend:build`.
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -59,6 +59,7 @@ const runWithoutSdk = importWithoutSdk
     console.log = ((log) => (line) => line.includes('"route"') || log(line))(console.log); // the refusal
     print(await event("pick", { body: JSON.stringify({ action: "pick", predictionId: "p", choice: "c", cycleIndex: 1 }) }));
     print(await event("sync", { body: JSON.stringify({ action: "sync" }) }));
+    print(await event("seen", { body: JSON.stringify({ action: "seen", cycleIndex: 1 }) })); // another loop
     print(await event("$disconnect"));
   `);
 
@@ -77,7 +78,7 @@ describe("WebSocket bundle", () => {
     const output = execFileSync(process.execPath, ["--input-type=module", "-e", runWithoutSdk, bundle.href], {
       encoding: "utf8",
       env: {
-        CONNECTIONS_TABLE: "C", NAMES_TABLE: "N", PICKS_TABLE: "P", STATE_TABLE: "S", MATCH_PK: "match#x",
+        CONNECTIONS_TABLE: "C", NAMES_TABLE: "N", PICKS_TABLE: "P", STATE_TABLE: "S", STATS_TABLE: "T", MATCH_PK: "match#x",
         ALLOWED_ORIGINS: "https://a.test,https://b.test", MAX_CONNECTIONS: "1",
       },
     });
@@ -104,6 +105,8 @@ describe("WebSocket bundle", () => {
       ["ScanCommand", "C"],
       ["PostToConnectionCommand", "c1", "standings"],
       { statusCode: 200 },
+      ["GetItemCommand", "C"],
+      { statusCode: 200 },
       ["DeleteItemCommand", "C"],
       { statusCode: 200 },
     ]);
@@ -116,5 +119,40 @@ describe("WebSocket bundle", () => {
     const paths = Object.values(metafile.inputs).flatMap((input) => input.imports.map((i) => i.path));
     expect(paths).toContain("@aws-sdk/client-dynamodb");
     expect(paths.filter((path) => !/^(@aws-sdk\/|node:)/.test(path))).toEqual([]);
+  });
+});
+
+describe("stats bundle", () => {
+  const stats = new URL("../dist/stats/", import.meta.url);
+  const run = (script, env = {}) =>
+    execFileSync(process.execPath, ["--input-type=module", "-e", script, new URL("index.mjs", stats).href], { encoding: "utf8", env });
+
+  test("is a single module, with its package.json", () => {
+    expect(readdirSync(stats).sort()).toEqual(["index.mjs", "package.json"]);
+    expect(JSON.parse(readFileSync(new URL("package.json", stats), "utf8")).type).toBe("module");
+  });
+
+  test("can be imported and exposes the handler", () => {
+    expect(JSON.parse(run(importWithoutSdk))).toEqual({ handler: "function", others: [] });
+  });
+
+  test("reads the campaign of the engine from its table", () => {
+    const script = importWithoutSdk
+      .replace('" {}"', '" extends globalThis.Fake {}"')
+      .replace(/const \{ handler[\s\S]*$/, `
+        globalThis.Fake = class {
+          constructor(input) { this.input = input; }
+          async send({ constructor, input }) {
+            console.log(JSON.stringify([constructor.name, input.TableName, input.ExpressionAttributeValues]));
+            return {};
+          }
+        };
+        const { handler } = await import(bundle);
+        console.log((await handler({})).body);
+      `);
+    expect(run(script, { TABLE_NAME: "T" }).trim().split("\n").map((line) => JSON.parse(line))).toEqual([
+      ["QueryCommand", "T", { ":campaignId": { S: "cuppledown-halftime" } }],
+      { campaignId: "cuppledown-halftime", days: [] },
+    ]);
   });
 });

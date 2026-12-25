@@ -6,8 +6,10 @@ const names = ({ resources: r }) => ({
   connectionsTable: r.ConnectionsTable.Properties.TableName,
   namesTable: r.NamesTable.Properties.TableName,
   picksTable: r.PicksTable.Properties.TableName,
+  statsTable: r.StatsTable.Properties.TableName,
   stateFunction: r.StateFunction.Properties.FunctionName,
   rollFunction: r.RollFunction.Properties.FunctionName,
+  statsFunction: r.StatsFunction.Properties.FunctionName,
   wsFunction: r.WsFunction.Properties.FunctionName,
   wsApi: r.WebSocketApi.Properties.Name,
   rule: r.RollFunction.Properties.Events.Guardian.Properties.Name,
@@ -22,8 +24,10 @@ describe("names", () => {
       connectionsTable: "RallyConnections",
       namesTable: "RallyNames",
       picksTable: "RallyPicks",
+      statsTable: "RallyStats",
       stateFunction: "rally-state",
       rollFunction: "rally-roll",
+      statsFunction: "rally-stats",
       wsFunction: "rally-ws",
       wsApi: "rally-ws",
       rule: "rally-guardian",
@@ -36,8 +40,10 @@ describe("names", () => {
       connectionsTable: "RallyConnections-preview",
       namesTable: "RallyNames-preview",
       picksTable: "RallyPicks-preview",
+      statsTable: "RallyStats-preview",
       stateFunction: "rally-state-preview",
       rollFunction: "rally-roll-preview",
+      statsFunction: "rally-stats-preview",
       wsFunction: "rally-ws-preview",
       wsApi: "rally-ws-preview",
       rule: "rally-guardian-preview",
@@ -78,6 +84,8 @@ describe("resources that must not be recreated", () => {
       ConnectionsTable: "AWS::DynamoDB::Table",
       NamesTable: "AWS::DynamoDB::Table",
       PicksTable: "AWS::DynamoDB::Table",
+      StatsTable: "AWS::DynamoDB::Table",
+      StatsFunction: "AWS::Serverless::Function",
       WsFunction: "AWS::Serverless::Function",
       WebSocketApi: "AWS::ApiGatewayV2::Api",
       WsIntegration: "AWS::ApiGatewayV2::Integration",
@@ -86,6 +94,7 @@ describe("resources that must not be recreated", () => {
       JoinRoute: "AWS::ApiGatewayV2::Route",
       PickRoute: "AWS::ApiGatewayV2::Route",
       SyncRoute: "AWS::ApiGatewayV2::Route",
+      SeenRoute: "AWS::ApiGatewayV2::Route",
       WsStage: "AWS::ApiGatewayV2::Stage",
       WsInvokePermission: "AWS::Lambda::Permission",
     });
@@ -112,9 +121,21 @@ test("PicksTable has an item per loop and per player", () => {
   ]);
 });
 
+test("StatsTable has an item per campaign and per day, which never expires", () => {
+  const { KeySchema, AttributeDefinitions, TimeToLiveSpecification } = template.Resources.StatsTable.Properties;
+  expect(KeySchema).toEqual([
+    { AttributeName: "campaignId", KeyType: "HASH" }, { AttributeName: "day", KeyType: "RANGE" },
+  ]);
+  expect(AttributeDefinitions).toEqual([
+    { AttributeName: "campaignId", AttributeType: "S" }, { AttributeName: "day", AttributeType: "S" },
+  ]);
+  expect(TimeToLiveSpecification).toBeUndefined();
+});
+
 test.each([
   { id: "ConnectRoute", key: "$connect" }, { id: "DisconnectRoute", key: "$disconnect" },
   { id: "JoinRoute", key: "join" }, { id: "PickRoute", key: "pick" }, { id: "SyncRoute", key: "sync" },
+  { id: "SeenRoute", key: "seen" },
 ])("$id sends $key to the WebSocket function", ({ id, key }) => {
   expect(template.Resources[id].Properties).toEqual({
     ApiId: { Ref: "WebSocketApi" }, RouteKey: key, Target: { "Fn::Sub": "integrations/${WsIntegration}" },
@@ -137,16 +158,16 @@ describe("capacity", () => {
     expect(units.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(25);
   });
 
-  const capacities = ({ resources }) => ["RallyStateTable", "ConnectionsTable", "NamesTable", "PicksTable"].map((id) => {
+  const capacities = ({ resources }) => ["RallyStateTable", "ConnectionsTable", "NamesTable", "PicksTable", "StatsTable"].map((id) => {
     const { ReadCapacityUnits, WriteCapacityUnits } = resources[id].Properties.ProvisionedThroughput;
     return [ReadCapacityUnits, WriteCapacityUnits];
   });
 
   test("is shared between the tables as planned", () => {
-    expect(capacities(production)).toEqual([[1, 1], [5, 3], [1, 3], [10, 4]]);
-    expect(capacities(preview)).toEqual([[1, 1], [2, 1], [1, 1], [2, 2]]);
+    expect(capacities(production)).toEqual([[1, 1], [5, 3], [1, 3], [10, 4], [1, 1]]);
+    expect(capacities(preview)).toEqual([[1, 1], [2, 1], [1, 1], [2, 2], [1, 1]]);
     const total = [...capacities(production), ...capacities(preview)].reduce(([r, w], [read, write]) => [r + read, w + write]);
-    expect(total).toEqual([23, 16]);
+    expect(total).toEqual([25, 18]);
   });
 });
 
@@ -158,7 +179,7 @@ describe("WebSocket limits", () => {
 
   test("the routes are throttled, once they exist", () => {
     const { DependsOn, Properties } = template.Resources.WsStage;
-    expect(DependsOn).toEqual(["ConnectRoute", "JoinRoute", "PickRoute", "SyncRoute"]);
+    expect(DependsOn).toEqual(["ConnectRoute", "JoinRoute", "PickRoute", "SyncRoute", "SeenRoute"]);
     expect(Properties).toEqual({
       ApiId: { Ref: "WebSocketApi" },
       StageName: "prod",
@@ -168,6 +189,7 @@ describe("WebSocket limits", () => {
         join: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 20 },
         pick: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 },
         sync: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 100 },
+        seen: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 },
       },
     });
   });
@@ -216,6 +238,20 @@ describe("functions", () => {
     ]);
   });
 
+  test("StatsFunction is public, and only reads the counters", () => {
+    expect(statements(production, "StatsFunction")).toEqual([
+      [{ Effect: "Allow", Action: ["dynamodb:Query"], Resource: { "Fn::GetAtt": "StatsTable.Arn" } }],
+    ]);
+    const { CodeUri, Handler, Environment, FunctionUrlConfig } = template.Resources.StatsFunction.Properties;
+    expect({ CodeUri, Handler, Environment, FunctionUrlConfig }).toEqual({
+      CodeUri: "dist/stats/",
+      Handler: "index.handler",
+      Environment: { Variables: { TABLE_NAME: { Ref: "StatsTable" } } },
+      FunctionUrlConfig: { AuthType: "NONE", Cors: { AllowOrigins: { Ref: "AllowedOrigins" }, AllowMethods: ["GET"] } },
+    });
+    expect(template.Outputs.StatsUrl.Value).toEqual({ "Fn::GetAtt": "StatsFunctionUrl.FunctionUrl" });
+  });
+
   test("all run on nodejs24.x", () => {
     const functions = Object.entries(template.Resources).filter(([, { Type }]) => /Function$/.test(Type));
     expect(functions.length).toBeGreaterThan(0);
@@ -234,6 +270,7 @@ describe("functions", () => {
       ),
       allow(["dynamodb:UpdateItem"], { "Fn::GetAtt": "NamesTable.Arn" }),
       allow(["dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Query"], { "Fn::GetAtt": "PicksTable.Arn" }),
+      allow(["dynamodb:UpdateItem"], { "Fn::GetAtt": "StatsTable.Arn" }),
       allow(["execute-api:ManageConnections"], {
         "Fn::Sub": "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/prod/POST/@connections/*",
       }),
@@ -248,6 +285,7 @@ describe("functions", () => {
       NAMES_TABLE: { Ref: "NamesTable" },
       PICKS_TABLE: { Ref: "PicksTable" },
       STATE_TABLE: { Ref: "RallyStateTable" },
+      STATS_TABLE: { Ref: "StatsTable" },
       MATCH_PK: "match#fra_aus_2019",
       ALLOWED_ORIGINS: { "Fn::Join": [",", { Ref: "AllowedOrigins" }] },
       MAX_CONNECTIONS: { Ref: "MaxConnections" },
