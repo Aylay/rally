@@ -19,12 +19,14 @@ export interface ScorablePrediction {
 export interface Standing { rank: number; id: string; name: string; isBot: boolean; points: number; }
 
 // The match: the whole event stream, or the feed messages known so far. One or the other.
-export type MatchSource = { events: GameEvent[] } | { messages: FeedMessage[]; tickMs: number };
+export type MatchSource =
+  | { events: GameEvent[]; messages?: never; tickMs?: never }
+  | { messages: FeedMessage[]; tickMs: number; events?: never };
 
 // What a prediction needs from the match: its correct answers and the tally the bots pick on.
 // null: not known yet.
 function outcomeOf(p: ScorablePrediction, source: MatchSource) {
-  if ("events" in source) {
+  if (source.events) {
     return {
       // resolve() returns an array: every tied option wins.
       winners: resolve(p, deriveState(source.events, p.resolveAtSequence)),
