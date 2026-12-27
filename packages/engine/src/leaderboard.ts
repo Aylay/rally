@@ -1,10 +1,11 @@
 // leaderboard.ts — the shared leaderboard, DERIVED. Inputs: the loop, the human picks
-// (relayed by the WebSocket) and the fixed event stream. The bots' picks and the correct
-// answers are derived. Same inputs → same leaderboard on EVERY client.
-import type { GameEvent, MatchState } from "./events";
+// (relayed by the WebSocket) and the match, as events or as feed messages. The bots' picks
+// and the correct answers are derived. Same inputs → same leaderboard on EVERY client.
+import type { GameEvent } from "./events";
 import { deriveState } from "./engine";
-import { resolve } from "./predictions";
+import { resolve, tallyOf } from "./predictions";
 import { BOTS, botPick } from "./bots";
+import { resultOf, tallyAtLock, type FeedMessage } from "./feed";
 
 // The minimum the leaderboard needs (match.ts adds the opening sequence).
 export interface ScorablePrediction {
@@ -17,8 +18,26 @@ export interface ScorablePrediction {
 
 export interface Standing { rank: number; id: string; name: string; isBot: boolean; points: number; }
 
-const tallyOf = (s: MatchState, on: "team" | "player") =>
-  on === "player" ? s.pointsByPlayer : s.scoreByTeam;
+// The match: the whole event stream, or the feed messages known so far. One or the other.
+export type MatchSource =
+  | { events: GameEvent[]; messages?: never; tickMs?: never }
+  | { messages: FeedMessage[]; tickMs: number; events?: never };
+
+// What a prediction needs from the match: its correct answers and the tally the bots pick on.
+// null: not known yet.
+function outcomeOf(p: ScorablePrediction, source: MatchSource) {
+  if (source.events) {
+    return {
+      // resolve() returns an array: every tied option wins.
+      winners: resolve(p, deriveState(source.events, p.resolveAtSequence)),
+      tally: tallyOf(deriveState(source.events, p.lockAtSequence), p.resolveOn),
+    };
+  }
+  return {
+    winners: resultOf(p, source.messages)?.winners ?? null,
+    tally: tallyAtLock(p, source.messages, source.tickMs),
+  };
+}
 
 // Sorts and ranks the rows in place. The rows must belong to the caller.
 function rankRows(rows: Standing[]): Standing[] {
@@ -38,18 +57,19 @@ function rankRows(rows: Standing[]): Standing[] {
  * - Only resolved predictions count (seq >= resolveAtSequence).
  * - Humans: pick read from `humanPicks`. Bots: pick DERIVED (botPick).
  * - Correct answer: `resolve` on the snapshot at resolution time (never stored).
+ * - From feed messages: a provisional result counts at once, an unknown one gives no points.
+ *   If only the tally at the lock is unknown, the bots get no points and the players do.
  * - Ties: same rank (standard competition ranking, 1224). Tied rows are ordered by nickname,
  *   compared by CODE UNITS (not localeCompare) → deterministic, identical everywhere.
  */
 export function computeStandings(opts: {
   cycleIndex: number;
   seq: number;
-  events: GameEvent[];
   predictions: ScorablePrediction[];
   humanPicks: Record<string, Record<string, string>>; // nickname → { predictionId → choice }
   pointsPerHit?: number;
-}): Standing[] {
-  const { cycleIndex, seq, events, predictions, humanPicks, pointsPerHit = 10 } = opts;
+} & MatchSource): Standing[] {
+  const { cycleIndex, seq, predictions, humanPicks, pointsPerHit = 10 } = opts;
 
   const humans = Object.keys(humanPicks);
   const points: Record<string, number> = {};
@@ -58,16 +78,16 @@ export function computeStandings(opts: {
 
   for (const p of predictions) {
     if (seq < p.resolveAtSequence) continue; // not resolved yet → no points
-    // resolve() returns an array: every tied option wins.
-    const winners = resolve(p, deriveState(events, p.resolveAtSequence));
-    const tallyAtLock = tallyOf(deriveState(events, p.lockAtSequence), p.resolveOn);
+    const { winners, tally } = outcomeOf(p, opts);
+    if (!winners) continue; // result not known yet → no points
 
     for (const h of humans) {
       const pick = humanPicks[h]?.[p.id];
       if (pick != null && winners.includes(pick)) points[h] += pointsPerHit;
     }
+    if (!tally) continue; // the bots have nothing to pick on → no points for them
     for (const b of BOTS) {
-      if (winners.includes(botPick(cycleIndex, p.id, b, p.options, tallyAtLock))) points[b.id] += pointsPerHit;
+      if (winners.includes(botPick(cycleIndex, p.id, b, p.options, tally))) points[b.id] += pointsPerHit;
     }
   }
 
