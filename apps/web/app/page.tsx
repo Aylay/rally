@@ -17,7 +17,9 @@ import { boardOf, chipOf, isMine, marksOf, myRankSince } from "./board";
 import { outcomeOf, winnersOf } from "./outcome";
 import { choiceOf, isRosterLive } from "./pickText";
 import { SLOW_MS } from "./scores";
-import { CAMPAIGN, SEED_EVENTS, PREDICTIONS, activationOf, deriveState, isCampaignOn, lifecycle, sequenceStartOf } from "@rally/engine";
+import {
+  CAMPAIGN, END_OF_Q2, PREDICTIONS, SEED_EVENTS, START_OF_Q3, activationOf, deriveState, halfTimeLeftOf, isCampaignOn, lifecycle, sequenceStartOf,
+} from "@rally/engine";
 import type { Phase } from "@rally/engine";
 
 // Points by event type — DISPLAY only (the +2/+3 of the scoring plays). The score itself
@@ -25,8 +27,11 @@ import type { Phase } from "@rally/engine";
 const PTS: Record<string, number> = { shot_2pts: 2, shot_3pts: 3, free_throw: 1 };
 
 export default function Home() {
-  const { clock, timing, seq, cycle, paused, loopStartedAt, secondsLeft, breakShare } = useMatchClock();
+  const { clock, timing, seq, atMs, cycle, paused, loopStartedAt, secondsLeft, breakShare } = useMatchClock();
   const isLoading = clock === "loading"; // neither the loop nor the sequence means anything yet
+
+  const hasHalfTime = (timing.halfTimeMs ?? 0) > 0;
+  const secondsUntil = (sequence: number) => Math.max(0, Math.ceil((sequenceStartOf(timing, sequence) - atMs) / 1000));
 
   // The sponsor: the engine alone decides when it is shown.
   const presented = isCampaignOn(CAMPAIGN, loopStartedAt) ? PREDICTIONS.find((p) => p.id === CAMPAIGN.predictionId) : undefined;
@@ -49,8 +54,9 @@ export default function Home() {
   const lastResolved = [...PREDICTIONS].reverse().find((p) => lifecycle(p, seq) === "resolved");
   const active = inFlight ?? lastResolved ?? null;
   const phase: Phase = active ? lifecycle(active, seq) : "hidden";
-  const secondsToLock = active ? Math.max(0, Math.ceil((sequenceStartOf(timing, active.lockAtSequence) - sequenceStartOf(timing, seq)) / 1000)) : 0;
-  const lockFraction = active ? Math.max(0, Math.min(1, (active.lockAtSequence - seq) / (active.lockAtSequence - active.openAtSequence))) : 0;
+  const secondsToLock = active ? secondsUntil(active.lockAtSequence) : 0;
+  const lockAt = active ? sequenceStartOf(timing, active.lockAtSequence) : 0, openAt = active ? sequenceStartOf(timing, active.openAtSequence) : 0;
+  const lockFraction = active ? Math.max(0, Math.min(1, (lockAt - atMs) / (lockAt - openAt))) : 0;
 
   // Leaderboard OF THE LOOP: the rows of the server as soon as a player has answered. My points are those of my row.
   const { isSpotUnknown, arePicksUnknown } = room;
@@ -66,9 +72,16 @@ export default function Home() {
   const points = isWaiting || (isSpotUnknown && !mine) ? null : mine?.points ?? 0;
   const finalRank = scores.isStale ? null : myRankSince(PREDICTIONS[PREDICTIONS.length - 1], standings, board, isWaiting);
 
+  // The first part of the half-time shows the result of `active`. The next prediction opens before the match resumes.
+  const halfTimeSeconds = Math.ceil((sequenceStartOf(timing, START_OF_Q3) - sequenceStartOf(timing, END_OF_Q2)) / 1000);
+  const halfTime = active && hasHalfTime && seq === END_OF_Q2 ? {
+    seconds: secondsUntil(START_OF_Q3), share: secondsUntil(START_OF_Q3) / halfTimeSeconds,
+    rank: scores.isStale ? null : myRankSince(active, standings, board, isWaiting),
+  } : null;
+
   const isCorrect = presented !== undefined
     && outcomeOf(choices[presented.id] ?? null, winnersOf(presented), arePicksUnknown) === "correct";
-  const activation = activationOf(CAMPAIGN, { seq, loopStartedAt, isCorrect });
+  const activation = activationOf(CAMPAIGN, { seq, loopStartedAt, isCorrect, hasHalfTime });
 
   return (
     <>
@@ -77,7 +90,7 @@ export default function Home() {
         {isLoading ? <><LoadingScore /><LoadingLine /></> : <>
           {/* The key: another loop, or the shared clock taking over, is a new score and a new line, not a basket. */}
           <Score key={`score:${clock}:${cycle}`} score={score} period={match.period} gameClock={match.gameClock} isBreak={paused}
-                 lastPlay={plays[0]} seq={seq} />
+                 halfTimeLeft={Math.ceil(halfTimeLeftOf({ ...timing, baseStartedAt: 0 }, atMs) / 1000)} lastPlay={plays[0]} seq={seq} />
           <Line key={`line:${clock}:${cycle}`} seq={seq} isBreak={paused} choices={choices} arePicksUnknown={arePicksUnknown}
                 playing={isRosterLive(view) && roster.length > 0 ? roster.length : null} />
         </>}
@@ -86,6 +99,7 @@ export default function Home() {
                       entry={(active && room.picks.get(active.id)) ?? {}} mode={room.mode}
                       secondsToLock={secondsToLock} lockFraction={lockFraction}
                       breakLeft={paused ? { seconds: secondsLeft, share: breakShare } : null} finalRank={finalRank}
+                      hasHalfTime={hasHalfTime} halfTime={halfTime}
                       activation={activation} presentedId={presented?.id ?? null}
                       room={{ view, hasOthers: roster.some((name) => name !== me) }} onPick={room.click} onShown={room.showPanel} />
           <Leaderboard isLoading={isLoading} rows={standings} me={me} titleRef={boardTitleRef} marksOf={(row) => marksOf(row, board)}

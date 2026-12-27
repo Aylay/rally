@@ -1,10 +1,13 @@
 // Shared helpers: the simulated backend, the controlled clock and the reading of the screen.
 import AxeBuilder from "@axe-core/playwright";
-import { PREDICTIONS, SEED_EVENTS, computeStandings, lifecycle } from "@rally/engine";
+import {
+  PREDICTIONS, SEED_EVENTS, computeStandings, deriveClock, lifecycle, loopMsOf, sequenceStartOf, type ClockTiming,
+} from "@rally/engine";
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 
-const LAST_SEQUENCE = 73, TICK_MS = 1500, SYNCED_PAUSE_MS = 15000, LOCAL_PAUSE_MS = 15000;
-const LOOP_MS = LAST_SEQUENCE * TICK_MS + SYNCED_PAUSE_MS;
+/** The durations of the simulated anchor, which are also those of the local replay. */
+export const TIMING = { lastSequence: 73, tickMs: 1500, pauseMs: 15_000, halfTimeMs: 15_000 } satisfies ClockTiming;
+const { lastSequence: LAST_SEQUENCE, tickMs: TICK_MS } = TIMING;
 const SERVER_NOW = 1_800_000_000_000; // the server clock, unrelated to the clock of the page
 
 const BOT_NAMES = ["Chalk", "Flip", "Rebel"];
@@ -15,6 +18,8 @@ type Options = {
   clockError?: number; // how far the clock of the page is from the server clock, in ms
   /** Answers to the requests for the anchor, in order. The last one is repeated. */
   anchor?: AnchorReply[];
+  /** The half-time of the anchor: 15 seconds by default. 0, or "missing" for an anchor without the field: none. */
+  halfTimeMs?: number | "missing";
   /** Entry of sessionStorage when the page opens, or "refused" if the browser denies the access. */
   storage?: string;
   /** How the room receives the first connection. */
@@ -22,6 +27,10 @@ type Options = {
   /** What Math.random gives, always. 0 by default. */
   random?: number;
 };
+
+/** The time from the start of a sequence to the start of a later one. */
+export const msBetween = (from: number, to: number) => sequenceStartOf(TIMING, to) - sequenceStartOf(TIMING, from);
+export const durationOf = (sequence: number) => msBetween(sequence, sequence + 1);
 
 // ---------- Console and network, checked after every test ----------
 
@@ -100,15 +109,20 @@ export const ANCHOR_FAILURES: AnchorReply[] =
 /** The highest value that Math.random can give. */
 export const MAX_RANDOM = 1 - 2 ** -53;
 
-const elapsed = ({ loop, sequence }: Position) => (loop - 1) * LOOP_MS + (sequence - 0.5) * TICK_MS;
+const timingOf = ({ halfTimeMs = TIMING.halfTimeMs }: Options): ClockTiming =>
+  ({ ...TIMING, halfTimeMs: halfTimeMs === "missing" ? undefined : halfTimeMs });
 
-function positionAt(ms: number): Position {
-  const within = ms % LOOP_MS;
-  return { loop: Math.floor(ms / LOOP_MS) + 1, sequence: Math.min(Math.floor(within / TICK_MS) + 1, LAST_SEQUENCE) };
+/** Half an event after the start of the sequence. Past the last one, it is in the break. */
+const elapsed = (timing: ClockTiming, { loop, sequence }: Position) =>
+  (loop - 1) * loopMsOf(timing) + sequenceStartOf(timing, sequence) + TICK_MS / 2;
+
+function positionAt(timing: ClockTiming, ms: number): Position {
+  const { cycleIndex, seq } = deriveClock({ ...timing, baseStartedAt: 0 }, ms);
+  return { loop: cycleIndex, sequence: seq };
 }
 
 /** The match is at `start` when the anchor is received, whatever the time spent before. */
-async function simulateAnchor(page: Page, start: Position, replies: AnchorReply[]) {
+async function simulateAnchor(page: Page, start: Position, timing: ClockTiming, replies: AnchorReply[]) {
   const headers = { "access-control-allow-origin": "*" };
   let requests = 0;
   await page.route("https://anchor.test/state", (route) => {
@@ -119,10 +133,8 @@ async function simulateAnchor(page: Page, start: Position, replies: AnchorReply[
     if (reply === "unreadable") return route.fulfill({ headers, body: "{" });
     const json: Record<string, unknown> = {
       matchId: "fra_aus_2019",
-      baseStartedAt: SERVER_NOW - elapsed(start),
-      lastSequence: LAST_SEQUENCE,
-      tickMs: TICK_MS,
-      pauseMs: SYNCED_PAUSE_MS,
+      baseStartedAt: SERVER_NOW - elapsed(timing, start),
+      ...timing, // an undefined half-time is not sent
       status: "playing",
       serverNow: SERVER_NOW,
     };
@@ -454,7 +466,7 @@ export async function openPage(page: Page, start: Position, options: Options = {
   watchConsole(page);
   await blockOutsideHosts(page);
   await stopClock(page, SERVER_NOW + (options.clockError ?? 0));
-  await simulateAnchor(page, start, options.anchor ?? ["ok"]);
+  await simulateAnchor(page, start, timingOf(options), options.anchor ?? ["ok"]);
   const room = new Room(page);
   room.door = options.door ?? "open";
   room.position = start;
@@ -484,16 +496,23 @@ async function settle(page: Page) {
   for (let i = 0; i < 3; i++) await page.evaluate(() => document.readyState);
 }
 
-/** Opens the page on the shared clock, in the middle of a sequence. */
+/** Opens the page on the shared clock, half an event after the start of a sequence. */
 export async function openSynced(page: Page, start: Position, options: Options = {}) {
   const room = await openPage(page, start, options);
   await expect(sharedLoop(page, start.loop)).toBeVisible();
   await expectCanJoin(page);
 
-  let now = elapsed(start);
+  const timing = timingOf(options);
+  let now = elapsed(timing, start);
   const goTo = (target: number) => {
     now = target;
-    room.position = positionAt(target);
+    room.position = positionAt(timing, target);
+  };
+  const jump = async (target: number) => {
+    const step = target - now;
+    await settle(page);
+    goTo(target);
+    await page.clock.fastForward(step);
   };
   return {
     room,
@@ -506,19 +525,13 @@ export async function openSynced(page: Page, start: Position, options: Options =
         await page.clock.runFor(step);
       }
     },
-    /** Jumps straight to the middle of a sequence, like a tab that was suspended. */
-    async jumpTo(position: Position) {
-      const step = elapsed(position) - now;
-      await settle(page);
-      goTo(now + step);
-      await page.clock.fastForward(step);
-    },
+    /** Jumps straight into a sequence, half an event after its start, like a tab that was suspended. */
+    async jumpTo(position: Position) { await jump(elapsed(timing, position)); },
+    /** The same, to `ms` after the start of a loop. */
+    async jumpToTime(ms: number, loop = 1) { await jump((loop - 1) * loopMsOf(timing) + ms); },
     /** Jumps to the break that follows the last sequence of a loop, `ms` after its start. */
     async jumpToBreak(loop: number, ms = TICK_MS / 2) {
-      const step = elapsed({ loop, sequence: LAST_SEQUENCE + .5 }) + ms - now;
-      await settle(page);
-      goTo(now + step);
-      await page.clock.fastForward(step);
+      await jump((loop - 1) * loopMsOf(timing) + sequenceStartOf(timing, LAST_SEQUENCE + 1) + ms);
       await expect(finalLabel(page)).toBeVisible();
     },
   };
@@ -542,7 +555,7 @@ export async function openLocal(page: Page) {
         return Reflect.apply(target, window, args);
       },
     });
-  }, [TICK_MS, LOCAL_PAUSE_MS]);
+  }, [...new Set([TIMING.pauseMs, ...SEED_EVENTS.map(({ sequence }) => durationOf(sequence))])]);
 
   let beats = 0;
   const nextBeatArmed = () =>
@@ -556,17 +569,20 @@ export async function openLocal(page: Page) {
   await page.goto("/");
   await nextBeatArmed();
 
-  let sequence = 1, spentInBreak = 0;
+  let sequence = 1, spent = 0; // in the sequence or in the break of the moment
+  const run = async (ms: number) => { spent += ms; await page.clock.runFor(ms); };
   return {
     async playTo(target: number) {
-      for (; sequence < target; sequence++) await beat(TICK_MS);
+      for (; sequence < target; sequence++) { await beat(durationOf(sequence) - spent); spent = 0; }
     },
     /** From the last sequence to the break. */
-    async playToBreak() { await beat(TICK_MS); },
+    async playToBreak() { await beat(durationOf(LAST_SEQUENCE)); },
     /** From the break to the start of the next loop. */
-    async playToNextLoop() { await beat(LOCAL_PAUSE_MS - spentInBreak); sequence = 1; spentInBreak = 0; },
+    async playToNextLoop() { await beat(TIMING.pauseMs - spent); sequence = 1; spent = 0; },
     /** Lets a part of the break pass. */
-    async runInBreak(ms: number) { spentInBreak += ms; await page.clock.runFor(ms); },
+    runInBreak: run,
+    /** Lets a part of the sequence 31 or 32 pass. */
+    runInHalfTime: run,
   };
 }
 

@@ -56,8 +56,8 @@ async function watchDashes(page: Page) {
   return () => page.evaluate(() => (window as unknown as { seen: { dashed: boolean } }).seen.dashed);
 }
 
-async function openAsLee(page: Page, sequence: number) {
-  const app = await openSynced(page, at(sequence));
+async function openAsLee(page: Page, sequence: number, options: Parameters<typeof openSynced>[2] = {}) {
+  const app = await openSynced(page, at(sequence), options);
   await joinAsLee(page);
   return app;
 }
@@ -78,9 +78,9 @@ async function giveBack(page: Page, room: Room, picks: Record<string, string>) {
 
 // ---------- Answers ----------
 
-for (const { title, open, lock, result, mine, others, winner } of [
-  { title: "two answers", open: 5, lock: 12, result: 16, mine: "Australia", others: ["France"], winner: "Australia" },
-  { title: "three answers", open: 18, lock: 25, result: 31, mine: "Mills", others: ["Ingles", "Fournier"], winner: "Ingles" },
+for (const { title, open, lock, result, mine, others, winner, options } of [
+  { title: "two answers", open: 5, lock: 12, result: 16, mine: "Australia", others: ["France"], winner: "Australia", options: {} },
+  { title: "three answers", open: 18, lock: 25, result: 31, mine: "Mills", others: ["Ingles", "Fournier"], winner: "Ingles", options: { halfTimeMs: 0 } },
 ]) {
   test.describe(title, () => {
     const all = [mine, ...others];
@@ -88,7 +88,7 @@ for (const { title, open, lock, result, mine, others, winner } of [
     const only = (name: string | null, look = "") => Object.fromEntries(all.map((other) => [other, other === name ? look : EMPTY]));
 
     test("no pick: all full while open, all empty once closed, then the right one full", async ({ page }) => {
-      const { jumpTo } = await openAsLee(page, open);
+      const { jumpTo } = await openAsLee(page, open, options);
       await expectLooks(page, Object.fromEntries(all.map((name) => [name, FREE])));
       await expect(pickStatus(page)).toHaveText("All picks stay hidden until they close.");
       await jumpTo(at(lock));
@@ -100,7 +100,7 @@ for (const { title, open, lock, result, mine, others, winner } of [
     });
 
     test("a saved pick: mine alone is full, with a check, until the result", async ({ page }) => {
-      const { jumpTo } = await openAsLee(page, open);
+      const { jumpTo } = await openAsLee(page, open, options);
       await pick(page, mine);
       await expectLooks(page, only(mine, "full solid check"));
       await expect(pickStatus(page)).toHaveText(TEXTS.saved);
@@ -115,7 +115,7 @@ for (const { title, open, lock, result, mine, others, winner } of [
 
     test("the other outcome: a wrong pick has a cross, a right one a check", async ({ page }) => {
       const other = mine === winner ? others[0] : winner;
-      const { jumpTo } = await openSynced(page, at(open));
+      const { jumpTo } = await openSynced(page, at(open), options);
       await pick(page, other);
       await expectLooks(page, only(other, "full solid check")); // a visitor
       await expect(pickStatus(page)).toHaveText("Playing solo. Join to get on the shared board.");
@@ -271,7 +271,7 @@ test.describe("while the server has not given my picks back", () => {
 
 test.describe("last result", () => {
   test("during the first five sequences of the second and third predictions", async ({ page }) => {
-    const { jumpTo } = await openSynced(page, at(5));
+    const { jumpTo } = await openSynced(page, at(5), { halfTimeMs: 0 });
     await pick(page, "Australia");
     const expectRecall = async (from: number, text: string, mark: string) => {
       await jumpTo(at(from - 1));
@@ -294,7 +294,7 @@ test.describe("last result", () => {
   });
 
   test("without a pick, and above the rest of the panel", async ({ page }) => {
-    await openSynced(page, at(32));
+    await openSynced(page, at(32), { halfTimeMs: 0 });
     await expect(lastResult(page)).toHaveText("Top scorer: Ingles. No pick from you.");
     await expect(lastResult(page).locator("[data-mark=none]")).toBeVisible();
     expect((await boxOf(lastResult(page))).y).toBeLessThan((await boxOf(panelTop(page))).y);

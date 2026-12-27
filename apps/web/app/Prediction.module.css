@@ -50,6 +50,7 @@
 .status { display: flex; gap: 7px; min-height: 21px; }
 .status b { color: var(--on-panel); }
 .unused { min-height: 0; margin: 0; }
+.held { box-sizing: content-box; min-height: 1.4em; } /* one line, even while there is nothing to say */
 .error { color: var(--error-on-panel); font-weight: 600; }
 
 @media (min-width: 900px) {

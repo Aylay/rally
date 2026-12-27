@@ -1,14 +1,16 @@
 import { useEffect, useRef } from "react";
-import { PREDICTIONS, type Activation, type MatchPrediction, type Phase, type PredictionId } from "@rally/engine";
+import { PREDICTIONS, START_OF_Q3, type Activation, type MatchPrediction, type Phase, type PredictionId } from "@rally/engine";
 import { answerOf, outcomeOf, shortOf, winnersOf } from "./outcome";
 import ErrorMark from "./ErrorMark";
+import HalfTime, { halfTimeStatusOf, type HalfTimeLeft } from "./HalfTime";
 import OutcomeMark from "./OutcomeMark";
+import PickMark from "./PickMark";
 import { choiceStateOf, isErrorText, pickTextOf, wordsOf, type ChoiceState, type PickEntry, type PickText, type PlayMode } from "./pickText";
 import Recap, { recapTitleOf, type FinalRank } from "./Recap";
-import { SponsorBand } from "./Sponsor";
+import { SponsorBand, SponsorHalfTime } from "./Sponsor";
 import TeamMark from "./TeamMark";
 import { labelOf, teamOf } from "./teams";
-import { partsOf, text, type TextId } from "./texts";
+import { partsOf, text, timeOf, type TextId } from "./texts";
 import type { RoomView } from "./useRallyRoom";
 import styles from "./Prediction.module.css";
 
@@ -34,6 +36,8 @@ type Props = {
   lockFraction: number; // what is left before picks close, from 1 to 0
   breakLeft: { seconds: number; share: number } | null; // null: the match is on
   finalRank: FinalRank | null; // null: not known yet
+  hasHalfTime: boolean; // in this loop
+  halfTime: HalfTimeLeft | null; // null: outside its first part, which shows the result
   activation: Activation | null; // what the sponsor shows now
   presentedId: PredictionId | null; // the prediction it presents, for the break
   room: { view: RoomView; hasOthers: boolean };
@@ -41,10 +45,9 @@ type Props = {
   onShown: (isShown: boolean) => void; // at least half of the panel is on screen, in a visible tab
 };
 
-const timeOf = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-
 /** What the panel says about my pick on `active`. Empty while the page does not know it. */
-function statusOf(pick: string | null, pickText: PickText | null, { active, phase, arePicksUnknown, room }: Props): string[] {
+function statusOf(pick: string | null, pickText: PickText | null, { active, phase, arePicksUnknown, room, halfTime }: Props): string[] {
+  if (halfTime && active) return halfTimeStatusOf(pick, active, halfTime.rank, arePicksUnknown);
   if (pickText) return partsOf(wordsOf(pickText, room));
   if (!active || (phase !== "locked" && phase !== "resolved") || (!pick && arePicksUnknown)) return [];
   if (phase === "locked") return pick ? partsOf("pick.locked", { option: labelOf(pick) }) : partsOf("pick.lockedNone");
@@ -53,10 +56,11 @@ function statusOf(pick: string | null, pickText: PickText | null, { active, phas
   return winners.includes(pick) ? partsOf("pick.hit", { answer }) : partsOf("pick.miss", { answer, pick: labelOf(pick) });
 }
 
-/** The result of the prediction before `active`, at the start of this one. */
-function LastResult({ seq, active, phase, choices, arePicksUnknown }: Props) {
+/** The result of the prediction before `active`, at the start of this one. The half-time has already shown it. */
+function LastResult({ seq, active, phase, choices, arePicksUnknown, hasHalfTime }: Props) {
   const last = active && PREDICTIONS[PREDICTIONS.indexOf(active) - 1];
   if (!last || phase !== "open" || seq >= active.openAtSequence + LAST_RESULT_SEQUENCES) return null;
+  if (hasHalfTime && active.openAtSequence === START_OF_Q3) return null;
   const pick = choices[last.id] ?? null, winners = winnersOf(last), outcome = outcomeOf(pick, winners, arePicksUnknown);
   if (outcome === "unknown") return null;
   const values = { short: shortOf(last), answer: answerOf(winners) };
@@ -87,11 +91,7 @@ function Option({ id, phase, pick, choiceState, winners, onClick }: OptionProps)
   return (
     <button type="button" aria-pressed={isMine} disabled={phase !== "open"} onClick={onClick}
             className={[styles.option, isFull && team && styles[team], isMine && styles.mine, isDashed && styles.dashed].filter(Boolean).join(" ")}>
-      {mark ? (
-        <svg className={styles.mark} viewBox="0 0 24 24" aria-hidden="true" data-mark={mark}>
-          <path d={mark === "check" ? "M4 13l5.5 5.5L20 6" : "M5 5l14 14M19 5L5 19"} />
-        </svg>
-      ) : <TeamMark team={team} isPlain={isFull} />}
+      {mark ? <PickMark mark={mark} className={styles.mark} /> : <TeamMark team={team} isPlain={isFull} />}
       <span>{labelOf(id)}</span>
     </button>
   );
@@ -155,23 +155,24 @@ function useShown(onShown: (isShown: boolean) => void) {
 }
 
 export default function Prediction(props: Props) {
-  const { isLoading, active, phase, choices, arePicksUnknown, entry, mode, lockFraction, breakLeft, finalRank, activation, presentedId, onShown } = props;
+  const { isLoading, active, phase, choices, arePicksUnknown, entry, mode, lockFraction, breakLeft, finalRank, halfTime, activation, presentedId, onShown } = props;
   const contentRef = useShown(onShown);
   const pick = active ? choices[active.id] ?? null : null;
   const pickText = active && !breakLeft ? pickTextOf(entry, phase, mode) : null;
   const isError = isErrorText(pickText);
   const [first, rest] = breakLeft ? [] : statusOf(pick, pickText, props);
-  const share = breakLeft ? breakLeft.share : phase === "open" ? lockFraction : null;
+  const countdown = breakLeft ?? halfTime; // in seconds. The one of a prediction follows the match
+  const share = countdown ? countdown.share : phase === "open" ? lockFraction : null;
   return (
     <section aria-label={text("a11y.panel")} className={`prediction ${styles.panel}`}>
       <div className={styles.bar}>
         {/* The key: the bar of another countdown starts full, it does not fill up. */}
-        {share !== null && <div key={breakLeft ? "break" : active?.id} style={{ width: `${share * 100}%` }}
-                                className={`${styles.left} ${breakLeft ? styles.seconds : ""}`} data-bar="" />}
+        {share !== null && <div key={breakLeft ? "break" : halfTime ? "half" : active?.id} style={{ width: `${share * 100}%` }}
+                                className={`${styles.left} ${countdown ? styles.seconds : ""}`} data-bar="" />}
       </div>
       {/* The content, not the panel: next to a long leaderboard, the panel is a column that is mostly empty. */}
       <div ref={contentRef} className={styles.content}>
-        {activation && !breakLeft && <SponsorBand activation={activation} />}
+        {activation && !breakLeft && (halfTime ? <SponsorHalfTime activation={activation} /> : <SponsorBand activation={activation} />)}
         {breakLeft ? <>
           <div className={styles.top} data-panel-top="">
             <span>{text("recap.countdown")}</span>
@@ -179,14 +180,14 @@ export default function Prediction(props: Props) {
           </div>
           <h2 className={styles.title}>{recapTitleOf(finalRank, Object.keys(choices).length > 0)}</h2>
           <Recap choices={choices} arePicksUnknown={arePicksUnknown} presentedId={presentedId} />
-        </> : active ? <>
+        </> : halfTime && active ? <HalfTime prediction={active} pick={pick} seconds={halfTime.seconds} /> : active ? <>
           <LastResult {...props} />
           <Question key={active.id} {...props} active={active} pick={pick} pickText={pickText} />
         </> : isLoading ? <Loading /> : <Start />}
         {/* Always rendered, so that a change is announced. */}
-        <p role="status" className={`${styles.status} ${active && !breakLeft ? "" : styles.unused} ${isError ? styles.error : ""}`}>
+        <p role="status" className={`${styles.status} ${active && !breakLeft ? "" : styles.unused} ${halfTime ? styles.held : ""} ${isError ? styles.error : ""}`}>
           {isError && <ErrorMark />}
-          <span>{rest === undefined ? first : <><b>{first}</b> {rest}</>}</span>
+          <span>{rest === undefined ? (halfTime && first ? <b>{first}</b> : first) : <><b>{first}</b> {rest}</>}</span>
         </p>
       </div>
     </section>

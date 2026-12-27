@@ -1,6 +1,8 @@
 // Before the match: what each zone shows until the first answer about the shared clock, and how it ends.
+import { loopMsOf } from "@rally/engine";
 import { expect, test, type Page } from "@playwright/test";
 import {
+  TIMING,
   checkConsoleAfterEachTest, countAttempts, expectCanJoin, expectScore, leaderboard, line, loadingMain, localClock, nameField, notice,
   noticesSeen, openLocal, openPage, panel, panelTitle, panelTop, pickStatus, plays, score, sharedLoop, standingRows,
 } from "./app";
@@ -10,7 +12,7 @@ checkConsoleAfterEachTest();
 
 const START = { loop: 1, sequence: 5 };
 const LOCAL_REPLAY = "Playing a local replay. Not synced with other visitors.";
-const LOOP_MS = 73 * 1500 + 15_000; // of the shared clock
+const LOOP_MS = loopMsOf(TIMING); // of the shared clock
 
 const textOf = async (page: Page, selector: string) => (await page.locator(selector).innerText()).replaceAll(/\s+/g, " ").trim();
 

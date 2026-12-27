@@ -1,8 +1,8 @@
 // The leaderboard: the marks of each row, my row, the note, the sentence under the list and the layout.
 import { expect, test, type Page } from "@playwright/test";
 import {
-  untilRejoining, expectRejoining, checkConsoleAfterEachTest, expectJoined, expectMarks, expectMe, expectPicks, expectPoints,
-  expectRetryAfter, expectStandings, finalLabel, joinAsLee, leaderboard, line, myRow, notice, openLocal, openPage, openSynced, option,
+  untilRejoining, expectRejoining, checkConsoleAfterEachTest, durationOf, expectJoined, expectMarks, expectMe, expectPicks, expectPoints,
+  expectRetryAfter, expectStandings, finalLabel, joinAsLee, leaderboard, line, msBetween, myRow, notice, openLocal, openPage, openSynced, option,
   panel, pick, plays, scoresStatus, sharedLoop, standingRows, standings, submitName, untilArmed,
 } from "./app";
 import { ALONE, ANSWERS, BOARD_STATES, BRONZE, H1, LONG, Q1, crowd, openRejoining, openRoom, openRoomIn } from "./boardStates";
@@ -142,14 +142,23 @@ async function watchPoints(page: Page) {
 
 type App = Awaited<ReturnType<typeof openSynced>>;
 
+const LATE_MS = 3_000;
+
 /** Plays every sequence up to `last`. The server answers the requests that follow a result 3 seconds late. */
 async function playLate(page: Page, { room, run }: App, from: number, last: number, onSequence: Record<number, () => Promise<unknown> | void> = {}) {
+  let spent = 0;
   for (let sequence = from + 1; sequence <= last; sequence++) {
     if (RESULTS.includes(sequence)) room.syncAnswer = "silent";
-    await run(1500);
+    await run(durationOf(sequence - 1) - spent);
+    spent = 0;
     await expectSequence(page, sequence);
     await onSequence[sequence]?.();
-    if (RESULTS.includes(sequence - 2) || sequence === 73) {
+    const isLong = RESULTS.includes(sequence) && durationOf(sequence) > LATE_MS; // the half-time: the answer comes before the next event
+    if (isLong) {
+      await run(LATE_MS);
+      spent = LATE_MS;
+    }
+    if (isLong || RESULTS.includes(sequence - 2) || sequence === 73) {
       room.knows(ANSWERS);
       room.sendStandings();
     }
@@ -195,7 +204,7 @@ test.describe("10 points for each correct mark, at every change", () => {
     room.sendStandings();
     await expectMarks(page, { Lee: "correct toCome toCome", Bob: "missed toCome toCome" });
     room.syncAnswer = "silent";
-    await page.clock.runFor(12 * 1500);
+    await page.clock.runFor(msBetween(20, 32));
     room.position = at(32);
     await expectSequence(page, 32);
     await expectMarks(page, { Lee: "correct ? toCome", Bob: "missed ? toCome" });
@@ -211,7 +220,7 @@ test.describe("10 points for each correct mark, at every change", () => {
     room.door = "stuck";
     await room.cutConnection();
     await expect(notice(page)).toHaveText("Connection lost. Reconnecting…");
-    await run(6000);
+    await run(msBetween(28, 32));
     await expectSequence(page, 32);
     await expectMarks(page, { Lee: "correct ? toCome", Bob: "missed ? toCome", Rebel: "correct ? toCome" });
     room.unblock("open");

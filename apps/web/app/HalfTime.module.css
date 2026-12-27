@@ -1,0 +1,30 @@
+/* .state and .title complete the classes of Prediction.module.css. The element is there on purpose: without it, the order of the files decides. */
+h2.title { margin-bottom: 8px; }
+.race { display: grid; gap: 6px; padding: 0; list-style: none; }
+.race li { display: grid; grid-template-columns: 18px 72px 1fr 26px; align-items: center; gap: 8px; min-height: 26px; color: var(--ink-soft); font: 800 21px/1 var(--display); }
+.race .best { color: var(--on-panel); }
+.race li > svg, .race li > span:first-child { justify-self: center; }
+.mark { width: 18px; height: 18px; fill: none; stroke: var(--on-panel); stroke-width: 3.6; }
+.lane { height: 18px; }
+.length { display: block; height: 100%; border: 2px solid var(--ink-edge); border-radius: 2px; transform-origin: 0; animation: race var(--settle) var(--ease); }
+.team_fra { border-color: transparent; background: var(--fra); }
+.team_aus { border-color: transparent; background: var(--aus); }
+.points { font-size: 26px; text-align: right; }
+@keyframes race { from { transform: scaleX(0); } }
+
+@media (min-width: 900px) {
+  span.state { font-size: 38px; }
+  h2.title { margin: 0 0 8px; font-size: 40px; }
+  .race li { grid-template-columns: 20px 92px 1fr 34px; gap: 10px; min-height: 28px; font-size: 26px; }
+  .lane { height: 20px; }
+  .mark { width: 20px; height: 20px; }
+  .points { font-size: 32px; }
+}
+@media (min-width: 900px) and (max-height: 840px) {
+  span.state { font-size: 32px; }
+  h2.title { margin-bottom: 6px; font-size: 34px; }
+  .race { gap: 4px; }
+  .race li { min-height: 25px; font-size: 23px; }
+  .lane { height: 17px; }
+  .points { font-size: 27px; }
+}
