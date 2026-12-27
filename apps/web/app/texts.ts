@@ -24,6 +24,9 @@ export function aroundOf(id: TextId, name: string, values: TextValues): [before:
   return [before, String(values[name]), after];
 }
 
+/** 75 → 1:15. */
+export const timeOf = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+
 /** 1st, 2nd, 3rd, 4th, 11th, 21st. */
 export function ordinalOf(n: number): string {
   const isTeen = n % 100 >= 11 && n % 100 <= 13;

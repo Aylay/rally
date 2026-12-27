@@ -8,6 +8,7 @@ import {
 } from "./app";
 import { BOARD_STATES } from "./boardStates";
 import { CAMPAIGN_STATES } from "./campaignStates";
+import { HALF_TIME_STATES } from "./halfTimeStates";
 import { LONG_NAME_STATES } from "./noticeStates";
 import { PANEL_STATES, openResult } from "./panelStates";
 import { SPONSOR_STATES } from "./sponsorStates";
@@ -60,6 +61,7 @@ async function openSilentSync(page: Page, message: string, silence: number) {
 const STATES: Record<string, (page: Page) => Promise<unknown>> = {
   ...PANEL_STATES,
   ...SPONSOR_STATES,
+  ...HALF_TIME_STATES,
   "loading": async (page) => {
     await openPage(page, EARLY, { anchor: ["silent"] });
     await expect(loadingMain(page)).toBeVisible();
@@ -165,6 +167,7 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
   },
   "second-quarter": (page) => openRanked(page, { loop: 1, sequence: 18 }),
   "widest-lead": (page) => openRanked(page, { loop: 1, sequence: 38 }),
+  "last-sequence": (page) => openRanked(page, { loop: 1, sequence: 73 }),
   "bronze-locked": async (page) => {
     await openAllPicked(page);
     await expect(pickStatus(page)).toHaveText("Your pick: France. Waiting for the result.");

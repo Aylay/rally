@@ -11,7 +11,7 @@ checkConsoleAfterEachTest();
 
 const at = (sequence: number, loop = 1) => ({ loop, sequence });
 const TICK_MS = 1500;
-const QUICK_RETRIES = [2000, 4000, 8000, 15000]; // 29 seconds: 19 events later, almost 20
+const QUICK_RETRIES = [2000, 4000, 8000, 15000]; // 29 seconds: 19 events later, almost 20, or 9 with the half-time
 type Mark = "correct" | "missed" | "none" | "unknown" | null;
 
 const expectTrack = (page: Page, marks: Mark[]) => expect.poll(() => line(page).locator("[data-window]").evaluateAll((windows) =>
@@ -31,7 +31,7 @@ const OPENS = {
     return room;
   },
   "solo-offline": async (page: Page, sequence: number) => {
-    const room = await openPage(page, at(sequence - 19), { storage: LEE, door: "refused" });
+    const room = await openPage(page, at(sequence - (sequence === 33 ? 9 : 19)), { storage: LEE, door: "refused" });
     for (const delay of QUICK_RETRIES) await expectRetryAfter(page, "socket", delay);
     await expect(notice(page)).toContainText("Shared play is unavailable.");
     return room;
@@ -82,6 +82,7 @@ for (const [state, open] of Object.entries(OPENS)) {
         await expectRetryAfter(page, "socket", state === "reconnecting" ? 2000 : 60_000);
       }
       await expectJoined(page);
+      if (state === "solo-offline") await page.clock.runFor(10 * TICK_MS); // the half-time has taken 10 of the events of this minute
       await expectTrack(page, ["correct", state === "solo-offline" ? "none" : null, null]); // a minute later, the second result too
       await expect(pickStatus(page)).toHaveText(TEXTS.lockedNone);
     });
@@ -110,7 +111,7 @@ for (const [state, open] of Object.entries(OPENS)) {
 }
 
 test("a pick that the page knows is shown as usual, next to one it does not know", async ({ page }) => {
-  await openPage(page, at(20), { storage: LEE, door: "stuck" });
+  await openPage(page, at(20), { storage: LEE, door: "stuck", halfTimeMs: 0 });
   await untilRejoining(page);
   await pick(page, "Mills", null);
   await page.clock.runFor(11 * TICK_MS);

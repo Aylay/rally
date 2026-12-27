@@ -15,8 +15,8 @@ Everyone who opens Rally sees the exact same second of a replayed basketball gam
 - **One line tells the game.** The lead is drawn over time: France above, Australia below. A solid marker shows where everyone is right now, a dashed one shows where picks close.
 - **Three predictions per loop.** Who leads at quarter time, who is top scorer at half time, who wins bronze. Each one is worth 10 points. You can change your pick until picks close.
 - **A leaderboard you can check.** Every row shows how each prediction went. Tied players share a rank, and CPU players are always labelled.
-- **A sponsor that does not exist.** A made-up coffee roaster presents the second prediction, always labelled as a fictional brand. Its [real numbers](https://rally.lucas-attali.me/campaign) are public.
-- **A replay that says so.** The Replay label sits next to the name in every state. A loop lasts about two minutes, then the game tips off again.
+- **A sponsor that does not exist.** A made-up coffee roaster presents the second prediction and half time, always labelled as a fictional brand. Its [real numbers](https://rally.lucas-attali.me/campaign) are public.
+- **A replay that says so.** The Replay label sits next to the name in every state. A loop lasts a little over two minutes, then the game tips off again.
 
 The interface follows your system's light or dark setting, works with a keyboard, respects reduced motion and never relies on colour alone.
 

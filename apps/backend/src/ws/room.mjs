@@ -11,6 +11,7 @@ const MINUTE = 60_000;
 const LEASE_MS = 130 * MINUTE; // 2 h 10: longer than API Gateway keeps a connection open (2 h)
 const GRACE_MS = 5 * MINUTE;   // how long a nickname is kept after its connection is gone
 const PICKS_TTL_MS = 60 * MINUTE; // the picks are only read during their loop
+const ANCHOR_TTL_MS = MINUTE;     // the half-time can be switched on or off while an instance runs
 const MAX_WRITES = 10;         // picks that a player may send in a loop, changes included
 
 const reply = (statusCode) => ({ statusCode });
@@ -33,12 +34,14 @@ const header = (headers, name) =>
  * Returns the function that handles one event, with the channel to answer on.
  */
 export function createRoom({ store, now, config, campaign }) {
-  let anchor; // fixed once seeded, so it is read once per instance
+  let known; // the last anchor found by this instance
+  let readAt; // the time of the event that last read it, even in vain
   let countedLoop; // the last loop whose players are known to be counted
 
   return async function handle({ route, connectionId, headers, body }, channel) {
     // The time of the event, read once, before anything else: a slow table must not make a pick late.
     const at = now();
+    let anchor; // the one of this event, given by getClock
 
     // Items without `expiresAt` were created before it existed.
     const isValid = (connection) => connection !== undefined && (connection.expiresAt === undefined
@@ -49,7 +52,18 @@ export function createRoom({ store, now, config, campaign }) {
 
     /** The position of the match at the time of the event, or null if the anchor is missing. */
     async function getClock() {
-      anchor ??= await store.getAnchor();
+      if (!known) {
+        known = await store.getAnchor();
+        readAt = at;
+      } else if (at - readAt >= ANCHOR_TTL_MS) {
+        readAt = at; // before the read: a table that fails is not asked again at every event
+        try {
+          known = await store.getAnchor() ?? known;
+        } catch (e) {
+          logError(route, "anchor-stale", e); // the previous anchor still serves
+        }
+      }
+      anchor = known;
       if (anchor) return deriveClock(anchor, at);
       logError(route, "anchor-missing");
       return null;

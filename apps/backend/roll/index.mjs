@@ -1,7 +1,7 @@
 // Rally — guardian of the base anchor.
 // The loop is derived from the time by each client (modulo), so the server runs no clock:
-// this function only guarantees that the anchor exists. baseStartedAt is FIXED: written
-// once, never moved.
+// this function only guarantees that the anchor exists. It never changes an existing one: only
+// scripts/set-half-time.mjs can move baseStartedAt, when it switches the half-time on or off.
 import { DynamoDBClient, GetItemCommand, PutItemCommand } from "@aws-sdk/client-dynamodb";
 
 const ddb = new DynamoDBClient({});
@@ -11,6 +11,7 @@ const SEED = {
   lastSequence: Number(process.env.LAST_SEQUENCE ?? 73),
   tickMs: Number(process.env.TICK_MS ?? 1500),
   pauseMs: Number(process.env.PAUSE_MS ?? 15000),
+  halfTimeMs: Number(process.env.HALF_TIME_MS ?? 15000),
 };
 
 export const handler = async () => {
@@ -19,18 +20,19 @@ export const handler = async () => {
     console.log(JSON.stringify({ action: "ok", baseStartedAt: Number(Item.baseStartedAt?.N) }));
     return; // anchor present → nothing to do
   }
-  // No anchor → seed a FIXED base: the first loop starts now.
+  // No anchor → seed it: the first loop starts now.
   const now = Date.now();
   try {
     await ddb.send(new PutItemCommand({
       TableName: TABLE,
       Item: {
         pk: { S: PK },
-        baseStartedAt: { N: String(now) },   // FIXED: the origin of time
+        baseStartedAt: { N: String(now) },   // the origin of time
         status: { S: "running" },
         lastSequence: { N: String(SEED.lastSequence) },
         tickMs: { N: String(SEED.tickMs) },
         pauseMs: { N: String(SEED.pauseMs) },
+        halfTimeMs: { N: String(SEED.halfTimeMs) },
       },
       ConditionExpression: "attribute_not_exists(pk)", // idempotent: never overwrites an existing anchor
     }));

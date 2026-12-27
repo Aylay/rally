@@ -112,8 +112,8 @@ export default function Line(props: Props) {
                style={{ ...spanOf(sequence, sequence), height: `${(Math.abs(lead) / FULL_LEAD) * 50}%` }} />
         ))}
         <Zero />
-        <svg className={styles.outline} viewBox={`0 ${-FULL_LEAD} ${LEADS.length} ${FULL_LEAD * 2}`} preserveAspectRatio="none">
-          <path d={`M0 0${past.map(({ sequence, lead }) => `V${-lead}H${sequence}`).join("")}`} />
+        <svg className={styles.outline} viewBox={`0 ${-FULL_LEAD} 100 ${FULL_LEAD * 2}`} preserveAspectRatio="none">
+          <path d={`M0 0${past.map(({ sequence, lead }) => `V${-lead}H${shareOf(sequence) * 100}`).join("")}`} />
         </svg>
         {open && (
           <div className={styles.lock} style={{ left: startOf(open.lockAtSequence) }} data-lock="">

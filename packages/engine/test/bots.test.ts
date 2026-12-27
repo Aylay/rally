@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { BOTS, SEED_EVENTS, botPick, deriveState } from "../src/index";
+import {
+  BOTS, SEED_EVENTS, botPick, deriveState, sequenceStartOf, tallyAtLock, type ClockTiming, type FeedMessage,
+} from "../src/index";
 import { BRONZE, H1_TOP_SCORER, PREDICTIONS, Q1_LEADER, type MatchPrediction } from "./predictions.fixture";
 
 const picksAtLock = (cycle: number, p: MatchPrediction) => {
@@ -39,6 +41,19 @@ describe("bots", () => {
     { cycle: 4, picks: ["c", "a", "c"] },
   ])("make a seeded pick without any information in loop $cycle", ({ cycle, picks }) => {
     expect(BOTS.map((bot) => botPick(cycle, "pred_test", bot, ["a", "b", "c"], {}))).toEqual(picks);
+  });
+
+  test("make the same picks from the events and from a feed with a half-time, in loops 1 to 200", () => {
+    const timing: ClockTiming = { lastSequence: 73, tickMs: 1500, pauseMs: 15_000, halfTimeMs: 15_000 };
+    const feed = SEED_EVENTS.map(({ matchId: _matchId, descriptionFr: _descriptionFr, ...event }): FeedMessage =>
+      ({ kind: "event", rev: 1, at: sequenceStartOf(timing, event.sequence) + 100, event }));
+    const picksFromFeed = (cycle: number, p: MatchPrediction) => {
+      const tally = tallyAtLock(p, feed, timing);
+      return tally && BOTS.map((bot) => botPick(cycle, p.id, bot, p.options, tally));
+    };
+    for (let cycle = 1; cycle <= 200; cycle++) {
+      for (const p of PREDICTIONS) expect(picksFromFeed(cycle, p), `${p.id}, loop ${cycle}`).toEqual(picksAtLock(cycle, p));
+    }
   });
 
   test("never call Math.random", () => {

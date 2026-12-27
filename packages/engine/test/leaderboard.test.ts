@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { BOTS, SEED_EVENTS, computeStandings } from "../src/index";
+import { BOTS, SEED_EVENTS, computeStandings, type FeedMessage } from "../src/index";
+import { FEED, TIMING, knownAt, without } from "./feed.fixture";
 import { CORRECT_ANSWERS, PREDICTIONS } from "./predictions.fixture";
 
 type Picks = Record<string, Record<string, string>>;
@@ -46,5 +47,42 @@ describe("leaderboard", () => {
     const rows = standings(1, 73, HUMAN_PICKS);
     expect(rows.filter((s) => s.isBot).map((s) => s.name).sort()).toEqual(BOTS.map((b) => b.name).sort());
     expect(rows.filter((s) => !s.isBot).map((s) => s.name).sort()).toEqual(["Ada", "Bob"]);
+  });
+});
+
+describe("leaderboard from the feed", () => {
+  const PICKS: Picks = { Ada: CORRECT_ANSWERS, Bob: { pred_h1_topscorer: "player_mills" } };
+
+  const fromFeed = (cycleIndex: number, seq: number, messages: FeedMessage[]) =>
+    computeStandings({ cycleIndex, seq, messages, timing: TIMING, predictions: PREDICTIONS, humanPicks: PICKS });
+  const rowsOf = (messages: FeedMessage[], seq: number) =>
+    fromFeed(1, seq, messages).map((s) => `${s.name} ${s.points}`);
+
+  test("the whole feed gives the leaderboard of the real match, in loops 1 to 200", () => {
+    const sequences = [15, 16, 30, 31, 71, 72, 73];
+    for (let cycle = 1; cycle <= 200; cycle++) {
+      expect(sequences.map((seq) => fromFeed(cycle, seq, FEED)))
+        .toEqual(sequences.map((seq) => standings(cycle, seq, PICKS)));
+    }
+  });
+
+  test.each([
+    { at: 45_000, rows: ["Ada 10", "Rebel 10", "Bob 0", "Chalk 0", "Flip 0"] },
+    { at: 50_000, rows: ["Ada 10", "Bob 10", "Chalk 10", "Flip 10", "Rebel 10"] },
+    { at: 50_250, rows: ["Ada 20", "Rebel 10", "Bob 0", "Chalk 0", "Flip 0"] },
+  ])("follows the messages known at $at ms, in loop 1 at sequence 36", ({ at, rows }) => {
+    expect(rowsOf(knownAt(at), 36)).toEqual(rows);
+  });
+
+  test("a known result does not count before its sequence", () => {
+    expect(rowsOf(FEED, 15)).toEqual(["Ada 0", "Bob 0", "Chalk 0", "Flip 0", "Rebel 0"]);
+  });
+
+  test("without the tally at the lock, players score and bots do not", () => {
+    // Sequence 4 is known, but only through a correction planned after both locks.
+    const late: FeedMessage[] = FEED.map((m) =>
+      m.kind === "event" && m.event.sequence === 4 ? { ...m, rev: 2, at: 40_000 } : m);
+    expect(rowsOf(late, 31)).toEqual(["Ada 20", "Bob 0", "Chalk 0", "Flip 0", "Rebel 0"]);
+    expect(rowsOf(without(FEED, "event#004#1"), 31)).toEqual(["Ada 0", "Bob 0", "Chalk 0", "Flip 0", "Rebel 0"]);
   });
 });

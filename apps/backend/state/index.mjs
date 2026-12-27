@@ -14,10 +14,11 @@ export const handler = async () => {
 
   return resp(200, {
     matchId: PK.replace("match#", ""),
-    baseStartedAt: Number(Item.baseStartedAt.N),  // fixed origin of time
+    baseStartedAt: Number(Item.baseStartedAt.N),  // origin of time
     lastSequence: Number(Item.lastSequence.N),
     tickMs: Number(Item.tickMs.N),
     pauseMs: Number(Item.pauseMs.N),
+    halfTimeMs: Number(Item.halfTimeMs?.N ?? 0),  // missing: no half-time
     status: Item.status.S,
     serverNow: Date.now(),                          // for the client's clock offset
   });

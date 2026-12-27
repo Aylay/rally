@@ -62,7 +62,7 @@ test("from the opening of the second prediction to its result", async ({ page })
 });
 
 test("a right pick: the message, until the fifth event of the third prediction", async ({ page }) => {
-  const { jumpTo } = await openTopScorer(page, "Ingles");
+  const { jumpTo } = await openTopScorer(page, "Ingles", { halfTimeMs: 0 });
   await jumpTo(at(30));
   await expectBand(page, 30, "presented");
   for (const sequence of [31, 32, 36]) {
@@ -79,7 +79,7 @@ test("a right pick: the message, until the fifth event of the third prediction",
 
 for (const [title, choice] of [["a wrong pick", "Mills"], ["no pick", null]] as const) {
   test(`${title}: no message, and nothing in the third prediction`, async ({ page }) => {
-    const { jumpTo } = await openTopScorer(page, choice);
+    const { jumpTo } = await openTopScorer(page, choice, { halfTimeMs: 0 });
     await jumpTo(at(31));
     await expectBand(page, 31, "presented");
     await jumpTo(at(32));
@@ -88,7 +88,7 @@ for (const [title, choice] of [["a wrong pick", "Mills"], ["no pick", null]] as 
 }
 
 test("while my picks are not known: no message, then it comes with them", async ({ page }) => {
-  const room = await openPage(page, at(31), { storage: LEE, door: "stuck" });
+  const room = await openPage(page, at(31), { storage: LEE, door: "stuck", halfTimeMs: 0 });
   await expectRejoining(page);
   await expectBand(page, 31, "presented");
   await page.clock.runFor(2 * TICK_MS);
@@ -102,7 +102,7 @@ test("while my picks are not known: no message, then it comes with them", async 
 // ---------- For everyone ----------
 
 test("a visitor", async ({ page }) => {
-  const { jumpTo } = await openSynced(page, at(18));
+  const { jumpTo } = await openSynced(page, at(18), { halfTimeMs: 0 });
   await expectBand(page, 18, "presented");
   await pick(page, "Ingles");
   await jumpTo(at(31));
@@ -123,7 +123,9 @@ test("the local replay, its break included", async ({ page }) => {
   await expectBand(page, 17, "presented");
   await pick(page, "Ingles");
   await replay.playTo(31);
-  await expectBand(page, 31, "win");
+  await expect(page.locator("[data-sponsor]")).toHaveAttribute("data-sponsor", "half-win");
+  await expect(page.locator("[data-sponsor]")).toContainText(SENTENCES.win);
+  await expectLabelled(page, 1);
   await replay.playTo(73);
   await expectBand(page, 73, null);
   await replay.playToBreak();
@@ -156,7 +158,7 @@ for (const state of ["break", "break-no-pick", "unknown-break"]) {
 // ---------- The status of the panel ----------
 
 test("the status says the same as without the sponsor", async ({ page }) => {
-  const { jumpTo, jumpToBreak } = await openTopScorer(page, "Ingles");
+  const { jumpTo, jumpToBreak } = await openTopScorer(page, "Ingles", { halfTimeMs: 0 });
   await expect(pickStatus(page)).toHaveText(TEXTS.saved);
   for (const [sequence, activation, text] of [
     [24, "presented", "Your pick: Ingles. Waiting for the result."],

@@ -136,7 +136,7 @@ export const PANEL_STATES: Record<string, (page: Page) => Promise<unknown>> = {
   "result-correct": (page) => openResult(page, "Australia", "Australia. You got it: +10 pts."),
   "result-missed": (page) => openResult(page, "France", "Australia. You picked France."),
   "result-missed-three": async (page) => {
-    const { jumpTo } = await openSynced(page, at(18));
+    const { jumpTo } = await openSynced(page, at(18), { halfTimeMs: 0 });
     await pick(page, "Fournier");
     await jumpTo(at(31));
     await expect(pickStatus(page)).toHaveText("Ingles. You picked Fournier.");

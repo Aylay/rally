@@ -15,6 +15,8 @@ async function fetchAnchor(url: string): Promise<Anchor> {
     if (!response.ok) throw new Error(`Anchor: status ${response.status}`);
     const body = await response.json();
     if (!FIELDS.every((field) => Number.isFinite(body?.[field]))) throw new Error("Anchor: missing field");
+    // Optional: an anchor without it has no half-time.
+    if (body.halfTimeMs !== undefined && !Number.isFinite(body.halfTimeMs)) throw new Error("Anchor: invalid half-time");
     return body;
   } finally {
     clearTimeout(timeout);

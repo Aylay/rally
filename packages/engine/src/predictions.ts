@@ -15,6 +15,10 @@ export interface UserPick {
   choice: string;
 }
 
+// The tally that decides a prediction: points by player or score by team.
+export const tallyOf = (state: MatchState, on: Prediction["resolveOn"]): Record<string, number> =>
+  on === "player" ? state.pointsByPlayer : state.scoreByTeam;
+
 /**
  * Returns the winning options, DERIVED from the state at resolution time.
  * resolveOn selects the tally: score by team OR points by player.

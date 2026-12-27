@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Play } from "./Plays";
 import { TEAMS, labelOf, type TeamId } from "./teams";
-import { aroundOf, text } from "./texts";
+import { aroundOf, text, timeOf } from "./texts";
 import styles from "./Score.module.css";
 
 type Props = {
@@ -9,6 +9,7 @@ type Props = {
   period: number;
   gameClock: string;
   isBreak: boolean;
+  halfTimeLeft: number;       // in seconds, 0 outside the half-time
   lastPlay: Play | undefined; // the last basket of the match
   seq: number;                // the event of the moment
 };
@@ -41,7 +42,7 @@ export const LoadingScore = () => (
   </section>
 );
 
-export default function Score({ score, period, gameClock, isBreak, lastPlay, seq }: Props) {
+export default function Score({ score, period, gameClock, isBreak, halfTimeLeft, lastPlay, seq }: Props) {
   const lead = score.team_fra - score.team_aus;
   return (
     <section aria-label={text("a11y.score")} className={styles.score}>
@@ -56,8 +57,8 @@ export default function Score({ score, period, gameClock, isBreak, lastPlay, seq
         );
       })}
       <div className={styles.clock}>
-        <p>{isBreak ? text("score.final") : text("score.period", { period })}</p>
-        <p className={styles.time}>{gameClock}</p>
+        <p>{isBreak ? text("score.final") : halfTimeLeft > 0 ? text("score.halfTime") : text("score.period", { period })}</p>
+        <p className={styles.time}>{halfTimeLeft > 0 ? timeOf(halfTimeLeft) : gameClock}</p>
       </div>
       <p className={styles.lead}>
         {lead === 0 ? text("score.level")

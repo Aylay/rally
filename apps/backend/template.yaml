@@ -103,6 +103,7 @@ Resources:
           LAST_SEQUENCE: "73"     # defaults used ONLY for seeding (afterwards the item is the reference)
           TICK_MS: "1500"
           PAUSE_MS: "15000"
+          HALF_TIME_MS: "15000"
       Policies:
         - Statement:                   # reads the anchor, and writes it when it is missing
             - Effect: Allow
