@@ -17,7 +17,7 @@ async function attempt(write) {
 }
 
 /** Reads every page of a Scan or of a Query. */
-async function readAll(send, operation, input) {
+export async function readAll(send, operation, input) {
   const items = [];
   let start;
   do {
@@ -28,7 +28,7 @@ async function readAll(send, operation, input) {
   return items;
 }
 
-export function createStore({ send, connectionsTable, namesTable, picksTable, stateTable, matchPk }) {
+export function createStore({ send, connectionsTable, namesTable, picksTable, stateTable, statsTable, matchPk }) {
   return {
     /** The shared anchor, or undefined if it has not been seeded yet. */
     async getAnchor() {
@@ -143,6 +143,46 @@ export function createStore({ send, connectionsTable, namesTable, picksTable, st
       ExpressionAttributeValues: { ":cycleIndex": number(cycleIndex) },
       ConsistentRead: true,
     }),
+
+    /** Notes that a connection saw the campaign in a loop, once, and only if it still exists. */
+    markConnectionSeen: (connectionId, cycleIndex) => attempt(send("UpdateItem", {
+      TableName: connectionsTable,
+      Key: { connectionId: text(connectionId) },
+      UpdateExpression: "SET seenCycle = :cycleIndex",
+      ConditionExpression: "attribute_exists(connectionId) AND attribute_not_exists(seenCycle) OR seenCycle < :cycleIndex",
+      ExpressionAttributeValues: { ":cycleIndex": number(cycleIndex) },
+    })),
+
+    /** Notes that a player saw the campaign in a loop. Their choices and their writes do not change. */
+    async markPlayerSeen(cycleIndex, playerId, expiresAt) {
+      await send("UpdateItem", {
+        TableName: picksTable,
+        Key: { cycleIndex: number(cycleIndex), playerId: text(playerId) },
+        UpdateExpression: "SET seen = :seen, expiresAt = :expiresAt",
+        ExpressionAttributeValues: { ":seen": number(1), ":expiresAt": ttl(expiresAt) },
+      });
+    },
+
+    async addView(campaignId, day) {
+      await send("UpdateItem", {
+        TableName: statsTable,
+        Key: { campaignId: text(campaignId), day: text(day) },
+        UpdateExpression: "ADD #views :one",
+        ExpressionAttributeNames: { "#views": "views" }, // a reserved word
+        ExpressionAttributeValues: { ":one": number(1) },
+      });
+    },
+
+    /** Adds the players of a loop to its day, in a single write, unless the loop is already counted. */
+    addLoop: (campaignId, day, cycleIndex, { players, entries, correct }) => attempt(send("UpdateItem", {
+      TableName: statsTable,
+      Key: { campaignId: text(campaignId), day: text(day) },
+      UpdateExpression: "SET lastLoop = :cycleIndex ADD players :players, entries :entries, correct :correct",
+      ConditionExpression: "attribute_not_exists(lastLoop) OR lastLoop < :cycleIndex",
+      ExpressionAttributeValues: {
+        ":cycleIndex": number(cycleIndex), ":players": number(players), ":entries": number(entries), ":correct": number(correct),
+      },
+    })),
 
     /**
      * Writes a choice and counts it, in a single write, unless the player has reached `maxWrites`.

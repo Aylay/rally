@@ -49,7 +49,7 @@ The lead is drawn over time, France above and Australia below. On the same axis,
 
 ### Colour belongs to the teams
 
-Blue is France and gold is Australia, and nothing else uses them. What belongs to the player is in the colour of the text. A single red is kept for errors, and a lost connection is not one. A colour never carries information alone: a shape, a word or a position says the same thing.
+Blue is France and gold is Australia, and nothing else uses them. Purple belongs to the sponsor, and to nothing else. What belongs to the player is in the colour of the text. A single red is kept for errors, and a lost connection is not one. A colour never carries information alone: a shape, a word or a position says the same thing.
 
 ### Light and dark, from the system
 
@@ -69,11 +69,41 @@ Every sentence of the interface is in `texts.json`, in Australian English, excep
 
 ### Nothing comes from a third party
 
-The site serves its own fonts, under an open licence. There is no analytics tool and no cookie. The browser only talks to the site and to the backend.
+The site serves its own fonts, under an open licence. There is no cookie and no analytics tool. The only thing that Rally measures is its campaign, and its own backend does the counting. The browser only talks to the site and to the backend.
 
 ### No logo, no photo
 
 The two teams and the match are named as facts. Rally shows no official logo, no player photo and no competition brand.
+
+## Sponsor
+
+### The brand is made up, and the screen says so
+
+Cuppledown Coffee presents the second prediction, to show how a sponsor could fit into a match companion. "Fictional brand" is always written next to its name, and the name is never a link. There is no prize.
+
+### The sponsor changes nothing in the game
+
+A band above the question names the brand, and a correct pick gets a message. The questions, the answers, the windows and the points are the same with or without a campaign. The campaign is one small file in the engine. Switch it off there, and the band, the message and the counting all stop. The results page stays.
+
+### The numbers are real, and public
+
+The `/campaign` page shows views, pick rate and correct picks, even when they are small. It also says how they are counted and what is left out.
+
+### A view has a definition
+
+At least half of the prediction panel must stay on screen for one second, in a visible tab, between the opening and the result. The server counts at most one view per connection and per loop.
+
+### The pick rate only covers players with a nickname
+
+Picks made without a nickname never reach the server. Counting those visitors as people who did not answer would make the rate wrong, so they only count as views.
+
+### Picks are counted once, after the result
+
+The first request for the leaderboard after the result counts the whole loop: players, picks and correct picks. A conditional write makes sure that two requests at the same moment count once. A player who has seen the prediction asks for the leaderboard even when nobody has answered, so a loop without picks is counted too. If everyone leaves before the result, that loop only counts for views.
+
+### Only daily totals are kept
+
+The totals hold no nickname, no cookie and no IP address. The marks that say who has seen the prediction stay with the connection and with the picks, and expire with them.
 
 ## Shared clock
 
@@ -133,9 +163,9 @@ Each stack accepts about 50 simultaneous connections. Beyond that, a visitor sti
 
 ### Serverless, described in one template
 
-AWS SAM describes three Lambdas, four DynamoDB tables and a WebSocket API. A portfolio project has long quiet periods, and this setup costs next to nothing when nobody is there. The Lambdas run Node 24 on arm64.
+AWS SAM describes four Lambdas, five DynamoDB tables and a WebSocket API. A portfolio project has long quiet periods, and this setup costs next to nothing when nobody is there. The Lambdas run Node 24 on arm64.
 
-### Four tables, one job each
+### Five tables, one job each
 
 | Table | Content |
 |---|---|
@@ -143,8 +173,13 @@ AWS SAM describes three Lambdas, four DynamoDB tables and a WebSocket API. A por
 | `RallyConnections` | Who is connected |
 | `RallyNames` | The lease on each nickname |
 | `RallyPicks` | The picks of each player, per loop |
+| `RallyStats` | The totals of the campaign, per day |
 
-Connections, names and picks have an expiry date, so old data removes itself.
+Connections, names and picks have an expiry date, so old data removes itself. The daily totals stay.
+
+### The numbers have their own function
+
+`rally-stats` serves the totals of the campaign. It can only read their table, and it keeps its answer for one minute, so a popular page adds few reads.
 
 ### Nicknames rely on a conditional write
 
@@ -152,7 +187,7 @@ A nickname is claimed with a single conditional write. The database settles simu
 
 ### Fixed database capacity
 
-The tables use provisioned capacity without auto scaling. All stacks together stay under 25 read units and 25 write units, which the free tier covers. A burst of traffic can slow the room down, but it cannot raise the cost of the tables.
+The tables use provisioned capacity without auto scaling. All stacks together use at most 25 read units and 25 write units, which the free tier covers. A burst of traffic can slow the room down, but it cannot raise the cost of the tables.
 
 ### Two stacks
 
@@ -162,9 +197,9 @@ Production and preview have separate tables, functions and endpoints. Each stack
 
 Each function has its own policy, limited to the tables and actions it uses.
 
-### One bundle for the WebSocket Lambda
+### One bundle for each Lambda that uses the engine
 
-The engine is TypeScript in the monorepo, and `sam build` cannot reach it from the function's folder. `pnpm backend:build` bundles both into one file, and the tests load that same file.
+The engine is TypeScript in the monorepo, and `sam build` cannot reach it from the folder of a function. `pnpm backend:build` makes one file for `rally-ws` and one for `rally-stats`, each with the parts of the engine it needs. The tests load those same files.
 
 ### The backend goes out first
 

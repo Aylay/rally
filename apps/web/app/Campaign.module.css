@@ -1,0 +1,59 @@
+.header { display: flex; align-items: center; gap: 12px; min-height: var(--head); padding-inline: var(--gutter); }
+.home { font: 900 32px/1 var(--display); color: var(--ink); text-decoration: none; padding-block: 6px; }
+.replay { padding: 3px 7px 2px; border: 2px solid var(--ink); border-radius: 3px; font: 800 18px/1 var(--display); }
+.back { margin-left: auto; font-weight: 700; color: var(--ink); padding-block: 10px; }
+.hero { padding: 20px var(--gutter) 24px; background: var(--sponsor); color: var(--on-sponsor); }
+.hero :focus-visible { outline-color: var(--on-sponsor); }
+.brand { display: flex; align-items: center; gap: 8px; font-size: 17px; }
+.brand span { margin-left: auto; font-size: 15px; }
+.cup { width: 30px; height: 30px; flex: none; }
+.hero h1 { margin: 18px 0 8px; font-size: 54px; line-height: .92; }
+.hero p { max-width: 62ch; }
+.tiles { display: grid; }
+.tiles > div { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px; padding: 12px var(--gutter); border-bottom: 1px solid var(--rule); }
+.tiles dt { font: 800 24px/1 var(--display); }
+.tiles dd { display: contents; }
+.tiles b { grid-area: 1 / 2 / 3; font: 900 56px/1 var(--display); color: var(--plum); }
+.tiles b.nothing { font-size: 28px; line-height: 56px; color: var(--ink-2); }
+.tiles span { font-size: 15px; color: var(--ink-2); }
+.message { padding: 24px var(--gutter); border-bottom: 1px solid var(--rule); font-size: 17px; font-weight: 600; }
+.columns { flex: 1; display: grid; align-content: start; }
+.days, .method { padding: 18px var(--gutter) 22px; }
+.method { background: var(--court); }
+.head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.head h2 { font-size: 24px; }
+.head span { font-size: 14px; color: var(--ink-2); }
+.days table { width: 100%; border-collapse: collapse; }
+.days th, .days td { padding: 9px 0; text-align: right; border-top: 1px solid var(--rule); font-weight: 600; }
+.days th:first-child { text-align: left; }
+.days thead th { border: 0; padding-top: 0; font-size: 14px; color: var(--ink-2); }
+.days td.none { color: var(--ink-2); font-weight: 500; }
+.method ul { list-style: none; padding: 0; }
+.method li { padding: 9px 0; border-top: 1px solid var(--rule); max-width: 70ch; }
+@media (min-width: 900px) {
+  .home { font-size: 40px; }
+  .replay { font-size: 20px; }
+  .hero { padding-block: 26px 32px; }
+  .brand { font-size: 21px; }
+  .brand span { margin-left: 4px; font-size: 17px; }
+  .cup { width: 38px; height: 38px; }
+  .hero h1 { font-size: 88px; margin: 22px 0 10px; }
+  .hero p { font-size: 18px; }
+  .tiles { grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--rule); }
+  .tiles > div { display: flex; flex-direction: column; align-items: flex-start; border: 0; padding: 22px 28px 20px; }
+  .tiles > div:first-child { padding-left: var(--gutter); }
+  .tiles > div + div { border-left: 1px solid var(--rule); }
+  .tiles dt { font-size: 30px; }
+  .tiles b { font-size: 104px; line-height: .95; margin-top: 6px; }
+  .tiles b.nothing { font-size: 48px; line-height: 99px; }
+  .tiles span { font-size: 17px; }
+  .columns { grid-template-columns: 1.18fr 1fr; align-content: stretch; }
+  .columns > .method:only-child { grid-column: 1 / -1; }
+  .days, .method { padding-top: 24px; padding-inline: var(--gutter); }
+  .head h2 { font-size: 30px; }
+}
+/* Three narrow columns: 123,456 stays in its own. */
+@media (min-width: 900px) and (max-width: 1099px) {
+  .tiles b { font-size: 80px; }
+  .tiles b.nothing { line-height: 76px; }
+}

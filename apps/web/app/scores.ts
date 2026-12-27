@@ -2,7 +2,8 @@
 //
 // Nothing runs continuously. The page knows the clock, so it knows when the standings change: it
 // asks when the connection opens, when picks close and when a prediction resolves, and only if a
-// player has answered. The last two are spread at random: every page crosses them together.
+// player has answered. For the prediction of the sponsor, it also asks when the server knows that I have
+// seen it: the loop is counted by a request that follows its result. The last two are spread at random: every page crosses them together.
 import { PREDICTIONS, type Standing } from "@rally/engine";
 import type { Connection } from "./connection";
 import type { ServerMessage } from "./messages";
@@ -141,8 +142,8 @@ export function createScores() {
 
     attach(connection: Pick<Connection, "send">) { link = connection; },
 
-    /** `hasMine`: my own confirmed picks count as answers too. */
-    setMoment(to: Moment, hasMine: (predictionId: string) => boolean) {
+    /** `hasMine`: my own confirmed picks count as answers too. `hasSeen`: the server counts me among those who have seen it. */
+    setMoment(to: Moment, hasMine: (predictionId: string) => boolean, hasSeen: (predictionId: string) => boolean) {
       const from = moment;
       moment = to;
       if (to.round !== from.round) return forget();
@@ -151,7 +152,7 @@ export function createScores() {
       const isAnswered = ({ id }: { id: string }) => hasMine(id) || store.get().answered.has(id);
       const bounds = [
         ...PREDICTIONS.filter(isAnswered).map((p) => p.lockAtSequence),
-        ...(PREDICTIONS.some(isAnswered) ? PREDICTIONS.map((p) => p.resolveAtSequence) : []),
+        ...PREDICTIONS.filter((p) => PREDICTIONS.some(isAnswered) || hasSeen(p.id)).map((p) => p.resolveAtSequence),
       ].filter(isCrossed);
       if (bounds.length > 0) ask(Math.max(...bounds), MIN_DELAY_MS + Math.round(Math.random() * SPREAD_MS));
     },

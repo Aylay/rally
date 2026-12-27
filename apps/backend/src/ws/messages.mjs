@@ -28,3 +28,9 @@ export function parsePick(body) {
   if (typeof predictionId !== "string" || typeof choice !== "string" || !Number.isInteger(cycleIndex)) return null;
   return { predictionId, choice, cycleIndex };
 }
+
+/** `{ cycleIndex }`: the prediction of the campaign was on screen in this loop. */
+export function parseSeen(body) {
+  const { cycleIndex } = parseBody(body) ?? {};
+  return Number.isInteger(cycleIndex) ? { cycleIndex } : null;
+}

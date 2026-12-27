@@ -6,3 +6,5 @@ export * from "./leaderboard";
 export * from "./clock";
 export * from "./match";
 export * from "./nickname";
+export * from "./campaign";
+export * from "./sponsor";

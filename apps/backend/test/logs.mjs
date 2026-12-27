@@ -2,10 +2,10 @@
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import { allMessages, secrets } from "./world.mjs";
 
-const ROUTES = ["$connect", "$disconnect", "join", "pick", "sync"];
+const ROUTES = ["$connect", "$disconnect", "join", "pick", "sync", "seen"];
 const REASONS = [
   "origin", "full", "malformed", "length", "charset", "reserved", "unknown-connection", "already-joined", "taken",
-  "closed-during-join", "replaced", "anchor-missing", "send-failed", "failed",
+  "closed-during-join", "replaced", "anchor-missing", "send-failed", "failed", "stats-failed",
   "not_joined", "wrong_cycle", "unknown_prediction", "unknown_choice", "not_open", "locked", "rate_limited",
 ];
 

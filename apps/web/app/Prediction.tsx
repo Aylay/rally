@@ -1,9 +1,11 @@
-import { PREDICTIONS, type MatchPrediction, type Phase, type PredictionId } from "@rally/engine";
+import { useEffect, useRef } from "react";
+import { PREDICTIONS, type Activation, type MatchPrediction, type Phase, type PredictionId } from "@rally/engine";
 import { answerOf, outcomeOf, shortOf, winnersOf } from "./outcome";
 import ErrorMark from "./ErrorMark";
 import OutcomeMark from "./OutcomeMark";
 import { choiceStateOf, isErrorText, pickTextOf, wordsOf, type ChoiceState, type PickEntry, type PickText, type PlayMode } from "./pickText";
 import Recap, { recapTitleOf, type FinalRank } from "./Recap";
+import { SponsorBand } from "./Sponsor";
 import TeamMark from "./TeamMark";
 import { labelOf, teamOf } from "./teams";
 import { partsOf, text, type TextId } from "./texts";
@@ -16,6 +18,7 @@ const QUESTIONS: Record<PredictionId, TextId> = {
   pred_bronze: "prediction.bronze.question",
 };
 
+const SHOWN_RATIO = .5;
 const LAST_RESULT_SEQUENCES = 5; // how long the last result is recalled, from the opening of the next prediction
 
 type Props = {
@@ -31,8 +34,11 @@ type Props = {
   lockFraction: number; // what is left before picks close, from 1 to 0
   breakLeft: { seconds: number; share: number } | null; // null: the match is on
   finalRank: FinalRank | null; // null: not known yet
+  activation: Activation | null; // what the sponsor shows now
+  presentedId: PredictionId | null; // the prediction it presents, for the break
   room: { view: RoomView; hasOthers: boolean };
   onPick: (predictionId: string, option: string) => void;
+  onShown: (isShown: boolean) => void; // at least half of the panel is on screen, in a visible tab
 };
 
 const timeOf = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -127,8 +133,30 @@ const Start = () => <>
   <p className={styles.note}>{text("restart.note")}</p>
 </>;
 
+/** Tells when at least half of the zone is on screen, in a visible tab. */
+function useShown(onShown: (isShown: boolean) => void) {
+  const zoneRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let isOnScreen = false;
+    const tell = () => onShown(isOnScreen && !document.hidden);
+    const observer = new IntersectionObserver((entries) => {
+      isOnScreen = entries[entries.length - 1].intersectionRatio >= SHOWN_RATIO;
+      tell();
+    }, { threshold: SHOWN_RATIO });
+    if (zoneRef.current) observer.observe(zoneRef.current);
+    document.addEventListener("visibilitychange", tell);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", tell);
+      onShown(false);
+    };
+  }, [onShown]);
+  return zoneRef;
+}
+
 export default function Prediction(props: Props) {
-  const { isLoading, active, phase, choices, arePicksUnknown, entry, mode, lockFraction, breakLeft, finalRank } = props;
+  const { isLoading, active, phase, choices, arePicksUnknown, entry, mode, lockFraction, breakLeft, finalRank, activation, presentedId, onShown } = props;
+  const contentRef = useShown(onShown);
   const pick = active ? choices[active.id] ?? null : null;
   const pickText = active && !breakLeft ? pickTextOf(entry, phase, mode) : null;
   const isError = isErrorText(pickText);
@@ -141,14 +169,16 @@ export default function Prediction(props: Props) {
         {share !== null && <div key={breakLeft ? "break" : active?.id} style={{ width: `${share * 100}%` }}
                                 className={`${styles.left} ${breakLeft ? styles.seconds : ""}`} data-bar="" />}
       </div>
-      <div className={styles.content}>
+      {/* The content, not the panel: next to a long leaderboard, the panel is a column that is mostly empty. */}
+      <div ref={contentRef} className={styles.content}>
+        {activation && !breakLeft && <SponsorBand activation={activation} />}
         {breakLeft ? <>
           <div className={styles.top} data-panel-top="">
             <span>{text("recap.countdown")}</span>
             <span className={styles.state}>{timeOf(breakLeft.seconds)}</span>
           </div>
           <h2 className={styles.title}>{recapTitleOf(finalRank, Object.keys(choices).length > 0)}</h2>
-          <Recap choices={choices} arePicksUnknown={arePicksUnknown} />
+          <Recap choices={choices} arePicksUnknown={arePicksUnknown} presentedId={presentedId} />
         </> : active ? <>
           <LastResult {...props} />
           <Question key={active.id} {...props} active={active} pick={pick} pickText={pickText} />

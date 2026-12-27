@@ -1,18 +1,20 @@
 "use client";
 // useRallyRoom — the shared room: who I am and who is there, on a single connection
-// (connection.ts). It passes the messages about the game to picks.ts and scores.ts.
+// (connection.ts). It passes the messages about the game to picks.ts and scores.ts,
+// and tells seen.ts who I am.
 // The components only display.
 //
 // - "Am I in?" has one answer: the server said `joined`. The roster never tells.
 // - A known player joins again on their own, with the same name and token, each time the
 //   connection opens. A player replaced by another tab is no longer known: only a click joins again.
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
-import { checkNickname } from "@rally/engine";
+import { checkNickname, type MatchPrediction } from "@rally/engine";
 import { createConnection, type Connection } from "./connection";
 import { parseServerMessage, type NameRefusal } from "./messages";
 import { createPicks } from "./picks";
 import type { PlayMode } from "./pickText";
 import { blankScores, createScores } from "./scores";
+import { createSeen } from "./seen";
 import { forgetPlayer, playerAtLoad, savePlayer } from "./playerStorage";
 import type { Clock } from "./useMatchClock";
 
@@ -57,8 +59,9 @@ export default function useRallyRoom(opts: {
   cycle: number; // current loop: a message about another one is ignored
   seq: number;
   clock: Clock; // "shared": the connection may open
+  presented: MatchPrediction | null; // by the sponsor, in this loop
 }) {
-  const { cycle, seq, clock } = opts;
+  const { cycle, seq, clock, presented } = opts;
   const [link, setLink] = useState<Link>("connecting");
   // The player saved by this tab, unknown to the server render. It counts until something changes.
   const saved = useSyncExternalStore(neverChanges, playerAtLoad, () => null);
@@ -75,6 +78,7 @@ export default function useRallyRoom(opts: {
   const round = `${clock}:${cycle}`;
   const [picks] = useState(createPicks);
   const [scores] = useState(createScores);
+  const [seen] = useState(createSeen);
   const picksState = useSyncExternalStore(picks.subscribe, picks.get, picks.get);
   const scoresState = useSyncExternalStore(scores.subscribe, scores.get, scores.get);
 
@@ -90,13 +94,16 @@ export default function useRallyRoom(opts: {
   function sendJoin(next: Player) {
     tokenRef.current ??= crypto.randomUUID();
     const message = { action: "join", v: 2, name: next.name, token: tokenRef.current };
-    if (connectionRef.current?.send(message, JOIN_TIMEOUT_MS)) changePlayer(next);
+    if (!connectionRef.current?.send(message, JOIN_TIMEOUT_MS)) return;
+    changePlayer(next);
+    seen.joining();
   }
 
   const onOpen = useEffectEvent(() => {
     setLink("open");
     if (playerRef.current) sendJoin({ ...playerRef.current, stage: "rejoining" });
     else connectionRef.current?.settle();
+    seen.opened();
     scores.opened();
   });
 
@@ -104,6 +111,7 @@ export default function useRallyRoom(opts: {
     setIsRosterFresh(false);
     picks.left();
     scores.closed();
+    seen.closed();
     setLink(isExhausted ? "down" : "retrying");
     if (playerRef.current) changePlayer({ ...playerRef.current, stage: "rejoining" });
     if (playerRef.current && !isExhausted) return;
@@ -115,6 +123,7 @@ export default function useRallyRoom(opts: {
     setIsRosterFresh(false);
     picks.left();
     scores.closed();
+    seen.closed();
     setLink((previous) => (previous === "open" ? "connecting" : previous));
     if (playerRef.current) changePlayer({ ...playerRef.current, stage: "rejoining" });
   });
@@ -126,6 +135,7 @@ export default function useRallyRoom(opts: {
   function leave() {
     picks.left();
     if (playerRef.current?.isConfirmed) picks.clear();
+    seen.left();
     connectionRef.current?.settle();
     forgetPlayer();
     changePlayer(null);
@@ -149,6 +159,7 @@ export default function useRallyRoom(opts: {
         setInput(message.name);
         picks.joined(saved, current.isConfirmed);
         scores.joined(message.name, Object.keys(saved).length > 0);
+        seen.joined(message.name);
         break;
       }
       case "name_taken":
@@ -174,8 +185,10 @@ export default function useRallyRoom(opts: {
   useEffect(() => {
     const moment = { round, cycle, seq };
     picks.setMoment(moment);
-    scores.setMoment(moment, picks.isConfirmed);
-  }, [picks, scores, round, cycle, seq]);
+    seen.setMoment(moment, presented);
+    const isSeen = seen.isSentAs(playerRef.current?.name ?? null);
+    scores.setMoment(moment, picks.isConfirmed, (id) => isSeen && id === presented?.id);
+  }, [picks, scores, seen, round, cycle, seq, presented]);
 
   // Declared before the effect that starts the connection: the saved player must be known when it opens.
   useEffect(() => {
@@ -192,12 +205,14 @@ export default function useRallyRoom(opts: {
     connectionRef.current = connection;
     picks.attach(connection);
     scores.attach(connection);
+    seen.attach(connection);
     return () => {
       connection.stop();
       picks.left();
       scores.closed();
+      seen.closed();
     };
-  }, [picks, scores]);
+  }, [picks, scores, seen]);
 
   useEffect(() => {
     if (clock === "shared") connectionRef.current?.start();
@@ -235,5 +250,6 @@ export default function useRallyRoom(opts: {
     scores: scoresState.round === round ? scoresState : blankScores(round),
     isOpen: link === "open",
     click: picks.click,
+    showPanel: seen.show,
   };
 }

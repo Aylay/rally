@@ -1,4 +1,5 @@
 // Shared helpers: the simulated backend, the controlled clock and the reading of the screen.
+import AxeBuilder from "@axe-core/playwright";
 import { PREDICTIONS, SEED_EVENTS, computeStandings, lifecycle } from "@rally/engine";
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 
@@ -128,6 +129,27 @@ async function simulateAnchor(page: Page, start: Position, replies: AnchorReply[
     if (reply.startsWith("without ")) delete json[reply.slice("without ".length)];
     return route.fulfill({ headers, json, status: reply === "status-500" ? 500 : 200 });
   });
+}
+
+// ---------- Simulated numbers of the campaign ----------
+
+export type Day = { day: string; views: number; players: number; entries: number; correct: number };
+/** `days`: a valid answer. `body`: any other one, as text. */
+export type StatsReply = { days: unknown[] } | { body: string } | "network" | "status-500" | "silent";
+
+/** Gives the number of requests received. */
+export async function simulateStats(page: Page, reply: StatsReply) {
+  const headers = { "access-control-allow-origin": "*" };
+  let requests = 0;
+  await page.route("https://stats.test/", (route) => {
+    requests += 1;
+    if (reply === "silent") return;
+    if (reply === "network") return route.abort();
+    if (reply === "status-500") return route.fulfill({ headers, status: 500, json: { campaignId: "cuppledown-halftime", days: [] } });
+    if ("body" in reply) return route.fulfill({ headers, body: reply.body });
+    return route.fulfill({ headers, json: { campaignId: "cuppledown-halftime", days: reply.days } });
+  });
+  return () => requests;
 }
 
 // ---------- Simulated room ----------
@@ -301,6 +323,7 @@ export class Room {
 
   get joins() { return this.received.filter((m) => m.action === "join"); }
   get picks() { return this.received.filter((m) => m.action === "pick"); }
+  get seens() { return this.received.filter((m) => m.action === "seen"); }
   get syncs() { return this.received.filter((m) => m.action === "sync").length; }
   /** Token of the last `join`. */
   get token() { return String(this.joins.at(-1)?.token); }
@@ -443,6 +466,16 @@ export async function openPage(page: Page, start: Position, options: Options = {
   return room;
 }
 
+/** Opens the page of the campaign, and waits for nothing. Gives the number of requests for the numbers. */
+export async function openCampaign(page: Page, reply: StatsReply) {
+  watchConsole(page);
+  await blockOutsideHosts(page);
+  await stopClock(page, SERVER_NOW);
+  const countRequests = await simulateStats(page, reply);
+  await page.goto("/campaign");
+  return countRequests;
+}
+
 /**
  * Lets the messages already sent, and their answers, arrive. The clock of the page is controlled but
  * the messages take real time: without this, a time limit could pass before an answer on its way.
@@ -551,6 +584,20 @@ export async function expectFontsLoaded(page: Page) {
   expect(new Set(families.filter(Boolean)).size).toBe(2);
   await expect.poll(() => page.evaluate(() => [...document.fonts].filter((f) => f.status === "loaded")
     .map((f) => f.family.replaceAll(/["']/g, "")))).toEqual(expect.arrayContaining(families));
+}
+
+// ---------- Accessibility ----------
+
+/** Every rule that axe runs by default. */
+export async function violationsOf(page: Page) {
+  // By default axe ends in a blank page, where the controlled clock acts too: the legacy mode does without it.
+  let isDone = false;
+  const analysis = new AxeBuilder({ page }).setLegacyMode().analyze().finally(() => { isDone = true; });
+  // axe waits for timers of the page, whose clock is stopped.
+  while (!isDone) await page.clock.runFor(1);
+  const { violations, passes } = await analysis;
+  expect(passes.length).toBeGreaterThan(0);
+  return violations.map(({ id, nodes }) => `${id}: ${nodes.map((node) => node.html).join(" ")}`);
 }
 
 // ---------- Player actions ----------

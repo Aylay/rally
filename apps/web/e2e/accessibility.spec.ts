@@ -1,8 +1,7 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import {
   checkConsoleAfterEachTest, expectConnecting, finalLabel, joinAsLee, leaderboard, nameStatus, notice, openLocal, openPage, openSynced, panel, pick, pickStatus,
-  loadingMain, submitName,
+  loadingMain, submitName, violationsOf,
 } from "./app";
 import { BOARD_STATES } from "./boardStates";
 import { NOTICE_STATES, NOTICE_TEXTS } from "./noticeStates";
@@ -83,18 +82,6 @@ for (const [name, open] of Object.entries(NOTICE_STATES)) {
     await open(page);
     return () => expect(notice(page)).toHaveText(NOTICE_TEXTS[name]);
   };
-}
-
-/** Every rule that axe runs by default. */
-async function violationsOf(page: Page) {
-  // By default axe ends in a blank page, where the controlled clock acts too: the legacy mode does without it.
-  let isDone = false;
-  const analysis = new AxeBuilder({ page }).setLegacyMode().analyze().finally(() => { isDone = true; });
-  // axe waits for timers of the page, whose clock is stopped.
-  while (!isDone) await page.clock.runFor(1);
-  const { violations, passes } = await analysis;
-  expect(passes.length).toBeGreaterThan(0);
-  return violations.map(({ id, nodes }) => `${id}: ${nodes.map((node) => node.html).join(" ")}`);
 }
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {

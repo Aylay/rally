@@ -1,5 +1,6 @@
 // A room without AWS: tables in memory, connections that record what they receive, a clock set by
 // the test. The real store runs on it, so its write conditions are those that decide.
+import { CAMPAIGN } from "../../../packages/engine/src/index.ts";
 import { createChannel } from "../src/ws/channel.mjs";
 import { createRoom } from "../src/ws/room.mjs";
 import { createStore } from "../src/ws/store.mjs";
@@ -13,12 +14,12 @@ export const ANCHOR = {
   baseStartedAt: { N: "1799999985000" }, lastSequence: { N: "73" }, tickMs: { N: "1500" }, pauseMs: { N: "15000" },
 };
 
-const KEYS = { Connections: ["connectionId"], Names: ["name"], Picks: ["cycleIndex", "playerId"], State: ["pk"] };
+const KEYS = { Connections: ["connectionId"], Names: ["name"], Picks: ["cycleIndex", "playerId"], State: ["pk"], Stats: ["campaignId", "day"] };
 const keyValue = (keys, item) => keys.map((key) => item[key].S ?? item[key].N).join(" ");
 
 /** Interprets the few DynamoDB expressions of the store, and throws on anything else. */
 export function createTables() {
-  const tables = { Connections: new Map(), Names: new Map(), Picks: new Map(), State: new Map() };
+  const tables = { Connections: new Map(), Names: new Map(), Picks: new Map(), State: new Map(), Stats: new Map() };
   const clone = (item) => item && structuredClone(item);
 
   function meets(condition, item, input) {
@@ -37,9 +38,14 @@ export function createTables() {
 
   function update(item, input) {
     const field = (name) => (name.startsWith("#") ? input.ExpressionAttributeNames[name] : name);
-    const [, verb, list, counter, step] = /^(SET|REMOVE) (.+?)(?: ADD (\w+) (:\w+))?$/.exec(input.UpdateExpression);
-    if (counter) item[counter] = { N: String(Number(item[counter]?.N ?? 0) + Number(input.ExpressionAttributeValues[step].N)) };
-    for (const part of list.split(", ")) {
+    // SET or REMOVE, then ADD, or one of the two alone.
+    const [, verb, list, added, addedAlone] =
+      /^(?:(SET|REMOVE) (.+?)(?: ADD (#?\w+ :\w+(?:, #?\w+ :\w+)*))?|ADD (#?\w+ :\w+(?:, #?\w+ :\w+)*))$/.exec(input.UpdateExpression);
+    for (const part of (added ?? addedAlone)?.split(", ") ?? []) {
+      const [name, step] = part.split(" ");
+      item[field(name)] = { N: String(Number(item[field(name)]?.N ?? 0) + Number(input.ExpressionAttributeValues[step].N)) };
+    }
+    for (const part of list?.split(", ") ?? []) {
       const [name, value] = part.split(" = ");
       if (verb === "SET") item[field(name)] = input.ExpressionAttributeValues[value];
       else delete item[field(name)];
@@ -69,6 +75,13 @@ export function createTables() {
     },
     Scan: (table) => ({ Items: [...table.values()].map(clone) }),
     Query: (table, keys, id, input) => {
+      if (input.KeyConditionExpression === "campaignId = :campaignId") {
+        const { S } = input.ExpressionAttributeValues[":campaignId"];
+        return {
+          Items: [...table.values()].filter((item) => item.campaignId.S === S)
+            .sort((a, b) => (a.day.S < b.day.S ? -1 : 1)).map(clone), // in the order of the sort key
+        };
+      }
       if (input.KeyConditionExpression !== "cycleIndex = :cycleIndex") throw new Error("unknown condition");
       const wanted = input.ExpressionAttributeValues[":cycleIndex"].N;
       return { Items: [...table.values()].filter((item) => item.cycleIndex.N === wanted).map(clone) };
@@ -89,11 +102,12 @@ export function createTables() {
 export const secrets = { tokens: new Set(), names: new Set(), playerIds: new Set() };
 export const allMessages = [];
 
-export function createWorld({ maxConnections = 50, anchor = ANCHOR } = {}) {
+export function createWorld({ maxConnections = 50, anchor = ANCHOR, campaign = CAMPAIGN } = {}) {
   const { tables, send } = createTables();
   if (anchor) tables.State.set("match#test", anchor);
   const world = {
     tables, now: START,
+    send,                // performs a request directly on the tables
     sent: [],            // { to, message }, in order
     dead: new Set(),     // connections that answer 410
     broken: new Set(),   // connections that fail in another way
@@ -102,7 +116,7 @@ export function createWorld({ maxConnections = 50, anchor = ANCHOR } = {}) {
   };
 
   const store = createStore({
-    connectionsTable: "Connections", namesTable: "Names", picksTable: "Picks", stateTable: "State", matchPk: "match#test",
+    connectionsTable: "Connections", namesTable: "Names", picksTable: "Picks", stateTable: "State", statsTable: "Stats", matchPk: "match#test",
     send: async (operation, input) => {
       await world.before?.(operation, input);
       const result = await send(operation, input);
@@ -119,7 +133,7 @@ export function createWorld({ maxConnections = 50, anchor = ANCHOR } = {}) {
     allMessages.push(Data);
     world.sent.push({ to: ConnectionId, message: JSON.parse(Data) });
   });
-  const handle = createRoom({ store, now: () => world.now, config: { allowedOrigins: [ORIGIN], maxConnections } });
+  const handle = createRoom({ store, now: () => world.now, campaign, config: { allowedOrigins: [ORIGIN], maxConnections } });
 
   const event = (route, connectionId, rest) => handle({ route, connectionId, ...rest }, channel);
   const post = (route) => (connectionId, message) => {
@@ -136,6 +150,8 @@ export function createWorld({ maxConnections = 50, anchor = ANCHOR } = {}) {
     legacyJoin: (id, name) => post("join")(id, { action: "join", name }),
     pick: (id, extra) => post("pick")(id, { action: "pick", predictionId: "pred_q1_leader", choice: "team_aus", cycleIndex: 1, ...extra }),
     sync: (id) => event("sync", id, { body: JSON.stringify({ action: "sync" }) }),
+    rawSeen: (id, body) => event("seen", id, { body }),
+    seen: (id, cycleIndex = 1) => event("seen", id, { body: JSON.stringify({ action: "seen", cycleIndex }) }),
     /** Moves the clock to `ms` after the start of a loop. */
     goTo: (ms, loop = 1) => { world.now = LOOP_1 + (loop - 1) * LOOP_MS + ms; },
     received: (id) => world.sent.filter((s) => s.to === id).map((s) => s.message),

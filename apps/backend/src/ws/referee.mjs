@@ -24,13 +24,15 @@ export const choicesOf = (item, predictions = PREDICTIONS) =>
 
 /**
  * The `standings` message, for `sender` (a connection).
- * `items`: the players who picked in this loop. `connections`: everyone connected.
+ * `items`: the players who picked in this loop, or only saw the campaign. `connections`: everyone connected.
  * A choice that can still change never appears in it, not even the sender's own.
  */
 export function standingsMessage({ clock: { cycleIndex, seq }, items, connections, sender }) {
   // One entry per player. The name of a connection wins over the one stored with the picks, and
   // the sender comes last: its own connection was read with the strongest guarantee.
-  const players = new Map(items.map((item) => [item.playerId, { name: item.name, item }]));
+  // Someone who only saw the campaign has not picked: they are listed while connected, like anyone.
+  const players = new Map(items.filter((item) => Object.keys(choicesOf(item)).length > 0)
+    .map((item) => [item.playerId, { name: item.name, item }]));
   for (const { playerId, name } of [...connections, sender]) {
     if (playerId) players.set(playerId, { name, item: players.get(playerId)?.item });
   }
