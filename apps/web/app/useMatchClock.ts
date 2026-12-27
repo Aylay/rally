@@ -2,16 +2,17 @@
 // useMatchClock — the position of the match. Derived from the shared anchor as soon as it is there.
 // Nothing is known before the first answer; if it is a failure, a local replay starts at the first loop.
 import { useEffect, useState } from "react";
-import { SEED_EVENTS, deriveClock, loopStartOf, sequenceStartOf, type ClockTiming } from "@rally/engine";
+import { END_OF_Q2, SEED_EVENTS, START_OF_Q3, deriveClock, loopStartOf, sequenceStartOf, type ClockTiming } from "@rally/engine";
 import { watchAnchor } from "./anchor";
 
 // Public endpoint of the anchor. Missing → the app is in local replay at once, without any request.
 const STATE_URL = process.env.NEXT_PUBLIC_RALLY_STATE_URL;
 
 const REPAINT_MS = 200;
+const STEP_MS = 500; // every countdown of the half-time changes on a multiple of it
 // Local replay only: the shared timing comes from the anchor.
 const LOCAL_TIMING: ClockTiming = {
-  lastSequence: SEED_EVENTS[SEED_EVENTS.length - 1].sequence, tickMs: 1500, pauseMs: 15_000,
+  lastSequence: SEED_EVENTS[SEED_EVENTS.length - 1].sequence, tickMs: 1500, pauseMs: 15_000, halfTimeMs: 15_000,
 };
 
 /** What is left of the break: in seconds, rounded up, and as a share of the whole break. Both 0 outside. */
@@ -24,16 +25,27 @@ export type Clock = "loading" | "shared" | "local";
 // `clock` changes together with the position: no render mixes the local replay and the shared clock.
 // `loopStartedAt`: start of the loop in ms, on the clock of the server. Null without the shared clock.
 // `timing`: the durations of the loop, those of the anchor or of the local replay.
-type Position = { clock: Clock; timing: ClockTiming; seq: number; cycle: number; paused: boolean; loopStartedAt: number | null } & Break;
-const START = { timing: LOCAL_TIMING, seq: 1, cycle: 1, paused: false, loopStartedAt: null, ...NO_BREAK };
+// `atMs`: the time since the start of the loop, see `atMsOf`.
+type Position = { clock: Clock; timing: ClockTiming; seq: number; atMs: number; cycle: number; paused: boolean; loopStartedAt: number | null } & Break;
+const START = { timing: LOCAL_TIMING, seq: 1, atMs: 0, cycle: 1, paused: false, loopStartedAt: null, ...NO_BREAK };
 
 function breakOf(msLeft: number, pauseMs: number): Break {
   const secondsLeft = Math.max(1, Math.ceil(msLeft / 1000)); // never 0:00: the break is over then
   return { secondsLeft, breakShare: Math.min(1, (secondsLeft * 1000) / pauseMs) };
 }
 
+/** The two sequences that the half-time makes longer. */
+const isAroundHalfTime = ({ halfTimeMs = 0 }: ClockTiming, seq: number) =>
+  halfTimeMs > 0 && (seq === END_OF_Q2 || seq === START_OF_Q3);
+
+/** The start of the sequence. Around the half-time, it goes on by steps, `elapsed` ms after the start of the loop. */
+function atMsOf(timing: ClockTiming, seq: number, elapsed: number): number {
+  const start = sequenceStartOf(timing, seq);
+  return isAroundHalfTime(timing, seq) ? start + Math.floor((elapsed - start) / STEP_MS) * STEP_MS : start;
+}
+
 const isSame = (a: Position, b: Position) =>
-  a.seq === b.seq && a.cycle === b.cycle && a.paused === b.paused && a.clock === b.clock && a.secondsLeft === b.secondsLeft;
+  a.seq === b.seq && a.atMs === b.atMs && a.cycle === b.cycle && a.paused === b.paused && a.clock === b.clock && a.secondsLeft === b.secondsLeft;
 
 export default function useMatchClock() {
   const [position, setPosition] = useState<Position>({ clock: STATE_URL ? "loading" : "local", ...START });
@@ -50,8 +62,9 @@ export default function useMatchClock() {
           const now = Date.now() + offset;
           const { seq, cycleIndex, paused } = deriveClock(anchor, now);
           const left = paused ? breakOf(loopStartOf(anchor, cycleIndex + 1) - now, anchor.pauseMs) : NO_BREAK;
+          const loopStartedAt = loopStartOf(anchor, cycleIndex);
           const next: Position = {
-            clock: "shared", timing: anchor, seq, cycle: cycleIndex, paused, loopStartedAt: loopStartOf(anchor, cycleIndex), ...left,
+            clock: "shared", timing: anchor, seq, atMs: atMsOf(anchor, seq, now - loopStartedAt), cycle: cycleIndex, paused, loopStartedAt, ...left,
           };
           setPosition((previous) => (isSame(previous, next) ? previous : next));
         };
@@ -71,13 +84,17 @@ export default function useMatchClock() {
       : { seq: seq + 1, cycle, paused };
     const { pauseMs } = LOCAL_TIMING;
     const left = next.paused ? breakOf(pauseMs, pauseMs) : NO_BREAK;
-    const durationMs = paused ? pauseMs : sequenceStartOf(LOCAL_TIMING, seq + 1) - sequenceStartOf(LOCAL_TIMING, seq);
-    const timer = setTimeout(() => setPosition({ clock, timing: LOCAL_TIMING, loopStartedAt: null, ...next, ...left }), durationMs);
-    if (!paused) return () => clearTimeout(timer);
+    const startMs = sequenceStartOf(LOCAL_TIMING, seq);
+    const durationMs = paused ? pauseMs : sequenceStartOf(LOCAL_TIMING, seq + 1) - startMs;
+    const atMs = sequenceStartOf(LOCAL_TIMING, next.seq);
+    const timer = setTimeout(() => setPosition({ clock, timing: LOCAL_TIMING, loopStartedAt: null, atMs, ...next, ...left }), durationMs);
+    if (!paused && !isAroundHalfTime(LOCAL_TIMING, seq)) return () => clearTimeout(timer);
 
     const end = performance.now() + durationMs;
     const countdown = setInterval(() => setPosition((previous) => {
-      const counted = { ...previous, ...breakOf(end - performance.now(), pauseMs) };
+      const msLeft = Math.max(1, end - performance.now()); // a late timer never goes past the end
+      const counted = paused ? { ...previous, ...breakOf(msLeft, pauseMs) }
+        : { ...previous, atMs: atMsOf(LOCAL_TIMING, seq, startMs + durationMs - msLeft) };
       return previous.clock !== clock || isSame(previous, counted) ? previous : counted;
     }), REPAINT_MS);
     return () => { clearTimeout(timer); clearInterval(countdown); };

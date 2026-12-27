@@ -13,7 +13,7 @@ The product and architecture decisions behind Rally, and the reason for each one
 
 ### One match, in a loop
 
-The demo replays France v Australia, the bronze medal game of the 2019 FIBA World Cup, which ended 67-59. Each event lasts 1.5 seconds, followed by a 15-second break, so a loop takes about two minutes. There is always something to watch, at any hour and in any time zone.
+The demo replays France v Australia, the bronze medal game of the 2019 FIBA World Cup, which ended 67-59. Each event lasts 1.5 seconds. Half time lasts 15 seconds, and so does the break after the final buzzer, so a loop takes about two minutes and 20 seconds. There is always something to watch, at any hour and in any time zone.
 
 ### Three predictions per loop
 
@@ -24,6 +24,10 @@ The demo replays France v Australia, the bronze medal game of the 2019 FIBA Worl
 | Winner of the bronze medal | 32 | 60 | 72 |
 
 The windows never overlap, so there is only one question at a time. Picks close before the answer is known. A correct pick is worth 10 points, and when the answer is a tie, every tied option is correct.
+
+### Half time is part of the game
+
+The match stops for 15 seconds at half time. For the first ten, the panel shows who was top scorer, how the three players compare and how your pick went. Then the last prediction opens, a few seconds before play resumes, so nobody has to choose between watching and picking.
 
 ### A nickname, no account
 
@@ -79,7 +83,7 @@ The two teams and the match are named as facts. Rally shows no official logo, no
 
 ### The brand is made up, and the screen says so
 
-Cuppledown Coffee presents the second prediction, to show how a sponsor could fit into a match companion. "Fictional brand" is always written next to its name, and the name is never a link. There is no prize.
+Cuppledown Coffee presents the second prediction and the half-time break that follows, to show how a sponsor could fit into a match companion. "Fictional brand" is always written next to its name, and the name is never a link. There is no prize.
 
 ### The sponsor changes nothing in the game
 
@@ -109,7 +113,7 @@ The totals hold no nickname, no cookie and no IP address. The marks that say who
 
 ### Derive, don't store
 
-A single timestamp, the anchor, is stored. The current loop, event and break are computed from it with modulo arithmetic. No process has to advance the match, so none can stop or drift. A function runs once an hour, only to make sure that the anchor exists. It never moves it.
+A single timestamp, the anchor, is stored. The current loop, event and break are computed from it with modulo arithmetic. No process has to advance the match, so none can stop or drift. A function runs once an hour, only to make sure that the anchor exists. It never moves it. Only the script that switches half time on or off does, once, so that loop numbers keep rising.
 
 ### Each browser corrects its own clock
 

@@ -19,8 +19,8 @@ export interface Clock {
 }
 
 // The half-time adds no sequence: it makes the end of Q2 and the start of Q3 last longer.
-const END_OF_Q2 = 31;
-const START_OF_Q3 = 32;
+export const END_OF_Q2 = 31;
+export const START_OF_Q3 = 32;
 const Q3_LEAD_MS = 4_500; // the end of the half-time, which belongs to the start of Q3
 
 /**

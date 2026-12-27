@@ -26,6 +26,20 @@ export function SponsorBand({ activation }: { activation: Activation }) {
   );
 }
 
+/** At the top of the panel at half time, on two lines. The label comes right after the brand when it is read. */
+export function SponsorHalfTime({ activation }: { activation: Activation }) {
+  const brand = text("sponsor.brand");
+  const [before, name, after] = activation === "win" ? aroundOf("sponsor.win", "brand", { brand }) : ["", brand, ""];
+  return (
+    <p className={`${styles.band} ${styles.half}`} data-sponsor={`half-${activation}`}>
+      <Cup />
+      <span>{text("sponsor.halfTime")}</span>
+      <span className={styles.name}>{before}<b>{name}</b>{after}</span>
+      <Tag />
+    </p>
+  );
+}
+
 /** During the break, under the result of the prediction it has presented. */
 export function SponsorLine() {
   return (

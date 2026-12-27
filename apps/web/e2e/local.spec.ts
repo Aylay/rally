@@ -49,8 +49,8 @@ test("plays a whole loop, then the next one", async ({ page }) => {
     await replay.playTo(17);
     await pick(page, "Mills");
     await replay.playTo(31);
-    await expect(pickStatus(page)).toHaveText("Ingles. You picked Mills.");
-    await expectMark(page, "Mills", "cross");
+    await expect(pickStatus(page)).toHaveText("You picked Mills. Equal 1st so far.");
+    await expect(panel(page).getByRole("listitem").filter({ hasText: "Mills" }).locator("[data-mark=cross]")).toBeVisible();
     await expectPoints(page, 10);
   });
 

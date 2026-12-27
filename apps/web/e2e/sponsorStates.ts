@@ -10,16 +10,16 @@ export const band = (page: Page) => panel(page).locator("[data-sponsor=presented
 export const brandLine = (page: Page) => panel(page).locator("[data-sponsor=recap]");
 
 /** Lee joins while the second prediction is open, and picks, or not. */
-export async function openTopScorer(page: Page, choice: string | null) {
-  const app = await openSynced(page, at(18));
+export async function openTopScorer(page: Page, choice: string | null, options: Parameters<typeof openSynced>[2] = {}) {
+  const app = await openSynced(page, at(18), options);
   await joinAsLee(page);
   if (choice) await pick(page, choice);
   return app;
 }
 
-/** Lee has picked, and the match is at `sequence`. */
+/** Lee has picked, and the match is at `sequence`. Without a half-time: the result stays in the panel of the prediction. */
 async function openAfter(page: Page, choice: string, sequence: number, activation: "presented" | "win") {
-  const { jumpTo } = await openTopScorer(page, choice);
+  const { jumpTo } = await openTopScorer(page, choice, { halfTimeMs: 0 });
   await jumpTo(at(sequence));
   await expect(band(page)).toHaveAttribute("data-sponsor", activation);
 }

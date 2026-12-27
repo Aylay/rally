@@ -4,7 +4,7 @@ import { PREDICTIONS } from "@rally/engine";
 import { expect, test, type Page } from "@playwright/test";
 import { createSeen } from "../app/seen";
 import {
-  MAX_RANDOM, checkConsoleAfterEachTest, expectCanJoin, expectJoined, expectRetryAfter, joinAsLee, nameField, notice, openLocal, openPage, openSynced,
+  MAX_RANDOM, checkConsoleAfterEachTest, expectCanJoin, expectJoined, expectRetryAfter, joinAsLee, msBetween, nameField, notice, openLocal, openPage, openSynced,
   panel, setTabHidden, sharedLoop, untilArmed, type Room,
 } from "./app";
 import { LEE } from "./panelStates";
@@ -80,7 +80,7 @@ test("the result is still in time", async ({ page }) => {
 
 test("nothing if the window closes during the delay, then once in the next loop", async ({ page }) => {
   const app = await openSynced(page, at(16), { random: MAX_RANDOM });
-  await jumpAndWatch(page, app, 30);
+  await untilArmed(page, VIEW_MS, () => app.jumpToTime(msBetween(1, 32) - 2_250));
   await app.run(2_400); // the last 100 ms of the delay are left
   await expect(page.locator('[data-now="32"]')).toBeVisible();
   await app.run(3_600);
