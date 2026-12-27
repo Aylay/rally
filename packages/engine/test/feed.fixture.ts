@@ -1,7 +1,7 @@
 // A trial feed: the whole match, with sequences 29 and 30 first given to Mills, then corrected.
-import { SEED_EVENTS, feedIdOf, type FeedEvent, type FeedMessage } from "../src/index";
+import { SEED_EVENTS, feedIdOf, type ClockTiming, type FeedEvent, type FeedMessage } from "../src/index";
 
-export const TICK_MS = 1500;
+export const TIMING: ClockTiming = { lastSequence: 73, tickMs: 1500, pauseMs: 15_000 };
 
 const feedEvent = (sequence: number): FeedEvent => {
   const { matchId: _matchId, descriptionFr: _descriptionFr, ...event } = SEED_EVENTS.find((e) => e.sequence === sequence)!;

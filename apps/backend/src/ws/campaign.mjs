@@ -1,7 +1,7 @@
 // What the campaign counts in a loop. Pure functions, on top of the engine: the campaign, the
 // sequences and the right answer all come from it.
 import {
-  PREDICTIONS, SEED_EVENTS, deriveState, isCampaignOn, isWinningChoice, loopStartOf,
+  PREDICTIONS, SEED_EVENTS, deriveState, isCampaignOn, isWinningChoice, loopStartOf, sequenceStartOf,
 } from "../../../../packages/engine/src/index.ts";
 
 /**
@@ -14,7 +14,7 @@ export function campaignIn(campaign, anchor, cycleIndex) {
   if (!campaign || !isCampaignOn(campaign, loopStartedAt)) return null;
   const prediction = PREDICTIONS.find((p) => p.id === campaign.predictionId);
   if (!prediction) return null;
-  const opensAt = loopStartedAt + (prediction.openAtSequence - 1) * anchor.tickMs;
+  const opensAt = loopStartedAt + sequenceStartOf(anchor, prediction.openAtSequence);
   return { prediction, day: new Date(opensAt).toISOString().slice(0, 10) };
 }
 

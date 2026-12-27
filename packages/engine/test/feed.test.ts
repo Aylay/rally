@@ -3,7 +3,7 @@ import {
   BOTS, SEED_EVENTS, botPick, computeStandings, deriveState, feedIdOf, makeRng, mergeFeed, missingIn,
   resultOf, tallyAtLock, type FeedMessage,
 } from "../src/index";
-import { FEED, TICK_MS, knownAt, messageOf, without } from "./feed.fixture";
+import { FEED, TIMING, knownAt, messageOf, without } from "./feed.fixture";
 import { CORRECT_ANSWERS, H1_TOP_SCORER, PREDICTIONS, Q1_LEADER } from "./predictions.fixture";
 
 // Everything that every client must agree on, in one string.
@@ -11,12 +11,12 @@ const viewOf = (messages: FeedMessage[]) => JSON.stringify({
   events: mergeFeed(messages),
   results: PREDICTIONS.map((p) => resultOf(p, messages)),
   botPicks: PREDICTIONS.map((p) => {
-    const tally = tallyAtLock(p, messages, TICK_MS);
+    const tally = tallyAtLock(p, messages, TIMING);
     return tally && BOTS.map((b) => botPick(1, p.id, b, p.options, tally));
   }),
   missing: missingIn(messages, FEED).map(feedIdOf),
   standings: computeStandings({
-    cycleIndex: 1, seq: 73, messages, tickMs: TICK_MS, predictions: PREDICTIONS, humanPicks: { Ada: CORRECT_ANSWERS },
+    cycleIndex: 1, seq: 73, messages, timing: TIMING, predictions: PREDICTIONS, humanPicks: { Ada: CORRECT_ANSWERS },
   }),
 });
 
@@ -131,18 +131,18 @@ describe("tally at the lock", () => {
     { at: 36_000, ingles: 6, mills: 8, fournier: 4 },
     { at: 36_001, ingles: 9, mills: 5, fournier: 4 },
   ])("a correction planned at $at ms gives Ingles $ingles, Mills $mills", ({ at, ingles, mills, fournier }) => {
-    expect(tallyAtLock(H1_TOP_SCORER, correctedAt(at), TICK_MS))
+    expect(tallyAtLock(H1_TOP_SCORER, correctedAt(at), TIMING))
       .toMatchObject({ player_ingles: ingles, player_mills: mills, player_fournier: fournier });
   });
 
   test("is unknown without sequence 24, and does not need sequence 25", () => {
     const messages = correctedAt(36_000);
-    expect(tallyAtLock(H1_TOP_SCORER, without(messages, "event#024#1"), TICK_MS)).toBeNull();
-    expect(tallyAtLock(H1_TOP_SCORER, without(messages, "event#025#1"), TICK_MS))
-      .toEqual(tallyAtLock(H1_TOP_SCORER, messages, TICK_MS));
+    expect(tallyAtLock(H1_TOP_SCORER, without(messages, "event#024#1"), TIMING)).toBeNull();
+    expect(tallyAtLock(H1_TOP_SCORER, without(messages, "event#025#1"), TIMING))
+      .toEqual(tallyAtLock(H1_TOP_SCORER, messages, TIMING));
   });
 
   test("counts by team when the prediction is about teams", () => {
-    expect(tallyAtLock(Q1_LEADER, FEED, TICK_MS)).toEqual({ team_aus: 13, team_fra: 6 });
+    expect(tallyAtLock(Q1_LEADER, FEED, TIMING)).toEqual({ team_aus: 13, team_fra: 6 });
   });
 });

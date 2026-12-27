@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { BOTS, SEED_EVENTS, computeStandings, type FeedMessage } from "../src/index";
-import { FEED, TICK_MS, knownAt, without } from "./feed.fixture";
+import { FEED, TIMING, knownAt, without } from "./feed.fixture";
 import { CORRECT_ANSWERS, PREDICTIONS } from "./predictions.fixture";
 
 type Picks = Record<string, Record<string, string>>;
@@ -54,7 +54,7 @@ describe("leaderboard from the feed", () => {
   const PICKS: Picks = { Ada: CORRECT_ANSWERS, Bob: { pred_h1_topscorer: "player_mills" } };
 
   const fromFeed = (cycleIndex: number, seq: number, messages: FeedMessage[]) =>
-    computeStandings({ cycleIndex, seq, messages, tickMs: TICK_MS, predictions: PREDICTIONS, humanPicks: PICKS });
+    computeStandings({ cycleIndex, seq, messages, timing: TIMING, predictions: PREDICTIONS, humanPicks: PICKS });
   const rowsOf = (messages: FeedMessage[], seq: number) =>
     fromFeed(1, seq, messages).map((s) => `${s.name} ${s.points}`);
 

@@ -9,7 +9,7 @@ import { useNotice } from "./Notice";
 import Plays from "./Plays";
 import Prediction from "./Prediction";
 import Score, { LoadingScore } from "./Score";
-import useMatchClock, { TICK_MS } from "./useMatchClock";
+import useMatchClock from "./useMatchClock";
 import useIsSlow from "./useIsSlow";
 import useRallyRoom from "./useRallyRoom";
 
@@ -17,7 +17,7 @@ import { boardOf, chipOf, isMine, marksOf, myRankSince } from "./board";
 import { outcomeOf, winnersOf } from "./outcome";
 import { choiceOf, isRosterLive } from "./pickText";
 import { SLOW_MS } from "./scores";
-import { CAMPAIGN, SEED_EVENTS, PREDICTIONS, activationOf, deriveState, isCampaignOn, lifecycle } from "@rally/engine";
+import { CAMPAIGN, SEED_EVENTS, PREDICTIONS, activationOf, deriveState, isCampaignOn, lifecycle, sequenceStartOf } from "@rally/engine";
 import type { Phase } from "@rally/engine";
 
 // Points by event type — DISPLAY only (the +2/+3 of the scoring plays). The score itself
@@ -25,7 +25,7 @@ import type { Phase } from "@rally/engine";
 const PTS: Record<string, number> = { shot_2pts: 2, shot_3pts: 3, free_throw: 1 };
 
 export default function Home() {
-  const { clock, seq, cycle, paused, loopStartedAt, secondsLeft, breakShare } = useMatchClock();
+  const { clock, timing, seq, cycle, paused, loopStartedAt, secondsLeft, breakShare } = useMatchClock();
   const isLoading = clock === "loading"; // neither the loop nor the sequence means anything yet
 
   // The sponsor: the engine alone decides when it is shown.
@@ -49,7 +49,7 @@ export default function Home() {
   const lastResolved = [...PREDICTIONS].reverse().find((p) => lifecycle(p, seq) === "resolved");
   const active = inFlight ?? lastResolved ?? null;
   const phase: Phase = active ? lifecycle(active, seq) : "hidden";
-  const secondsToLock = active ? Math.max(0, Math.ceil((active.lockAtSequence - seq) * TICK_MS / 1000)) : 0;
+  const secondsToLock = active ? Math.max(0, Math.ceil((sequenceStartOf(timing, active.lockAtSequence) - sequenceStartOf(timing, seq)) / 1000)) : 0;
   const lockFraction = active ? Math.max(0, Math.min(1, (active.lockAtSequence - seq) / (active.lockAtSequence - active.openAtSequence))) : 0;
 
   // Leaderboard OF THE LOOP: the rows of the server as soon as a player has answered. My points are those of my row.
