@@ -17,6 +17,23 @@ const leadAt = (sequence: number) => {
   return team_fra - team_aus;
 };
 
+/** The ends of the quarters, in sequences: 0, 25, 50, 75 and 100% of the width. */
+const QUARTER_ENDS = [0, 16, 31, 52, 73];
+
+/** The end of a sequence, as a share of the width. */
+function shareAt(sequence: number) {
+  const quarter = QUARTER_ENDS.findIndex((end) => sequence <= end) || 1;
+  const start = QUARTER_ENDS[quarter - 1], end = QUARTER_ENDS[quarter];
+  return (quarter - 1 + (sequence - start) / (end - start)) / 4;
+}
+
+/** The sequence that ends at this position, in px. It throws when there is none. */
+function sequenceAt(x: number, width: number, tolerance: number) {
+  const found = [0, ...SEQUENCES].filter((sequence) => Math.abs(shareAt(sequence) * width - x) <= tolerance);
+  if (found.length !== 1) throw new Error(`${x} px of ${width}: ${found.length} sequences end there`);
+  return found[0];
+}
+
 const lock = (page: Page) => line(page).locator("[data-lock]");
 
 /** The line shows this sequence, and nothing moves any more. */
@@ -26,25 +43,35 @@ async function expectAt(page: Page, sequence: number) {
 }
 
 /** The columns, measured: the lead in points, above zero for France, and the edges in sequences. */
-const columnsOf = (page: Page) => line(page).locator("[data-lead]").evaluateAll((columns) => columns.map((e) => {
-  const zone = e.parentElement!.getBoundingClientRect(), box = e.getBoundingClientRect();
-  const zero = zone.top + zone.height / 2, point = zone.height / 32, step = zone.width / 73;
-  const above = (zero - box.top) / point, below = (box.bottom - zero) / point;
-  return {
-    sequence: Math.round(box.right / step), start: Math.round(box.left / step),
-    lead: Math.round((above > below ? above : -below) * 100) / 100,
-    base: Math.round(Math.min(above, below)) + 0, // what goes past zero, on the other side
-  };
-}));
+async function columnsOf(page: Page) {
+  const columns = await line(page).locator("[data-lead]").evaluateAll((elements) => elements.map((e) => {
+    const zone = e.parentElement!.getBoundingClientRect(), box = e.getBoundingClientRect();
+    const zero = zone.top + zone.height / 2, point = zone.height / 32;
+    const above = (zero - box.top) / point, below = (box.bottom - zero) / point;
+    return {
+      left: box.left - zone.left, right: box.right - zone.left, width: zone.width,
+      lead: Math.round((above > below ? above : -below) * 100) / 100,
+      base: Math.round(Math.min(above, below)) + 0, // what goes past zero, on the other side
+    };
+  }));
+  return columns.map(({ left, right, width, lead, base }) =>
+    ({ sequence: sequenceAt(right, width, 1), start: sequenceAt(left, width, 1), lead, base }));
+}
 
 const expectedColumns = (upTo: number) => SEQUENCES.filter((s) => s <= upTo && leadAt(s) !== 0)
   .map((s) => ({ sequence: s, start: s - 1, lead: leadAt(s), base: 0 }));
 
-/** The outline, as the lead after each sequence. */
-const outlineOf = (page: Page) => line(page).locator("[data-now]").evaluate((now) => {
-  const path = now.parentElement!.querySelector(":scope > svg path")!.getAttribute("d")!;
-  return [...path.matchAll(/V(-?\d+)H(\d+)/g)].map(([, y, x]) => [Number(x), -Number(y) + 0]);
-});
+/** The outline, measured, as the lead after each sequence. */
+async function outlineOf(page: Page) {
+  const { points, width } = await line(page).locator("[data-now]").evaluate((now) => {
+    const zone = now.parentElement!.getBoundingClientRect();
+    const path = now.parentElement!.querySelector<SVGPathElement>(":scope > svg path")!, matrix = path.getScreenCTM()!;
+    const points = [...path.getAttribute("d")!.matchAll(/V(-?\d+)H([\d.]+)/g)]
+      .map(([, y, x]) => ({ x: Number(x) * matrix.a + matrix.e - zone.left, lead: -Number(y) + 0 }));
+    return { points, width: zone.width };
+  });
+  return points.map(({ x, lead }) => [sequenceAt(x, width, .1), lead]);
+}
 
 test.describe("lead", () => {
   test("one column per event where a team leads, down to 15 points below zero", async ({ page }) => {
@@ -86,7 +113,7 @@ test.describe("lead", () => {
     for (const sequence of [6, 38, 60]) {
       if (sequence > 6) await jumpTo(at(sequence));
       await expectAt(page, sequence);
-      const now = (sequence / 73) * page.viewportSize()!.width;
+      const now = shareAt(sequence) * page.viewportSize()!.width;
       const rights = await line(page).locator("[data-lead], [data-now] ~ svg path, svg path[d^=M0]")
         .evaluateAll((drawn) => drawn.map((e) => e.getBoundingClientRect().right));
       expect(rights.length).toBeGreaterThan(1);
@@ -101,7 +128,7 @@ for (const width of [390, 1440]) {
     test.use({ viewport: { width, height: 900 } });
     test("the line and the track are on the same scale", async ({ page }) => {
       const { jumpTo } = await openSynced(page, at(1));
-      const x = (sequences: number) => (sequences / 73) * width;
+      const x = (sequence: number) => shareAt(sequence) * width;
       const boxOf = async (selector: string) => {
         const box = await line(page).locator(selector).boundingBox();
         if (!box) throw new Error(`${selector} is not displayed`);
@@ -112,6 +139,7 @@ for (const width of [390, 1440]) {
       for (const [period, first] of [[2, 17], [3, 32], [4, 53]]) {
         expectNear((await boxOf(`[data-quarter="${period}"]`)).left, x(first - 1));
       }
+      expectNear((await boxOf('[data-quarter="3"]')).left, width / 2); // half time
       for (const { id, openAtSequence, lockAtSequence, resolveAtSequence } of PREDICTIONS) {
         const box = await boxOf(`[data-window=${id}]`), closed = await boxOf(`[data-closed=${id}]`);
         expectNear(box.left, x(openAtSequence - 1));
@@ -125,11 +153,13 @@ for (const width of [390, 1440]) {
         expectNear(center, x(lockAtSequence - 1));
         expectNear(center, closed.left);
       }
-      for (const [loop, sequences] of [[2, [1, 6, 16, 17, 38, 60, 72]]] as const) {
+      for (const [loop, sequences] of [[2, [1, 6, 16, 17, 31, 38, 60, 72]]] as const) {
         for (const sequence of sequences) {
           await jumpTo(at(sequence, loop));
           await expectAt(page, sequence);
-          expectNear((await boxOf("[data-now]")).center, x(sequence));
+          const { center } = await boxOf("[data-now]");
+          expectNear(center, x(sequence));
+          if (sequence === 31) expectNear(center, width / 2); // half time
         }
       }
       await jumpTo(at(73, 2));

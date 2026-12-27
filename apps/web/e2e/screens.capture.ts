@@ -165,6 +165,7 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
   },
   "second-quarter": (page) => openRanked(page, { loop: 1, sequence: 18 }),
   "widest-lead": (page) => openRanked(page, { loop: 1, sequence: 38 }),
+  "last-sequence": (page) => openRanked(page, { loop: 1, sequence: 73 }),
   "bronze-locked": async (page) => {
     await openAllPicked(page);
     await expect(pickStatus(page)).toHaveText("Your pick: France. Waiting for the result.");
