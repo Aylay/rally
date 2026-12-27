@@ -1,36 +1,24 @@
-// Reader: derives the loop and the sequence from the base anchor (modulo). Neither is stored.
-import { execSync } from "node:child_process";
+// Reader: derives the loop and the sequence from the anchor, with the clock of the engine. Neither is stored.
+import { deriveClock, halfTimeLeftOf, loopStartOf } from "../../../packages/engine/src/clock.ts";
+import { readAnchor } from "./anchor.mjs";
 
-const REGION = process.env.AWS_REGION || "eu-west-3";
 const TABLE = process.env.RALLY_TABLE || "RallyState";
-const PK = "match#fra_aus_2019";
 
-let item;
+let anchor;
 try {
-  const raw = execSync(
-    `aws dynamodb get-item --region ${REGION} --table-name ${TABLE} ` +
-    `--key '{"pk":{"S":"${PK}"}}' --output json`,
-    { encoding: "utf8" }
-  );
-  item = JSON.parse(raw).Item;
-} catch (e) { console.error("get-item:", e.message.split("\n")[0]); process.exit(1); }
-if (!item) { console.log("No anchor (invoke the Lambda once to seed it)."); process.exit(0); }
+  anchor = readAnchor(TABLE);
+} catch (e) { console.error(e.message); process.exit(1); }
+if (!anchor) { console.log("No anchor (invoke the Lambda once to seed it)."); process.exit(0); }
 
-const baseStartedAt = Number(item.baseStartedAt.N);
-const tickMs  = Number(item.tickMs.N);
-const lastSeq = Number(item.lastSequence.N);
-const pauseMs = Number(item.pauseMs.N);
+const now = Date.now();
+const { lastSequence } = anchor;
+const { cycleIndex, seq, paused } = deriveClock(anchor, now);
+const halfTimeLeft = halfTimeLeftOf(anchor, now);
+const within = now - loopStartOf(anchor, cycleIndex); // position WITHIN that loop
 
-const playMs  = lastSeq * tickMs;
-const cycleMs = playMs + pauseMs;
+const phase = paused ? "PAUSE (final)"
+  : halfTimeLeft > 0 ? `HALF TIME (${Math.ceil(halfTimeLeft / 1000)}s left)`
+  : "PLAYING";
 
-const total = Date.now() - baseStartedAt;   // time elapsed since the fixed origin
-const cycleIndex = Math.floor(total / cycleMs);  // which loop (derived, starting at 0)
-const within = total % cycleMs;                  // position WITHIN that loop
-
-let phase, seq;
-if (within < playMs) { phase = "PLAYING";       seq = Math.min(Math.floor(within / tickMs) + 1, lastSeq); }
-else                 { phase = "PAUSE (final)"; seq = lastSeq; }
-
-const bar = "█".repeat(Math.round((seq / lastSeq) * 24)).padEnd(24, "·");
-console.log(`cycle #${cycleIndex}  [${bar}]  seq ${String(seq).padStart(2)}/${lastSeq}  ${phase}  (loop +${(within/1000).toFixed(0)}s)`);
+const bar = "█".repeat(Math.round((seq / lastSequence) * 24)).padEnd(24, "·");
+console.log(`cycle #${cycleIndex}  [${bar}]  seq ${String(seq).padStart(2)}/${lastSequence}  ${phase}  (loop +${(within/1000).toFixed(0)}s)`);

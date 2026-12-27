@@ -1,6 +1,7 @@
 // feed.ts — the match received message by message. Messages may come late, twice or wrong and
 // then corrected: the match is the MERGE of the known messages, whatever their order of arrival.
 import { SEED_EVENTS, type GameEvent } from "./events";
+import { sequenceStartOf, type ClockTiming } from "./clock";
 import { deriveState } from "./engine";
 import { resolve, tallyOf } from "./predictions";
 import type { ScorablePrediction } from "./leaderboard";
@@ -91,10 +92,10 @@ export function resultOf(
 export function tallyAtLock(
   prediction: Pick<ScorablePrediction, "lockAtSequence" | "resolveOn">,
   messages: FeedMessage[],
-  tickMs: number,
+  timing: ClockTiming,
 ): Record<string, number> | null {
   const { lockAtSequence, resolveOn } = prediction;
-  const events = mergeFeed(messages.filter((m) => m.at <= lockAtSequence * tickMs));
+  const events = mergeFeed(messages.filter((m) => m.at <= sequenceStartOf(timing, lockAtSequence + 1)));
   if (!isCompleteTo(events, lockAtSequence)) return null;
   return tallyOf(deriveState(events, lockAtSequence), resolveOn);
 }

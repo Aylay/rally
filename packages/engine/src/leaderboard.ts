@@ -5,6 +5,7 @@ import type { GameEvent } from "./events";
 import { deriveState } from "./engine";
 import { resolve, tallyOf } from "./predictions";
 import { BOTS, botPick } from "./bots";
+import type { ClockTiming } from "./clock";
 import { resultOf, tallyAtLock, type FeedMessage } from "./feed";
 
 // The minimum the leaderboard needs (match.ts adds the opening sequence).
@@ -20,8 +21,8 @@ export interface Standing { rank: number; id: string; name: string; isBot: boole
 
 // The match: the whole event stream, or the feed messages known so far. One or the other.
 export type MatchSource =
-  | { events: GameEvent[]; messages?: never; tickMs?: never }
-  | { messages: FeedMessage[]; tickMs: number; events?: never };
+  | { events: GameEvent[]; messages?: never; timing?: never }
+  | { messages: FeedMessage[]; timing: ClockTiming; events?: never };
 
 // What a prediction needs from the match: its correct answers and the tally the bots pick on.
 // null: not known yet.
@@ -35,7 +36,7 @@ function outcomeOf(p: ScorablePrediction, source: MatchSource) {
   }
   return {
     winners: resultOf(p, source.messages)?.winners ?? null,
-    tally: tallyAtLock(p, source.messages, source.tickMs),
+    tally: tallyAtLock(p, source.messages, source.timing),
   };
 }
 
