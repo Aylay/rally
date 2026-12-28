@@ -9,3 +9,4 @@ export * from "./match";
 export * from "./nickname";
 export * from "./campaign";
 export * from "./sponsor";
+export * from "./scenario";
