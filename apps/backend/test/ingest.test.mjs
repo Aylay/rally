@@ -1,6 +1,7 @@
 // The rules of rally-ingest, with its real store on the tables in memory.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { SEED_EVENTS, feedIdOf, feedOf, loopStartOf, mergeFeed } from "../../../packages/engine/src/index.ts";
+import { createBroadcast } from "../src/ingest/broadcast.mjs";
 import { createIngest } from "../src/ingest/ingest.mjs";
 import { createFeedStore } from "../src/ingest/store.mjs";
 import { ANCHOR, LOOP_1, LOOP_MS, createTables } from "./world.mjs";
@@ -45,6 +46,7 @@ function createFeed({ anchor = ANCHOR, isFeedOn = true } = {}) {
         return send(operation, input);
       },
     }),
+    broadcast: createBroadcast({ send, connectionsTable: "Connections" }), // an empty room
     now: () => feed.now,
     isFeedOn,
   });
@@ -52,7 +54,9 @@ function createFeed({ anchor = ANCHOR, isFeedOn = true } = {}) {
   feed.send = (messages, extra) => handle({ cycleIndex: 1, messages, ...extra });
   return feed;
 }
-const result = (accepted, duplicates, refused) => ({ accepted, duplicates, refused });
+// The room is empty: nobody receives what is kept.
+const result = (accepted, duplicates, refused) =>
+  ({ accepted, duplicates, refused, delivered: accepted + duplicates > 0 ? 0 : null });
 
 let lines;
 const logged = () => lines.map((line) => JSON.parse(line));

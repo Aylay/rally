@@ -4,6 +4,7 @@ import { deriveClock, feedOf, loopStartOf } from "../../../../packages/engine/sr
 import { IDLE_MS } from "./lease.mjs";
 
 const RENEW_MS = 10_000;
+const EMPTY_MS = 30_000; // looked at on each answer: no timer watches the room
 const MAX_RUN_MS = 10 * 60_000; // checked after the last message of a loop: a run always ends with a whole loop
 
 // Logs say what happened, never who: a run is never named.
@@ -22,6 +23,7 @@ export function createEmitter({ store, lease, now, wait, newRunId, deliver }) {
     if (!(await lease.start(given, runId, startedAt)).ok) return logStop("lease-lost", 0);
 
     let count = 0;
+    let emptySince; // when an answer first said that nobody received anything
     let reason; // why the run stops: the first reason found
     const stopping = new AbortController();
     const { signal } = stopping;
@@ -53,13 +55,23 @@ export function createEmitter({ store, lease, now, wait, newRunId, deliver }) {
       }
     }
 
+    /** `delivered`: connections that received the last messages, or null when it is not known: nothing changes. */
+    function noteRoom(delivered) {
+      if (delivered > 0) emptySince = undefined;
+      if (delivered !== 0) return;
+      const at = now();
+      emptySince ??= at;
+      if (at - emptySince >= EMPTY_MS) stop("empty");
+    }
+
     /** Sends messages in one call, and once more if it fails. After that, they will be missing. */
     async function send(cycleIndex, messages, isCatchUp) {
       count += messages.length;
       for (let tries = 0; tries < 2 && !signal.aborted; tries++) {
         try {
-          const { refused } = await deliver({ cycleIndex, isCatchUp, messages });
+          const { refused, delivered } = await deliver({ cycleIndex, isCatchUp, messages });
           if (refused > 0) stop("refused");
+          noteRoom(delivered);
           return;
         } catch (e) {
           logError("send-failed", e);

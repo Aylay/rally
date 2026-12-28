@@ -1,4 +1,4 @@
-// Rally — WebSocket Lambda: presence, nicknames, picks, standings, campaign counters and start of the feed,
+// Rally — WebSocket Lambda: presence, nicknames, picks, standings, campaign counters, start and catch-up of the feed,
 // for every route. This file only connects the room to AWS. The rules are in room.mjs, referee.mjs,
 // campaign.mjs and watch.mjs.
 import { randomUUID } from "node:crypto";
@@ -33,6 +33,7 @@ const handle = createRoom({
     picksTable: env.PICKS_TABLE,
     stateTable: env.STATE_TABLE,
     statsTable: env.STATS_TABLE,
+    feedTable: env.FEED_TABLE,
     matchPk: env.MATCH_PK,
   }),
   now: Date.now,

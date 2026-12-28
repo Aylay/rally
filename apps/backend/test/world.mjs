@@ -1,10 +1,10 @@
 // A room without AWS: tables in memory, connections that record what they receive, a clock set by
 // the test. The real store runs on it, so its write conditions are those that decide.
-import { CAMPAIGN } from "../../../packages/engine/src/index.ts";
+import { CAMPAIGN, deriveClock } from "../../../packages/engine/src/index.ts";
 import { createLease } from "../src/feed/lease.mjs";
 import { createChannel } from "../src/ws/channel.mjs";
 import { createRoom } from "../src/ws/room.mjs";
-import { createStore } from "../src/ws/store.mjs";
+import { createStore, read } from "../src/ws/store.mjs";
 import { createWatch } from "../src/ws/watch.mjs";
 
 export const START = 1_800_000_000_000;
@@ -122,6 +122,7 @@ export function createWorld({ maxConnections = 50, anchor = ANCHOR, campaign = C
     broken: new Set(),   // connections that fail in another way
     before: undefined,   // called before each request with (operation, input)
     after: undefined,    // the same, after each request
+    beforePost: undefined, // called before each message with (connectionId, message)
     started: [],         // the ids given to rally-feed, in order
     startFeed: undefined, // called with each of them: it can run the feed, or fail
   };
@@ -136,7 +137,7 @@ export function createWorld({ maxConnections = 50, anchor = ANCHOR, campaign = C
     return result;
   };
   const store = createStore({
-    connectionsTable: "Connections", namesTable: "Names", picksTable: "Picks", stateTable: "State", statsTable: "Stats", matchPk: "match#test",
+    connectionsTable: "Connections", namesTable: "Names", picksTable: "Picks", stateTable: "State", statsTable: "Stats", feedTable: "Feed", matchPk: "match#test",
     send: request,
   });
   let runs = 0;
@@ -150,6 +151,7 @@ export function createWorld({ maxConnections = 50, anchor = ANCHOR, campaign = C
     newRunId: () => `taken-${++runs}`,
   });
   const channel = createChannel(async ({ ConnectionId, Data }) => {
+    await world.beforePost?.(ConnectionId, JSON.parse(Data));
     if (world.dead.has(ConnectionId)) throw Object.assign(new Error(`${ConnectionId} ${Data}`), { name: "GoneException" });
     if (world.broken.has(ConnectionId)) throw Object.assign(new Error(`${ConnectionId} ${Data}`), { name: "LimitExceededException" });
     allMessages.push(Data);
@@ -163,8 +165,13 @@ export function createWorld({ maxConnections = 50, anchor = ANCHOR, campaign = C
     if (typeof message.token === "string") secrets.tokens.add(message.token);
     return event(route, connectionId, { body: JSON.stringify(message) });
   };
+  /** The current loop: the one that a page on time asks for. */
+  const currentLoop = () => {
+    const item = tables.State.get("match#test");
+    return item ? deriveClock(read(item), world.now).cycleIndex : 1;
+  };
   return Object.assign(world, {
-    event,
+    event, channel,
     connect: (id, headers = { Origin: ORIGIN }) => event("$connect", id, { headers }),
     disconnect: (id) => event("$disconnect", id),
     rawJoin: post("join"),
@@ -175,7 +182,7 @@ export function createWorld({ maxConnections = 50, anchor = ANCHOR, campaign = C
     rawSeen: (id, body) => event("seen", id, { body }),
     seen: (id, cycleIndex = 1) => event("seen", id, { body: JSON.stringify({ action: "seen", cycleIndex }) }),
     rawWatch: (id, body) => event("watch", id, { body }),
-    watch: (id, isActive = true) => event("watch", id, { body: JSON.stringify({ action: "watch", cycleIndex: 1, isActive }) }),
+    watch: (id, isActive = true, cycleIndex = currentLoop()) => event("watch", id, { body: JSON.stringify({ action: "watch", cycleIndex, isActive }) }),
     /** Moves the clock to `ms` after the start of a loop. */
     goTo: (ms, loop = 1) => { world.now = LOOP_1 + (loop - 1) * LOOP_MS + ms; },
     received: (id) => world.sent.filter((s) => s.to === id).map((s) => s.message),

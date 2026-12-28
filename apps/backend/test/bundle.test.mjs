@@ -94,7 +94,7 @@ describe("WebSocket bundle", () => {
     { label: "true", env: { FEED_ENABLED: "true" }, isOn: true },
     { label: "false", env: { FEED_ENABLED: "false" }, isOn: false },
     { label: "missing", env: {}, isOn: false },
-  ])("starts the feed on `watch` when FEED_ENABLED is $label", ({ env, isOn }) => {
+  ])("answers `watch`, and starts the feed when FEED_ENABLED is $label", ({ env, isOn }) => {
     const script = importWithoutSdk
       .replace('" {}"', '" extends globalThis.Fake {}"')
       .replace(/const \{ handler[\s\S]*$/, `
@@ -102,10 +102,21 @@ describe("WebSocket bundle", () => {
         globalThis.Fake = class {
           constructor(input) { this.input = input; }
           async send({ constructor, input }) {
-            print([constructor.name, input.TableName ?? input.FunctionName, input.Key ?? input.InvocationType]);
+            print([constructor.name, input.TableName ?? input.FunctionName ?? input.ConnectionId, input.Key ?? input.InvocationType].filter(Boolean));
             const runId = input.ExpressionAttributeValues?.[":runId"]?.S;
             if (runId) globalThis.runId = runId;
             if (input.Payload) print(JSON.stringify({ runId: globalThis.runId }) === input.Payload);
+            if (input.Data) print(JSON.parse(input.Data));
+            if (constructor.name === "QueryCommand") {
+              print([input.ExpressionAttributeValues, input.ConsistentRead]);
+              return { Items: [{
+                cycleIndex: { N: "1" }, id: { S: "official#016" }, receivedAt: { N: "7" }, count: { N: "2" }, expiresAt: { N: "9" },
+                body: { S: JSON.stringify({ kind: "official", through: 16, corrections: 0, at: 31_500 }) },
+              }] };
+            }
+            if (input.Key?.pk?.S === "match#x") return { Item: {
+              baseStartedAt: { N: String(Date.now() - 60_000) }, lastSequence: { N: "73" }, tickMs: { N: "1500" }, pauseMs: { N: "15000" },
+            } };
             return input.TableName === "C" ? { Item: { connectionId: { S: "c1" }, joinedAt: { N: String(Date.now()) } } } : {};
           }
         };
@@ -116,15 +127,23 @@ describe("WebSocket bundle", () => {
         }));
       `);
     const output = execFileSync(process.execPath, ["--input-type=module", "-e", script, bundle.href], {
-      encoding: "utf8", env: { CONNECTIONS_TABLE: "C", STATE_TABLE: "S", MATCH_PK: "match#x", LEASE_PK: "feed#x", FEED_FUNCTION: "F", ...env },
+      encoding: "utf8", env: { CONNECTIONS_TABLE: "C", STATE_TABLE: "S", MATCH_PK: "match#x", LEASE_PK: "feed#x", FEED_FUNCTION: "F", FEED_TABLE: "M", ...env },
     });
     const key = { pk: { S: "feed#x" } };
     expect(output.trim().split("\n").map((line) => JSON.parse(line))).toEqual([
       ["GetItemCommand", "C", { connectionId: { S: "c1" } }],
       ...(isOn ? [
+        ["GetItemCommand", "S", { pk: { S: "match#x" } }],
         ["GetItemCommand", "S", key], ["UpdateItemCommand", "S", key], ["UpdateItemCommand", "S", key],
         ["InvokeCommand", "F", "Event"], true,
-      ] : []),
+        ["PostToConnectionCommand", "c1"], { type: "feed_status", status: "on" },
+        ["QueryCommand", "M"], [{ ":cycleIndex": { N: "1" } }, true],
+        ["PostToConnectionCommand", "c1"],
+        {
+          type: "feed", cycleIndex: 1, isSnapshot: true,
+          messages: [{ kind: "official", through: 16, corrections: 0, at: 31_500, receivedAt: 7, count: 2 }],
+        },
+      ] : [["PostToConnectionCommand", "c1"], { type: "feed_status", status: "off" }]),
       { statusCode: 200 },
     ]);
   });
@@ -210,10 +229,16 @@ describe("ingest bundle", () => {
     .replace('" {}"', '" extends globalThis.Fake {}"')
     .replace(/const \{ handler[\s\S]*$/, `
       const print = (value) => console.log(JSON.stringify(value));
+      AbortSignal.timeout = (ms) => ms; // shows the limit of each request, without waiting for it
       globalThis.Fake = class {
-        constructor(input) { this.input = input; }
-        async send({ constructor, input }) {
-          print([constructor.name, input.TableName, input.Key]);
+        constructor(input) {
+          this.input = input;
+          if (input.endpoint) print([this.constructor.name, input.endpoint]);
+        }
+        async send({ constructor, input }, { abortSignal } = {}) {
+          print([constructor.name, input.TableName ?? input.ConnectionId, input.Key, abortSignal].filter(Boolean));
+          if (input.Data) print(JSON.parse(input.Data));
+          if (constructor.name === "ScanCommand") return { Items: [{ connectionId: { S: "c1" }, name: { S: "Ada" }, playerId: { S: "p" } }] };
           return constructor.name !== "GetItemCommand" ? {} : { Item: {
             baseStartedAt: { N: String(Date.now() - 60_000) }, lastSequence: { N: "73" }, tickMs: { N: "1500" }, pauseMs: { N: "15000" },
           } };
@@ -222,21 +247,30 @@ describe("ingest bundle", () => {
       const { handler } = await import(bundle);
       print(await handler({ cycleIndex: 1, messages: [{ kind: "official", through: 16, corrections: 0, at: 31_500 }] }));
     `);
-  const env = { FEED_TABLE: "F", STATE_TABLE: "S", MATCH_PK: "match#x" };
+  const env = { FEED_TABLE: "F", STATE_TABLE: "S", MATCH_PK: "match#x", CONNECTIONS_TABLE: "C", API_ENDPOINT: "https://api.test/prod" };
+  const CLIENT = ["ApiGatewayManagementApiClient", "https://api.test/prod"];
   const lines = (extra) => run(script, { ...env, ...extra }).trim().split("\n").map((line) => JSON.parse(line));
 
   test("connects the rules to AWS", () => {
     expect(lines({ FEED_ENABLED: "true" })).toEqual([
+      CLIENT,
       ["GetItemCommand", "S", { pk: { S: "match#x" } }],
       ["UpdateItemCommand", "F", { cycleIndex: { N: "1" }, id: { S: "official#016" } }],
-      { accepted: 1, duplicates: 0, refused: 0 },
+      ["ScanCommand", "C", 2_000],
+      ["PostToConnectionCommand", "c1", 2_000],
+      {
+        type: "feed", cycleIndex: 1, isSnapshot: false,
+        messages: [{ kind: "official", through: 16, corrections: 0, at: 31_500, receivedAt: expect.any(Number), count: 1 }],
+      },
+      { accepted: 1, duplicates: 0, refused: 0, delivered: 1 },
     ]);
   });
 
   test.each([{ label: "false", extra: { FEED_ENABLED: "false" } }, { label: "missing", extra: {} }])("refuses everything when FEED_ENABLED is $label", ({ extra }) => {
     expect(lines(extra)).toEqual([
+      CLIENT,
       { route: "ingest", reason: "feed_off", count: 1 },
-      { accepted: 0, duplicates: 0, refused: 1 },
+      { accepted: 0, duplicates: 0, refused: 1, delivered: null },
     ]);
   });
 });
