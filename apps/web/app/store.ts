@@ -16,5 +16,8 @@ export function createStore<T>(initial: T) {
   };
 }
 
-/** Where the match is. `round` tells apart two loops, and the local replay from the shared clock. */
+/** Tells apart two loops, and the local replay from the shared clock. */
+export const roundOf = (clock: string, cycle: number) => `${clock}:${cycle}`;
+
+/** Where the match is. `round`: see `roundOf`. */
 export type Moment = { round: string; cycle: number; seq: number };

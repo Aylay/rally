@@ -118,15 +118,21 @@ test("solo, without the room", async ({ page }) => {
 test("the local replay, its break included", async ({ page }) => {
   const replay = await openLocal(page);
   await replay.playTo(16);
+  await replay.untilMessage();
   await expectBand(page, 16, null);
   await replay.playTo(17);
+  await replay.untilMessage();
   await expectBand(page, 17, "presented");
   await pick(page, "Ingles");
   await replay.playTo(31);
+  await replay.untilMessage();
+  await expect(page.locator("[data-sponsor]")).toHaveAttribute("data-sponsor", "half-presented"); // Mills, until the correction
+  await replay.runInHalfTime(4_700);
   await expect(page.locator("[data-sponsor]")).toHaveAttribute("data-sponsor", "half-win");
   await expect(page.locator("[data-sponsor]")).toContainText(SENTENCES.win);
   await expectLabelled(page, 1);
   await replay.playTo(73);
+  await replay.untilMessage();
   await expectBand(page, 73, null);
   await replay.playToBreak();
   await expectBreak(page);

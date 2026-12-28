@@ -1,6 +1,7 @@
 // The first part of the half-time: the result of the prediction that has just resolved, and how its answers compare.
-import { SEED_EVENTS, deriveState, tallyOf, type MatchPrediction } from "@rally/engine";
-import { answerOf, shortOf, winnersOf } from "./outcome";
+import { deriveState, tallyOf, type MatchPrediction } from "@rally/engine";
+import type { Match } from "./match";
+import { answerOf, shortOf } from "./outcome";
 import PickMark from "./PickMark";
 import TeamMark from "./TeamMark";
 import { labelOf, teamOf } from "./teams";
@@ -13,16 +14,17 @@ import styles from "./HalfTime.module.css";
 export type HalfTimeLeft = { seconds: number; share: number; rank: FinalRank | null };
 
 /** How my pick went, then my rank. Empty while the page does not know my pick. */
-export function halfTimeStatusOf(pick: string | null, prediction: MatchPrediction, rank: FinalRank | null, arePicksUnknown: boolean): string[] {
+export function halfTimeStatusOf(pick: string | null, winners: string[], rank: FinalRank | null, arePicksUnknown: boolean): string[] {
   if (!pick) return arePicksUnknown ? [] : [text("half.none")];
-  const result = winnersOf(prediction).includes(pick) ? text("half.hit") : text("half.miss", { pick: labelOf(pick) });
+  const result = winners.includes(pick) ? text("half.hit") : text("half.miss", { pick: labelOf(pick) });
   return rank ? [result, text(rank.isShared ? "half.rankEqual" : "half.rank", { ordinal: ordinalOf(rank.rank) })] : [result];
 }
 
-export default function HalfTime({ prediction, pick, seconds }: { prediction: MatchPrediction; pick: string | null; seconds: number }) {
+type Props = { match: Match; prediction: MatchPrediction; winners: string[]; pick: string | null; seconds: number };
+
+export default function HalfTime({ match, prediction, winners, pick, seconds }: Props) {
   const { options, resolveAtSequence, resolveOn } = prediction;
-  const winners = winnersOf(prediction);
-  const tally = tallyOf(deriveState(SEED_EVENTS, resolveAtSequence), resolveOn);
+  const tally = tallyOf(deriveState(match.events, resolveAtSequence), resolveOn);
   const most = Math.max(...options.map((id) => tally[id] ?? 0));
   return <>
     <div className={panelStyles.top} data-panel-top="">

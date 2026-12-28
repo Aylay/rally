@@ -30,6 +30,7 @@ test("plays a whole loop, then the next one", async ({ page }) => {
     await replay.playTo(10);
     await expect(panel(page).getByText("0:02", { exact: true })).toBeVisible();
     await replay.playTo(11);
+    await replay.untilMessage();
     await expect(panel(page).getByText("Locked", { exact: true })).toBeVisible();
     await expect(option(page, "France")).toBeDisabled();
     await expect(option(page, "Australia")).toBeDisabled();
@@ -39,16 +40,21 @@ test("plays a whole loop, then the next one", async ({ page }) => {
 
   await test.step("sequence 16: a correct answer gives 10 points", async () => {
     await replay.playTo(16);
+    await replay.untilMessage();
     await expect(pickStatus(page)).toHaveText("Australia. You got it: +10 pts.");
     await expectMark(page, "Australia");
     await expectPoints(page, 10);
     await expectStandings(page, ["1 Rebel 10", "1 You 10", "3 Chalk 0", "3 Flip 0"]);
   });
 
-  await test.step("sequence 31: a wrong answer", async () => {
+  await test.step("sequence 31: a right answer, then a wrong one once the match is corrected", async () => {
     await replay.playTo(17);
     await pick(page, "Mills");
     await replay.playTo(31);
+    await replay.untilMessage();
+    await expect(pickStatus(page)).toHaveText("You got it: +10 pts. 1st so far.");
+    await expectPoints(page, 20);
+    await replay.runInHalfTime(4_700);
     await expect(pickStatus(page)).toHaveText("You picked Mills. Equal 1st so far.");
     await expect(panel(page).getByRole("listitem").filter({ hasText: "Mills" }).locator("[data-mark=cross]")).toBeVisible();
     await expectPoints(page, 10);
@@ -56,11 +62,13 @@ test("plays a whole loop, then the next one", async ({ page }) => {
 
   await test.step("sequence 72: no answer", async () => {
     await replay.playTo(72);
+    await replay.untilMessage();
     await expect(pickStatus(page)).toHaveText("France. No pick from you this time.");
   });
 
   await test.step("sequence 73: final score, then the break", async () => {
     await replay.playTo(73);
+    await replay.untilMessage();
     await expectScore(page, 67, 59);
     await expectStandings(page, ["1 Rebel 20", "2 You 10", "3 Chalk 0", "3 Flip 0"]);
     await expect(finalLabel(page)).toHaveCount(0);

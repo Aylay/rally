@@ -8,6 +8,7 @@ import {
 } from "./app";
 import { BOARD_STATES } from "./boardStates";
 import { CAMPAIGN_STATES } from "./campaignStates";
+import { FEED_STATES } from "./feedStates";
 import { HALF_TIME_STATES } from "./halfTimeStates";
 import { LONG_NAME_STATES } from "./noticeStates";
 import { PANEL_STATES, openResult } from "./panelStates";
@@ -62,6 +63,7 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
   ...PANEL_STATES,
   ...SPONSOR_STATES,
   ...HALF_TIME_STATES,
+  ...FEED_STATES,
   "loading": async (page) => {
     await openPage(page, EARLY, { anchor: ["silent"] });
     await expect(loadingMain(page)).toBeVisible();
