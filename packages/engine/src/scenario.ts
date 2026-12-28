@@ -5,7 +5,7 @@ import { SEED_EVENTS } from "./events";
 import { END_OF_Q2, sequenceStartOf, type ClockTiming } from "./clock";
 import { PREDICTIONS } from "./match";
 import { makeRng } from "./bots";
-import { feedIdOf, type FeedEvent, type FeedMessage } from "./feed";
+import { feedIdOf, missingIn, type FeedEvent, type FeedMessage } from "./feed";
 
 // `sentAt`: actual sending time, in ms since the start of the loop. It only differs from the
 // planned time, `message.at`, when the message is sent again.
@@ -115,4 +115,17 @@ export function feedOf(cycleIndex: number, timing: ClockTiming): FeedSend[] {
     .map((message): FeedSend => ({ sentAt: message.at + between(rng, REPEAT_DELAY_MS), message }));
   return [...messages.map((message): FeedSend => ({ sentAt: message.at, message })), ...repeats]
     .sort((a, b) => a.sentAt - b.sentAt || (feedIdOf(a.message) < feedIdOf(b.message) ? -1 : 1));
+}
+
+/**
+ * The messages received, then those of the script of this loop that are missing although their
+ * planned time, `at`, is at least `graceMs` old: nobody waits for a silent feed. `elapsedMs`: time
+ * since the start of the loop. A late basket has its delay in `at`, so it is not completed early.
+ * Each completed message is there once. `received` is left untouched.
+ */
+export function completeFeed(received: FeedMessage[], { cycleIndex, timing, elapsedMs, graceMs }: {
+  cycleIndex: number; timing: ClockTiming; elapsedMs: number; graceMs: number;
+}): FeedMessage[] {
+  const due = feedOf(cycleIndex, timing).map(({ message }) => message).filter(({ at }) => elapsedMs - at >= graceMs);
+  return [...received, ...missingIn(received, due)];
 }

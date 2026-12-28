@@ -264,14 +264,26 @@ describe("functions", () => {
     expect(statements(production, "StatsFunction")).toEqual([
       [{ Effect: "Allow", Action: ["dynamodb:Query"], Resource: { "Fn::GetAtt": "StatsTable.Arn" } }],
     ]);
-    const { CodeUri, Handler, Environment, FunctionUrlConfig } = template.Resources.StatsFunction.Properties;
-    expect({ CodeUri, Handler, Environment, FunctionUrlConfig }).toEqual({
+    const { Policies, FunctionName, ...properties } = template.Resources.StatsFunction.Properties;
+    expect(properties).toEqual({
       CodeUri: "dist/stats/",
       Handler: "index.handler",
+      ReservedConcurrentExecutions: 10,
       Environment: { Variables: { TABLE_NAME: { Ref: "StatsTable" } } },
       FunctionUrlConfig: { AuthType: "NONE", Cors: { AllowOrigins: { Ref: "AllowedOrigins" }, AllowMethods: ["GET"] } },
     });
     expect(template.Outputs.StatsUrl.Value).toEqual({ "Fn::GetAtt": "StatsFunctionUrl.FunctionUrl" });
+  });
+
+  // The two public addresses: calls in a loop on one of them cannot take the place of the game.
+  test("only the two public functions have a reserved concurrency, in both stacks", () => {
+    for (const { resources } of [production, preview]) {
+      const having = (name) => Object.entries(resources).filter(([, { Properties }]) => Properties[name] !== undefined);
+      expect(having("ReservedConcurrentExecutions").map(([id, { Properties }]) => [id, Properties.ReservedConcurrentExecutions]))
+        .toEqual([["StateFunction", 10], ["StatsFunction", 10]]);
+      expect(having("FunctionUrlConfig").map(([id]) => id)).toEqual(["StateFunction", "StatsFunction"]);
+    }
+    expect(template.Globals.Function).not.toHaveProperty("ReservedConcurrentExecutions");
   });
 
   test("all run on nodejs24.x", () => {

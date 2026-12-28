@@ -2,9 +2,11 @@
 // judged by referee.mjs, what the campaign counts is told by campaign.mjs, and watch.mjs starts the feed.
 // No AWS here: the store, the channel, the clock and the configuration are given.
 import { createHash, randomBytes } from "node:crypto";
-import { canonicalNickname, checkNickname, deriveClock } from "../../../../packages/engine/src/index.ts";
+import {
+  SEED_EVENTS, canonicalNickname, checkNickname, completeFeed, deriveClock, loopStartOf,
+} from "../../../../packages/engine/src/index.ts";
 import { feedMessage } from "../ingest/outgoing.mjs";
-import { campaignIn, countPlayers, isPresented } from "./campaign.mjs";
+import { campaignIn, countPlayers, isPresented, winnersToCount } from "./campaign.mjs";
 import { parseJoin, parsePick, parseSeen, parseWatch } from "./messages.mjs";
 import { choicesOf, judgePick, standingsMessage } from "./referee.mjs";
 
@@ -15,6 +17,7 @@ const PICKS_TTL_MS = 60 * MINUTE; // the picks are only read during their loop
 const ANCHOR_TTL_MS = MINUTE;     // the half-time can be switched on or off while an instance runs
 const MAX_LOOPS_APART = 1;     // a page can be slightly ahead or late when the loop changes
 const MAX_WRITES = 10;         // picks that a player may send in a loop, changes included
+const FEED_GRACE_MS = 3_000;   // a message of the feed that is later than this is completed by the script
 
 const reply = (statusCode) => ({ statusCode });
 
@@ -112,6 +115,28 @@ export function createRoom({ store, now, config, campaign, watch }) {
       if (await deliver(connectionId, message)) await broadcastRoster();
     }
 
+    // ----- Match -----
+
+    /**
+     * What the points are computed on: the real match or, when the feed is on, the messages of the
+     * loop, completed by its script. A feed that cannot be read never stops the standings.
+     */
+    async function readMatch({ cycleIndex }) {
+      if (!watch.isFeedOn) return { events: SEED_EVENTS };
+      // Without any message, nobody sends the feed: the page plays the script without delay, and so do we.
+      const complete = (received) => completeFeed(received, {
+        cycleIndex, timing: anchor, elapsedMs: at - loopStartOf(anchor, cycleIndex), graceMs: received.length > 0 ? FEED_GRACE_MS : 0,
+      });
+      let messages;
+      try {
+        messages = complete((await store.listFeed(cycleIndex)).map(({ body: message }) => JSON.parse(message)));
+      } catch (e) {
+        logError(route, "feed-failed", e);
+        messages = complete([]);
+      }
+      return { messages, timing: anchor };
+    }
+
     // ----- Campaign counters -----
 
     /** Runs a write of the counters. Its failure is logged, and never disturbs anything else. */
@@ -123,12 +148,13 @@ export function createRoom({ store, now, config, campaign, watch }) {
       }
     }
 
-    /** Counts the players of the loop, once, from its result to the end of the break. */
-    async function countLoop({ cycleIndex, seq }, items) {
+    /** Counts the players of the loop, once, from its result to the end of the break. With the feed, from its official result. */
+    async function countLoop({ cycleIndex, seq }, items, match) {
       if (countedLoop === cycleIndex) return;
       const shown = campaignIn(campaign, anchor, cycleIndex);
-      if (!shown || seq < shown.prediction.resolveAtSequence) return;
-      const counts = countPlayers(shown.prediction, items);
+      const winners = shown && winnersToCount(shown.prediction, seq, match);
+      if (!winners) return;
+      const counts = countPlayers(shown.prediction, items, winners);
       if (counts.players === 0) return;
       await store.addLoop(campaign.id, shown.day, cycleIndex, counts); // refused when another request came first
       countedLoop = cycleIndex;
@@ -270,11 +296,11 @@ export function createRoom({ store, now, config, campaign, watch }) {
       if (!isValid(sender)) return logRefusal(route, "unknown-connection");
       const clock = await getClock();
       if (!clock) return;
-      const [items, connections] = await Promise.all([
-        store.listPicks(clock.cycleIndex), validConnections({ consistent: false }),
+      const [items, connections, match] = await Promise.all([
+        store.listPicks(clock.cycleIndex), validConnections({ consistent: false }), readMatch(clock),
       ]);
-      await answer(standingsMessage({ clock, items, connections, sender }));
-      await count(() => countLoop(clock, items));
+      await answer(standingsMessage({ clock, match, items, connections, sender }));
+      await count(() => countLoop(clock, items, match));
     }
 
     // Open to spectators, and never answered. A connection sends it again after taking a nickname.
@@ -307,8 +333,8 @@ export function createRoom({ store, now, config, campaign, watch }) {
 
       const { cycleIndex, isActive } = message;
       const clock = await getClock();
-      // Without an anchor there is nothing to compare: rally-feed finds it missing too, and stops.
-      if (clock && Math.abs(cycleIndex - clock.cycleIndex) > MAX_LOOPS_APART) return logRefusal(route, "wrong_cycle");
+      if (!clock) return;
+      if (Math.abs(cycleIndex - clock.cycleIndex) > MAX_LOOPS_APART) return logRefusal(route, "wrong_cycle");
 
       const status = await watch.start({ isActive, at, logError: (reason, error) => logError(route, reason, error) });
       await answer({ type: "feed_status", status });
