@@ -46,7 +46,8 @@ afterEach(() => {
       expect(["TestError", "FunctionError"]).toContain(line.error);
     }
   }
-  expect(allMessages).toEqual([]); // no visitor is told anything
+  // A visitor who only watches is told about the feed, and nothing else.
+  for (const message of allMessages.splice(0)) expect(["feed", "feed_status"]).toContain(JSON.parse(message).type);
 });
 
 /** Ends the run where a loop starts: it finds no anchor there. */
@@ -289,7 +290,7 @@ describe("a call that fails", () => {
     await playLoop(world, 1);
     const [third, again] = world.feed.calls.slice(2, 4);
     expect({ ...again, answer: null }).toEqual({ ...third, answer: null });
-    expect(again.answer).toEqual({ accepted: 0, duplicates: third.messages.length, refused: 0 });
+    expect(again.answer).toEqual({ accepted: 0, duplicates: third.messages.length, refused: 0, delivered: 1 });
     // The copies sent again are not in the count of the run.
     expect(logged()).toEqual([
       { route: "feed", reason: "send-failed", error: "FunctionError" }, stopped("anchor-missing", feedOf(1, TIMING).length),

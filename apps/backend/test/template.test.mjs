@@ -298,6 +298,7 @@ describe("functions", () => {
       }),
       { ...allow(["dynamodb:UpdateItem"], { "Fn::GetAtt": "RallyStateTable.Arn" }), Condition: ONLY_LEASE },
       allow(["lambda:InvokeFunction"], { "Fn::GetAtt": "FeedFunction.Arn" }),
+      allow(["dynamodb:Query"], { "Fn::GetAtt": "FeedTable.Arn" }),
     ]]);
   });
 
@@ -315,6 +316,7 @@ describe("functions", () => {
       MAX_CONNECTIONS: { Ref: "MaxConnections" },
       LEASE_PK: "feed#fra_aus_2019",
       FEED_FUNCTION: { Ref: "FeedFunction" },
+      FEED_TABLE: { Ref: "FeedTable" },
       FEED_ENABLED: { Ref: "FeedEnabled" },
     });
     // The three functions must read the same anchor.
@@ -346,10 +348,15 @@ describe("simulated feed", () => {
     expect(TimeToLiveSpecification).toEqual({ AttributeName: "expiresAt", Enabled: true });
   });
 
-  test("IngestFunction only reads the anchor and updates the feed", () => {
+  test("IngestFunction only reads the anchor, updates the feed, reads the room and sends to it", () => {
     expect(statements(production, "IngestFunction")).toEqual([[
       { Effect: "Allow", Action: ["dynamodb:GetItem"], Resource: { "Fn::GetAtt": "RallyStateTable.Arn" } },
       { Effect: "Allow", Action: ["dynamodb:UpdateItem"], Resource: { "Fn::GetAtt": "FeedTable.Arn" } },
+      { Effect: "Allow", Action: ["dynamodb:Scan"], Resource: { "Fn::GetAtt": "ConnectionsTable.Arn" } },
+      {
+        Effect: "Allow", Action: ["execute-api:ManageConnections"],
+        Resource: { "Fn::Sub": "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/prod/POST/@connections/*" },
+      },
     ]]);
   });
 
@@ -365,6 +372,8 @@ describe("simulated feed", () => {
         Variables: {
           FEED_TABLE: { Ref: "FeedTable" },
           STATE_TABLE: { Ref: "RallyStateTable" },
+          CONNECTIONS_TABLE: { Ref: "ConnectionsTable" },
+          API_ENDPOINT: { "Fn::Sub": "https://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/prod" },
           MATCH_PK: template.Resources.RollFunction.Properties.Environment.Variables.MATCH_PK,
           FEED_ENABLED: { Ref: "FeedEnabled" },
         },
@@ -391,7 +400,7 @@ describe("simulated feed", () => {
       FunctionName: { "Fn::Sub": "rally-feed${Suffix}" },
       CodeUri: "dist/feed/",
       Handler: "index.handler",
-      MemorySize: 128,
+      MemorySize: 256,
       Timeout: 870,
       EventInvokeConfig: { MaximumRetryAttempts: 0, MaximumEventAgeInSeconds: 60 },
       Environment: {

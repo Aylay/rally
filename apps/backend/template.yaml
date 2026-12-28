@@ -251,6 +251,7 @@ Resources:
           MAX_CONNECTIONS: !Ref MaxConnections
           LEASE_PK: "feed#fra_aus_2019"
           FEED_FUNCTION: !Ref FeedFunction
+          FEED_TABLE: !Ref FeedTable
           FEED_ENABLED: !Ref FeedEnabled
       Policies:
         - Statement:
@@ -295,6 +296,10 @@ Resources:
               Action:
                 - lambda:InvokeFunction
               Resource: !GetAtt FeedFunction.Arn
+            - Effect: Allow          # the messages of a loop, to answer `watch`
+              Action:
+                - dynamodb:Query
+              Resource: !GetAtt FeedTable.Arn
 
   # --- Simulated feed: its messages, each one kept once ---
 
@@ -312,7 +317,8 @@ Resources:
         - { AttributeName: id, KeyType: RANGE }
       TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
 
-  IngestFunction:                    # no URL and no event: only an IAM right allows to call it
+  # Keeps the messages, then sends them to the room. No URL and no event: only an IAM right allows to call it.
+  IngestFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub "rally-ingest${Suffix}"
@@ -323,6 +329,9 @@ Resources:
         Variables:
           FEED_TABLE: !Ref FeedTable
           STATE_TABLE: !Ref RallyStateTable
+          CONNECTIONS_TABLE: !Ref ConnectionsTable
+          # `prod` is written out, so as not to depend on the stage
+          API_ENDPOINT: !Sub "https://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
           MATCH_PK: "match#fra_aus_2019"
           FEED_ENABLED: !Ref FeedEnabled
       Policies:
@@ -335,6 +344,14 @@ Resources:
               Action:
                 - dynamodb:UpdateItem
               Resource: !GetAtt FeedTable.Arn
+            - Effect: Allow          # the room: it is only read, departures belong to WsFunction
+              Action:
+                - dynamodb:Scan
+              Resource: !GetAtt ConnectionsTable.Arn
+            - Effect: Allow          # sends the messages to the room
+              Action:
+                - execute-api:ManageConnections
+              Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/prod/POST/@connections/*"
 
   FeedFunction:                      # the provider: no URL and no event, only WsFunction starts it
     Type: AWS::Serverless::Function
@@ -342,7 +359,7 @@ Resources:
       FunctionName: !Sub "rally-feed${Suffix}"
       CodeUri: dist/feed/            # built from src/feed/ by `pnpm backend:build`
       Handler: index.handler
-      MemorySize: 128
+      MemorySize: 256                # a run used 110 MB
       Timeout: 870                   # a run lasts at most 12 min 25 s
       EventInvokeConfig:
         MaximumRetryAttempts: 0      # the next `watch` starts it again

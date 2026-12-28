@@ -4,6 +4,7 @@ import { createDeliver } from "../src/feed/deliver.mjs";
 import { createEmitter } from "../src/feed/emitter.mjs";
 import { createLease } from "../src/feed/lease.mjs";
 import { createAnchorStore } from "../src/feed/store.mjs";
+import { createBroadcast } from "../src/ingest/broadcast.mjs";
 import { createIngest } from "../src/ingest/ingest.mjs";
 import { createFeedStore } from "../src/ingest/store.mjs";
 import { ANCHOR, LEASE_PK, createWorld } from "./world.mjs";
@@ -50,10 +51,21 @@ export function createFeedWorld({ now, anchor = HALF_TIME_ANCHOR, latencyMs = 0 
     calls: [],          // { at, ...input, answer }: every call that reached rally-ingest
     leaseWrites: [],    // { at, expression }, for rally-feed only
     onCall: undefined,  // called with the number of the call, from 1: "unreached" or "lost" makes it fail
+    onIngestRequest: undefined, // called before each request of rally-ingest with (operation, input): it can throw
     onRequest: undefined, // called before each request of rally-feed with (operation, input): it can throw
   };
   let tried = 0;
-  const ingestStore = createFeedStore({ send, feedTable: "Feed", stateTable: "State", matchPk: "match#test" });
+  const ingestSend = async (operation, input) => {
+    await feed.onIngestRequest?.(operation, input);
+    return send(operation, input);
+  };
+  /** One call of rally-ingest, in the same room as rally-ws. */
+  feed.ingest = (input) => createIngest({
+    store: createFeedStore({ send: ingestSend, feedTable: "Feed", stateTable: "State", matchPk: "match#test" }),
+    broadcast: createBroadcast({ send: ingestSend, connectionsTable: "Connections", channel: world.channel }),
+    now: () => world.now,
+    isFeedOn: feed.isIngestOn,
+  })(input);
   /** Answers as AWS does: a function that fails still gives an answer. */
   async function invoke(payload) {
     const outcome = feed.onCall?.(++tried);
@@ -62,10 +74,9 @@ export function createFeedWorld({ now, anchor = HALF_TIME_ANCHOR, latencyMs = 0 
     const input = JSON.parse(payload);
     const call = { at: world.now, ...input };
     feed.calls.push(call);
-    const ingest = createIngest({ store: ingestStore, now: () => world.now, isFeedOn: feed.isIngestOn });
     let result;
     try {
-      call.answer = await ingest(input);
+      call.answer = await feed.ingest(input);
       result = { Payload: Buffer.from(JSON.stringify(call.answer)) };
     } catch (e) {
       result = { FunctionError: "Unhandled", Payload: Buffer.from(JSON.stringify({ errorType: e.name, errorMessage: e.message })) };

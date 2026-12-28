@@ -3,6 +3,7 @@
 // No AWS here: the store, the channel, the clock and the configuration are given.
 import { createHash, randomBytes } from "node:crypto";
 import { canonicalNickname, checkNickname, deriveClock } from "../../../../packages/engine/src/index.ts";
+import { feedMessage } from "../ingest/outgoing.mjs";
 import { campaignIn, countPlayers, isPresented } from "./campaign.mjs";
 import { parseJoin, parsePick, parseSeen, parseWatch } from "./messages.mjs";
 import { choicesOf, judgePick, standingsMessage } from "./referee.mjs";
@@ -12,6 +13,7 @@ const LEASE_MS = 130 * MINUTE; // 2 h 10: longer than API Gateway keeps a connec
 const GRACE_MS = 5 * MINUTE;   // how long a nickname is kept after its connection is gone
 const PICKS_TTL_MS = 60 * MINUTE; // the picks are only read during their loop
 const ANCHOR_TTL_MS = MINUTE;     // the half-time can be switched on or off while an instance runs
+const MAX_LOOPS_APART = 1;     // a page can be slightly ahead or late when the loop changes
 const MAX_WRITES = 10;         // picks that a player may send in a loop, changes included
 
 const reply = (statusCode) => ({ statusCode });
@@ -31,7 +33,7 @@ const header = (headers, name) =>
 /**
  * `config`: `allowedOrigins` (array) and `maxConnections`. `now()` gives the time in ms.
  * `campaign`: the campaign of the engine. Without one, nothing is counted.
- * `watch`: starts the simulated feed when it is needed.
+ * `watch`: starts the simulated feed when it is needed, and tells whether it runs.
  * Returns the function that handles one event, with the channel to answer on.
  */
 export function createRoom({ store, now, config, campaign, watch }) {
@@ -296,12 +298,22 @@ export function createRoom({ store, now, config, campaign, watch }) {
       if (playerId) await count(() => store.markPlayerSeen(cycleIndex, playerId, at + PICKS_TTL_MS));
     }
 
-    // Open to spectators, and not answered.
+    // Open to spectators. Answers whether the feed runs, then with all that the loop has received so far.
     async function onWatch() {
       const message = parseWatch(body);
       if (!message) return logRefusal(route, "malformed");
       if (!isValid(await store.getConnection(connectionId))) return logRefusal(route, "unknown-connection");
-      await watch({ isActive: message.isActive, at, logError: (reason, error) => logError(route, reason, error) });
+      if (!watch.isFeedOn) return answer({ type: "feed_status", status: "off" });
+
+      const { cycleIndex, isActive } = message;
+      const clock = await getClock();
+      // Without an anchor there is nothing to compare: rally-feed finds it missing too, and stops.
+      if (clock && Math.abs(cycleIndex - clock.cycleIndex) > MAX_LOOPS_APART) return logRefusal(route, "wrong_cycle");
+
+      const status = await watch.start({ isActive, at, logError: (reason, error) => logError(route, reason, error) });
+      await answer({ type: "feed_status", status });
+      if (status !== "on") return;
+      await answer(feedMessage({ cycleIndex, isSnapshot: true, items: await store.listFeed(cycleIndex) }));
     }
 
     async function onDisconnect() {

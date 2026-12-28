@@ -28,7 +28,7 @@ export async function readAll(send, operation, input) {
   return items;
 }
 
-export function createStore({ send, connectionsTable, namesTable, picksTable, stateTable, statsTable, matchPk }) {
+export function createStore({ send, connectionsTable, namesTable, picksTable, stateTable, statsTable, feedTable, matchPk }) {
   return {
     /** The shared anchor, or undefined if it has not been seeded yet. */
     async getAnchor() {
@@ -139,6 +139,17 @@ export function createStore({ send, connectionsTable, namesTable, picksTable, st
     /** The picks of every player in a loop. */
     listPicks: (cycleIndex) => readAll(send, "Query", {
       TableName: picksTable,
+      KeyConditionExpression: "cycleIndex = :cycleIndex",
+      ExpressionAttributeValues: { ":cycleIndex": number(cycleIndex) },
+      ConsistentRead: true,
+    }),
+
+    /**
+     * The messages of the feed kept in a loop. Consistent: a message written just before a page
+     * arrived may have been sent before that page was in the room.
+     */
+    listFeed: (cycleIndex) => readAll(send, "Query", {
+      TableName: feedTable,
       KeyConditionExpression: "cycleIndex = :cycleIndex",
       ExpressionAttributeValues: { ":cycleIndex": number(cycleIndex) },
       ConsistentRead: true,
