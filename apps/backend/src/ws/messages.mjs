@@ -34,3 +34,9 @@ export function parseSeen(body) {
   const { cycleIndex } = parseBody(body) ?? {};
   return Number.isInteger(cycleIndex) ? { cycleIndex } : null;
 }
+
+/** `{ cycleIndex, isActive }`: a page shows this loop, and whether its visitor is active. */
+export function parseWatch(body) {
+  const { cycleIndex, isActive } = parseBody(body) ?? {};
+  return Number.isInteger(cycleIndex) && typeof isActive === "boolean" ? { cycleIndex, isActive } : null;
+}
