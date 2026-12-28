@@ -15,6 +15,9 @@ const names = ({ resources: r }) => ({
   rule: r.RollFunction.Properties.Events.Guardian.Properties.Name,
 });
 
+// Limits a right to the item of the lease: the anchor is in the same table.
+const ONLY_LEASE = { "ForAllValues:StringEquals": { "dynamodb:LeadingKeys": ["feed#fra_aus_2019"] } };
+
 const statements = (stack, id) => stack.resources[id].Properties.Policies.map((policy) => policy.Statement);
 
 describe("names", () => {
@@ -99,6 +102,8 @@ describe("resources that must not be recreated", () => {
       WsInvokePermission: "AWS::Lambda::Permission",
       FeedTable: "AWS::DynamoDB::Table",
       IngestFunction: "AWS::Serverless::Function",
+      FeedFunction: "AWS::Serverless::Function",
+      WatchRoute: "AWS::ApiGatewayV2::Route",
     });
   });
 
@@ -137,7 +142,7 @@ test("StatsTable has an item per campaign and per day, which never expires", () 
 test.each([
   { id: "ConnectRoute", key: "$connect" }, { id: "DisconnectRoute", key: "$disconnect" },
   { id: "JoinRoute", key: "join" }, { id: "PickRoute", key: "pick" }, { id: "SyncRoute", key: "sync" },
-  { id: "SeenRoute", key: "seen" },
+  { id: "SeenRoute", key: "seen" }, { id: "WatchRoute", key: "watch" },
 ])("$id sends $key to the WebSocket function", ({ id, key }) => {
   expect(template.Resources[id].Properties).toEqual({
     ApiId: { Ref: "WebSocketApi" }, RouteKey: key, Target: { "Fn::Sub": "integrations/${WsIntegration}" },
@@ -195,7 +200,7 @@ describe("WebSocket limits", () => {
 
   test("the routes are throttled, once they exist", () => {
     const { DependsOn, Properties } = template.Resources.WsStage;
-    expect(DependsOn).toEqual(["ConnectRoute", "JoinRoute", "PickRoute", "SyncRoute", "SeenRoute"]);
+    expect(DependsOn).toEqual(["ConnectRoute", "JoinRoute", "PickRoute", "SyncRoute", "SeenRoute", "WatchRoute"]);
     expect(Properties).toEqual({
       ApiId: { Ref: "WebSocketApi" },
       StageName: "prod",
@@ -206,6 +211,7 @@ describe("WebSocket limits", () => {
         pick: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 },
         sync: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 100 },
         seen: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 },
+        watch: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 },
       },
     });
   });
@@ -290,6 +296,8 @@ describe("functions", () => {
       allow(["execute-api:ManageConnections"], {
         "Fn::Sub": "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/prod/POST/@connections/*",
       }),
+      { ...allow(["dynamodb:UpdateItem"], { "Fn::GetAtt": "RallyStateTable.Arn" }), Condition: ONLY_LEASE },
+      allow(["lambda:InvokeFunction"], { "Fn::GetAtt": "FeedFunction.Arn" }),
     ]]);
   });
 
@@ -305,6 +313,9 @@ describe("functions", () => {
       MATCH_PK: "match#fra_aus_2019",
       ALLOWED_ORIGINS: { "Fn::Join": [",", { Ref: "AllowedOrigins" }] },
       MAX_CONNECTIONS: { Ref: "MaxConnections" },
+      LEASE_PK: "feed#fra_aus_2019",
+      FEED_FUNCTION: { Ref: "FeedFunction" },
+      FEED_ENABLED: { Ref: "FeedEnabled" },
     });
     // The three functions must read the same anchor.
     for (const id of ["RollFunction", "StateFunction"]) {
@@ -359,10 +370,59 @@ describe("simulated feed", () => {
         },
       },
     });
-    // Nothing else in the template opens it either.
-    const { IngestFunction: _own, ...others } = template.Resources;
+    // Nothing else in the template opens it either, except to the function that sends the feed.
+    const { IngestFunction: _own, FeedFunction: _sender, ...others } = template.Resources;
     expect(JSON.stringify([others, template.Outputs, template.Globals])).not.toContain("IngestFunction");
     expect(template.Globals.Function).not.toHaveProperty("FunctionUrlConfig");
+  });
+
+  test("FeedFunction reads the anchor, updates its lease only, and calls IngestFunction", () => {
+    expect(statements(production, "FeedFunction")).toEqual([[
+      { Effect: "Allow", Action: ["dynamodb:GetItem"], Resource: { "Fn::GetAtt": "RallyStateTable.Arn" } },
+      { Effect: "Allow", Action: ["dynamodb:UpdateItem"], Resource: { "Fn::GetAtt": "RallyStateTable.Arn" }, Condition: ONLY_LEASE },
+      { Effect: "Allow", Action: ["lambda:InvokeFunction"], Resource: { "Fn::GetAtt": "IngestFunction.Arn" } },
+    ]]);
+  });
+
+  // Every property is listed: a public URL or an event would fail here.
+  test("FeedFunction has its configuration, no public URL and no event", () => {
+    const { Policies, ...properties } = template.Resources.FeedFunction.Properties;
+    expect(properties).toEqual({
+      FunctionName: { "Fn::Sub": "rally-feed${Suffix}" },
+      CodeUri: "dist/feed/",
+      Handler: "index.handler",
+      MemorySize: 128,
+      Timeout: 870,
+      EventInvokeConfig: { MaximumRetryAttempts: 0, MaximumEventAgeInSeconds: 60 },
+      Environment: {
+        Variables: {
+          STATE_TABLE: { Ref: "RallyStateTable" },
+          MATCH_PK: "match#fra_aus_2019",
+          LEASE_PK: "feed#fra_aus_2019",
+          INGEST_FUNCTION: { Ref: "IngestFunction" },
+        },
+      },
+    });
+    const names = [production, preview].map(({ resources }) => resources.FeedFunction.Properties.FunctionName);
+    expect(names).toEqual(["rally-feed", "rally-feed-preview"]);
+    // Nothing else in the template opens it either, except to the function that starts it.
+    const { FeedFunction: _own, WsFunction: _starter, ...others } = template.Resources;
+    expect(JSON.stringify([others, template.Outputs, template.Globals])).not.toContain("FeedFunction");
+  });
+
+  test("the lease and the anchor are two items, the same ones for every function", () => {
+    const variables = (id) => template.Resources[id].Properties.Environment.Variables;
+    const [leasePk] = ONLY_LEASE["ForAllValues:StringEquals"]["dynamodb:LeadingKeys"];
+    for (const id of ["WsFunction", "FeedFunction"]) {
+      expect(variables(id).LEASE_PK).toBe(leasePk);
+      expect(variables(id).MATCH_PK).toBe(variables("RollFunction").MATCH_PK);
+      expect(variables(id).MATCH_PK).not.toBe(leasePk);
+    }
+  });
+
+  test("the switch is also given to the function that starts the feed", () => {
+    const given = ({ resources }) => resources.WsFunction.Properties.Environment.Variables.FEED_ENABLED;
+    expect([given(production), given(preview)]).toEqual(["false", "true"]);
   });
 
   test("is off in production and on in preview, for both functions", () => {

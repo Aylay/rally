@@ -1,10 +1,10 @@
 // The rules of the room: who may connect, who owns a nickname, who receives what. The picks are
-// judged by referee.mjs, and what the campaign counts is told by campaign.mjs.
+// judged by referee.mjs, what the campaign counts is told by campaign.mjs, and watch.mjs starts the feed.
 // No AWS here: the store, the channel, the clock and the configuration are given.
 import { createHash, randomBytes } from "node:crypto";
 import { canonicalNickname, checkNickname, deriveClock } from "../../../../packages/engine/src/index.ts";
 import { campaignIn, countPlayers, isPresented } from "./campaign.mjs";
-import { parseJoin, parsePick, parseSeen } from "./messages.mjs";
+import { parseJoin, parsePick, parseSeen, parseWatch } from "./messages.mjs";
 import { choicesOf, judgePick, standingsMessage } from "./referee.mjs";
 
 const MINUTE = 60_000;
@@ -31,9 +31,10 @@ const header = (headers, name) =>
 /**
  * `config`: `allowedOrigins` (array) and `maxConnections`. `now()` gives the time in ms.
  * `campaign`: the campaign of the engine. Without one, nothing is counted.
+ * `watch`: starts the simulated feed when it is needed.
  * Returns the function that handles one event, with the channel to answer on.
  */
-export function createRoom({ store, now, config, campaign }) {
+export function createRoom({ store, now, config, campaign, watch }) {
   let known; // the last anchor found by this instance
   let readAt; // the time of the event that last read it, even in vain
   let countedLoop; // the last loop whose players are known to be counted
@@ -295,6 +296,14 @@ export function createRoom({ store, now, config, campaign }) {
       if (playerId) await count(() => store.markPlayerSeen(cycleIndex, playerId, at + PICKS_TTL_MS));
     }
 
+    // Open to spectators, and not answered.
+    async function onWatch() {
+      const message = parseWatch(body);
+      if (!message) return logRefusal(route, "malformed");
+      if (!isValid(await store.getConnection(connectionId))) return logRefusal(route, "unknown-connection");
+      await watch({ isActive: message.isActive, at, logError: (reason, error) => logError(route, reason, error) });
+    }
+
     async function onDisconnect() {
       if (await leave(connectionId)) await broadcastRoster();
     }
@@ -306,6 +315,7 @@ export function createRoom({ store, now, config, campaign }) {
         case "pick": await onPick(); break;
         case "sync": await onSync(); break;
         case "seen": await onSeen(); break;
+        case "watch": await onWatch(); break;
         case "$disconnect": await onDisconnect(); break;
       }
       return reply(200);

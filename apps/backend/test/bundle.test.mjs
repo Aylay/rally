@@ -1,4 +1,4 @@
-// Checks dist/ws/, dist/stats/ and dist/ingest/, produced by `pnpm backend:build`.
+// Checks dist/ws/, dist/stats/, dist/ingest/ and dist/feed/, produced by `pnpm backend:build`.
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -88,6 +88,49 @@ describe("WebSocket bundle", () => {
       ["DeleteItemCommand", "C"],
       { statusCode: 200 },
     ]);
+  });
+
+  test.each([
+    { label: "true", env: { FEED_ENABLED: "true" }, isOn: true },
+    { label: "false", env: { FEED_ENABLED: "false" }, isOn: false },
+    { label: "missing", env: {}, isOn: false },
+  ])("starts the feed on `watch` when FEED_ENABLED is $label", ({ env, isOn }) => {
+    const script = importWithoutSdk
+      .replace('" {}"', '" extends globalThis.Fake {}"')
+      .replace(/const \{ handler[\s\S]*$/, `
+        const print = (value) => console.log(JSON.stringify(value));
+        globalThis.Fake = class {
+          constructor(input) { this.input = input; }
+          async send({ constructor, input }) {
+            print([constructor.name, input.TableName ?? input.FunctionName, input.Key ?? input.InvocationType]);
+            const runId = input.ExpressionAttributeValues?.[":runId"]?.S;
+            if (runId) globalThis.runId = runId;
+            if (input.Payload) print(JSON.stringify({ runId: globalThis.runId }) === input.Payload);
+            return input.TableName === "C" ? { Item: { connectionId: { S: "c1" }, joinedAt: { N: String(Date.now()) } } } : {};
+          }
+        };
+        const { handler } = await import(bundle);
+        print(await handler({
+          requestContext: { routeKey: "watch", connectionId: "c1", domainName: "api.test", stage: "prod" },
+          body: JSON.stringify({ action: "watch", cycleIndex: 1, isActive: true }),
+        }));
+      `);
+    const output = execFileSync(process.execPath, ["--input-type=module", "-e", script, bundle.href], {
+      encoding: "utf8", env: { CONNECTIONS_TABLE: "C", STATE_TABLE: "S", MATCH_PK: "match#x", LEASE_PK: "feed#x", FEED_FUNCTION: "F", ...env },
+    });
+    const key = { pk: { S: "feed#x" } };
+    expect(output.trim().split("\n").map((line) => JSON.parse(line))).toEqual([
+      ["GetItemCommand", "C", { connectionId: { S: "c1" } }],
+      ...(isOn ? [
+        ["GetItemCommand", "S", key], ["UpdateItemCommand", "S", key], ["UpdateItemCommand", "S", key],
+        ["InvokeCommand", "F", "Event"], true,
+      ] : []),
+      { statusCode: 200 },
+    ]);
+  });
+
+  test("does not know the script of the feed", () => {
+    expect(readFileSync(bundle, "utf8")).not.toMatch(/feedOf|scenario\.ts/);
   });
 
   test("only imports the AWS SDK and Node modules", async () => {
@@ -194,6 +237,66 @@ describe("ingest bundle", () => {
     expect(lines(extra)).toEqual([
       { route: "ingest", reason: "feed_off", count: 1 },
       { accepted: 0, duplicates: 0, refused: 1 },
+    ]);
+  });
+});
+
+describe("feed bundle", () => {
+  const feed = new URL("../dist/feed/", import.meta.url);
+  const file = new URL("index.mjs", feed);
+  const run = (script, env = {}) =>
+    execFileSync(process.execPath, ["--input-type=module", "-e", script, file.href], { encoding: "utf8", env });
+
+  test("is a single module, with its package.json", () => {
+    expect(readdirSync(feed).sort()).toEqual(["index.mjs", "package.json"]);
+    expect(JSON.parse(readFileSync(new URL("package.json", feed), "utf8")).type).toBe("module");
+  });
+
+  test("can be imported and exposes the handler", () => {
+    expect(JSON.parse(run(importWithoutSdk))).toEqual({ handler: "function", others: [] });
+  });
+
+  test("only imports the AWS SDK and Node modules", async () => {
+    const { metafile } = await build({
+      entryPoints: [fileURLToPath(file)], bundle: true, external: ["*"], format: "esm", write: false, metafile: true, logLevel: "silent",
+    });
+    const paths = Object.values(metafile.inputs).flatMap((input) => input.imports.map((i) => i.path));
+    expect(paths).toEqual(expect.arrayContaining(["@aws-sdk/client-dynamodb", "@aws-sdk/client-lambda"]));
+    expect(paths.filter((path) => !/^(@aws-sdk\/|node:)/.test(path))).toEqual([]);
+  });
+
+  // One minute after the start of a loop, the first call is a catch-up: its refusal ends the run at once.
+  test("connects the rules to AWS", () => {
+    const script = importWithoutSdk
+      .replace('" {}"', '" extends globalThis.Fake {}"')
+      .replace(/const \{ handler[\s\S]*$/, `
+        const print = (value) => console.log(JSON.stringify(value));
+        globalThis.Fake = class {
+          constructor(input) {
+            this.input = input;
+            if (input.maxAttempts) print([this.constructor.name, input.maxAttempts]);
+          }
+          async send({ constructor, input }, { abortSignal }) {
+            const { cycleIndex, isCatchUp } = input.Payload ? JSON.parse(input.Payload) : {};
+            print([constructor.name, input.TableName ?? input.FunctionName, input.Key?.pk.S ?? [cycleIndex, isCatchUp], abortSignal.aborted]);
+            if (input.InvocationType) print(input.InvocationType);
+            if (constructor.name === "InvokeCommand") return { Payload: new TextEncoder().encode('{"accepted":0,"duplicates":0,"refused":2}') };
+            return constructor.name !== "GetItemCommand" ? {} : { Item: {
+              baseStartedAt: { N: String(Date.now() - 60_000) }, lastSequence: { N: "73" }, tickMs: { N: "1500" }, pauseMs: { N: "15000" },
+            } };
+          }
+        };
+        const { handler } = await import(bundle);
+        await handler({ runId: "a" });
+      `);
+    const output = run(script, { STATE_TABLE: "S", MATCH_PK: "match#x", LEASE_PK: "feed#x", INGEST_FUNCTION: "I" });
+    expect(output.trim().split("\n").map((line) => JSON.parse(line))).toEqual([
+      ["LambdaClient", 1],
+      ["UpdateItemCommand", "S", "feed#x", false],
+      ["GetItemCommand", "S", "match#x", false],
+      ["InvokeCommand", "I", [1, true], false],
+      { route: "feed", reason: "refused", count: expect.any(Number) },
+      ["UpdateItemCommand", "S", "feed#x", false],
     ]);
   });
 });

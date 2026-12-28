@@ -1,14 +1,17 @@
 // A room without AWS: tables in memory, connections that record what they receive, a clock set by
 // the test. The real store runs on it, so its write conditions are those that decide.
 import { CAMPAIGN } from "../../../packages/engine/src/index.ts";
+import { createLease } from "../src/feed/lease.mjs";
 import { createChannel } from "../src/ws/channel.mjs";
 import { createRoom } from "../src/ws/room.mjs";
 import { createStore } from "../src/ws/store.mjs";
+import { createWatch } from "../src/ws/watch.mjs";
 
 export const START = 1_800_000_000_000;
 export const LOOP_MS = 124_500; // 73 sequences of 1,500 ms, then a pause of 15,000 ms
 export const LOOP_1 = START - 15_000; // the anchor
 export const ORIGIN = "https://rally.lucas-attali.me";
+export const LEASE_PK = "feed#test";
 export const ANCHOR = {
   pk: { S: "match#test" }, status: { S: "running" },
   baseStartedAt: { N: "1799999985000" }, lastSequence: { N: "73" }, tickMs: { N: "1500" }, pauseMs: { N: "15000" },
@@ -108,7 +111,7 @@ export function createTables() {
 export const secrets = { tokens: new Set(), names: new Set(), playerIds: new Set() };
 export const allMessages = [];
 
-export function createWorld({ maxConnections = 50, anchor = ANCHOR, campaign = CAMPAIGN } = {}) {
+export function createWorld({ maxConnections = 50, anchor = ANCHOR, campaign = CAMPAIGN, isFeedOn = false } = {}) {
   const { tables, send } = createTables();
   if (anchor) tables.State.set("match#test", anchor);
   const world = {
@@ -119,19 +122,32 @@ export function createWorld({ maxConnections = 50, anchor = ANCHOR, campaign = C
     broken: new Set(),   // connections that fail in another way
     before: undefined,   // called before each request with (operation, input)
     after: undefined,    // the same, after each request
+    started: [],         // the ids given to rally-feed, in order
+    startFeed: undefined, // called with each of them: it can run the feed, or fail
   };
 
+  const request = async (operation, input) => {
+    await world.before?.(operation, input);
+    const result = await send(operation, input);
+    for (const table of [tables.Connections, tables.Names, tables.Picks]) {
+      for (const { playerId } of table.values()) if (playerId) secrets.playerIds.add(playerId.S);
+    }
+    await world.after?.(operation, input);
+    return result;
+  };
   const store = createStore({
     connectionsTable: "Connections", namesTable: "Names", picksTable: "Picks", stateTable: "State", statsTable: "Stats", matchPk: "match#test",
-    send: async (operation, input) => {
-      await world.before?.(operation, input);
-      const result = await send(operation, input);
-      for (const table of [tables.Connections, tables.Names, tables.Picks]) {
-        for (const { playerId } of table.values()) if (playerId) secrets.playerIds.add(playerId.S);
-      }
-      await world.after?.(operation, input);
-      return result;
+    send: request,
+  });
+  let runs = 0;
+  const watch = createWatch({
+    isFeedOn,
+    lease: createLease({ send: request, stateTable: "State", leasePk: LEASE_PK }),
+    startFeed: async (runId) => {
+      world.started.push(runId);
+      await world.startFeed?.(runId);
     },
+    newRunId: () => `taken-${++runs}`,
   });
   const channel = createChannel(async ({ ConnectionId, Data }) => {
     if (world.dead.has(ConnectionId)) throw Object.assign(new Error(`${ConnectionId} ${Data}`), { name: "GoneException" });
@@ -139,7 +155,7 @@ export function createWorld({ maxConnections = 50, anchor = ANCHOR, campaign = C
     allMessages.push(Data);
     world.sent.push({ to: ConnectionId, message: JSON.parse(Data) });
   });
-  const handle = createRoom({ store, now: () => world.now, campaign, config: { allowedOrigins: [ORIGIN], maxConnections } });
+  const handle = createRoom({ store, now: () => world.now, campaign, watch, config: { allowedOrigins: [ORIGIN], maxConnections } });
 
   const event = (route, connectionId, rest) => handle({ route, connectionId, ...rest }, channel);
   const post = (route) => (connectionId, message) => {
@@ -158,6 +174,8 @@ export function createWorld({ maxConnections = 50, anchor = ANCHOR, campaign = C
     sync: (id) => event("sync", id, { body: JSON.stringify({ action: "sync" }) }),
     rawSeen: (id, body) => event("seen", id, { body }),
     seen: (id, cycleIndex = 1) => event("seen", id, { body: JSON.stringify({ action: "seen", cycleIndex }) }),
+    rawWatch: (id, body) => event("watch", id, { body }),
+    watch: (id, isActive = true) => event("watch", id, { body: JSON.stringify({ action: "watch", cycleIndex: 1, isActive }) }),
     /** Moves the clock to `ms` after the start of a loop. */
     goTo: (ms, loop = 1) => { world.now = LOOP_1 + (loop - 1) * LOOP_MS + ms; },
     received: (id) => world.sent.filter((s) => s.to === id).map((s) => s.message),
