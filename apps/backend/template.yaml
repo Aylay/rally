@@ -23,7 +23,13 @@ Parameters:
     Default: 50
     MinValue: 0
     Description: Connections accepted at the same time by the WebSocket API. 0 closes the room.
+  FeedEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Whether the messages of the simulated feed are received. When off, all of them are refused.
   # Provisioned capacity: at most 25 read and 25 write units for all the tables of both stacks.
+  # RallyFeed is the only table on demand: its limits are written on the table itself.
   StateReadCapacity:
     Type: Number
     Default: 1
@@ -130,6 +136,7 @@ Resources:
         Variables:
           TABLE_NAME: !Ref RallyStateTable
           MATCH_PK: "match#fra_aus_2019"
+          FEED_ENABLED: !Ref FeedEnabled
       Policies:
         - Statement:                   # least privilege: this Lambda only reads one item
             - Effect: Allow
@@ -274,6 +281,46 @@ Resources:
               Action:
                 - execute-api:ManageConnections
               Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/prod/POST/@connections/*"
+
+  # --- Simulated feed: its messages, each one kept once ---
+
+  FeedTable:                         # one item per message and per loop, with the number of copies received
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "RallyFeed${Suffix}"
+      BillingMode: PAY_PER_REQUEST
+      OnDemandThroughput: { MaxReadRequestUnits: 100, MaxWriteRequestUnits: 50 }   # per second
+      AttributeDefinitions:
+        - { AttributeName: cycleIndex, AttributeType: N }
+        - { AttributeName: id, AttributeType: S }
+      KeySchema:
+        - { AttributeName: cycleIndex, KeyType: HASH }
+        - { AttributeName: id, KeyType: RANGE }
+      TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
+
+  IngestFunction:                    # no URL and no event: only an IAM right allows to call it
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "rally-ingest${Suffix}"
+      CodeUri: dist/ingest/          # built from src/ingest/ by `pnpm backend:build`
+      Handler: index.handler
+      MemorySize: 256
+      Environment:
+        Variables:
+          FEED_TABLE: !Ref FeedTable
+          STATE_TABLE: !Ref RallyStateTable
+          MATCH_PK: "match#fra_aus_2019"
+          FEED_ENABLED: !Ref FeedEnabled
+      Policies:
+        - Statement:
+            - Effect: Allow          # the anchor, to know the current loop
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt RallyStateTable.Arn
+            - Effect: Allow          # a message is created or counted by a conditional update only
+              Action:
+                - dynamodb:UpdateItem
+              Resource: !GetAtt FeedTable.Arn
 
   # SAM has no shorthand for WebSocket → the ApiGatewayV2 API is written by hand.
   WebSocketApi:

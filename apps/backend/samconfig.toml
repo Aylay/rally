@@ -28,6 +28,7 @@ parameter_overrides = [
   "NamesWriteCapacity=1",
   "PicksReadCapacity=2",
   "PicksWriteCapacity=2",
+  "FeedEnabled=true",
 ]
 
 [preview.global.parameters]

@@ -7,6 +7,7 @@ import { DynamoDBClient, GetItemCommand } from "@aws-sdk/client-dynamodb";
 const ddb = new DynamoDBClient({});
 const TABLE = process.env.TABLE_NAME;
 const PK = process.env.MATCH_PK;
+const IS_FEED_ON = process.env.FEED_ENABLED === "true"; // missing: off
 
 export const handler = async () => {
   const { Item } = await ddb.send(new GetItemCommand({ TableName: TABLE, Key: { pk: { S: PK } } }));
@@ -20,6 +21,7 @@ export const handler = async () => {
     pauseMs: Number(Item.pauseMs.N),
     halfTimeMs: Number(Item.halfTimeMs?.N ?? 0),  // missing: no half-time
     status: Item.status.S,
+    isFeedOn: IS_FEED_ON,
     serverNow: Date.now(),                          // for the client's clock offset
   });
 };
