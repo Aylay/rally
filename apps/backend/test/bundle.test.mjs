@@ -1,4 +1,4 @@
-// Checks dist/ws/ and dist/stats/, produced by `pnpm backend:build`.
+// Checks dist/ws/, dist/stats/ and dist/ingest/, produced by `pnpm backend:build`.
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -131,6 +131,69 @@ describe("stats bundle", () => {
     expect(run(script, { TABLE_NAME: "T" }).trim().split("\n").map((line) => JSON.parse(line))).toEqual([
       ["QueryCommand", "T", { ":campaignId": { S: "cuppledown-halftime" } }],
       { campaignId: "cuppledown-halftime", days: [] },
+    ]);
+  });
+});
+
+describe("ingest bundle", () => {
+  const ingest = new URL("../dist/ingest/", import.meta.url);
+  const file = new URL("index.mjs", ingest);
+  const run = (script, env = {}) =>
+    execFileSync(process.execPath, ["--input-type=module", "-e", script, file.href], { encoding: "utf8", env });
+
+  test("is a single module, with its package.json", () => {
+    expect(readdirSync(ingest).sort()).toEqual(["index.mjs", "package.json"]);
+    expect(JSON.parse(readFileSync(new URL("package.json", ingest), "utf8")).type).toBe("module");
+  });
+
+  test("can be imported and exposes the handler", () => {
+    expect(JSON.parse(run(importWithoutSdk))).toEqual({ handler: "function", others: [] });
+  });
+
+  test("only imports the AWS SDK and Node modules", async () => {
+    const { metafile } = await build({
+      entryPoints: [fileURLToPath(file)], bundle: true, external: ["*"], format: "esm", write: false, metafile: true, logLevel: "silent",
+    });
+    const paths = Object.values(metafile.inputs).flatMap((input) => input.imports.map((i) => i.path));
+    expect(paths).toContain("@aws-sdk/client-dynamodb");
+    expect(paths.filter((path) => !/^(@aws-sdk\/|node:)/.test(path))).toEqual([]);
+  });
+
+  test("does not know the script of the feed", () => {
+    expect(readFileSync(file, "utf8")).not.toMatch(/feedOf|scenario\.ts/);
+  });
+
+  const script = importWithoutSdk
+    .replace('" {}"', '" extends globalThis.Fake {}"')
+    .replace(/const \{ handler[\s\S]*$/, `
+      const print = (value) => console.log(JSON.stringify(value));
+      globalThis.Fake = class {
+        constructor(input) { this.input = input; }
+        async send({ constructor, input }) {
+          print([constructor.name, input.TableName, input.Key]);
+          return constructor.name !== "GetItemCommand" ? {} : { Item: {
+            baseStartedAt: { N: String(Date.now() - 60_000) }, lastSequence: { N: "73" }, tickMs: { N: "1500" }, pauseMs: { N: "15000" },
+          } };
+        }
+      };
+      const { handler } = await import(bundle);
+      print(await handler({ cycleIndex: 1, messages: [{ kind: "official", through: 16, corrections: 0, at: 31_500 }] }));
+    `);
+  const env = { FEED_TABLE: "F", STATE_TABLE: "S", MATCH_PK: "match#x" };
+  const lines = (extra) => run(script, { ...env, ...extra }).trim().split("\n").map((line) => JSON.parse(line));
+
+  test("connects the rules to AWS", () => {
+    expect(lines({ FEED_ENABLED: "true" })).toEqual([
+      ["GetItemCommand", "S", { pk: { S: "match#x" } }],
+      ["UpdateItemCommand", "F", { cycleIndex: { N: "1" }, id: { S: "official#016" } }],
+      { accepted: 1, duplicates: 0, refused: 0 },
+    ]);
+  });
+
+  test.each([{ label: "false", extra: { FEED_ENABLED: "false" } }, { label: "missing", extra: {} }])("refuses everything when FEED_ENABLED is $label", ({ extra }) => {
+    expect(lines(extra)).toEqual([
+      { route: "ingest", reason: "feed_off", count: 1 },
+      { accepted: 0, duplicates: 0, refused: 1 },
     ]);
   });
 });

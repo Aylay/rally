@@ -14,12 +14,15 @@ export const ANCHOR = {
   baseStartedAt: { N: "1799999985000" }, lastSequence: { N: "73" }, tickMs: { N: "1500" }, pauseMs: { N: "15000" },
 };
 
-const KEYS = { Connections: ["connectionId"], Names: ["name"], Picks: ["cycleIndex", "playerId"], State: ["pk"], Stats: ["campaignId", "day"] };
+const KEYS = {
+  Connections: ["connectionId"], Names: ["name"], Picks: ["cycleIndex", "playerId"], State: ["pk"], Stats: ["campaignId", "day"],
+  Feed: ["cycleIndex", "id"],
+};
 const keyValue = (keys, item) => keys.map((key) => item[key].S ?? item[key].N).join(" ");
 
 /** Interprets the few DynamoDB expressions of the store, and throws on anything else. */
 export function createTables() {
-  const tables = { Connections: new Map(), Names: new Map(), Picks: new Map(), State: new Map(), Stats: new Map() };
+  const tables = { Connections: new Map(), Names: new Map(), Picks: new Map(), State: new Map(), Stats: new Map(), Feed: new Map() };
   const clone = (item) => item && structuredClone(item);
 
   function meets(condition, item, input) {
@@ -45,9 +48,12 @@ export function createTables() {
       const [name, step] = part.split(" ");
       item[field(name)] = { N: String(Number(item[field(name)]?.N ?? 0) + Number(input.ExpressionAttributeValues[step].N)) };
     }
-    for (const part of list?.split(", ") ?? []) {
+    for (const part of list?.split(/, (?![^(]*\))/) ?? []) { // not the comma inside if_not_exists(…)
       const [name, value] = part.split(" = ");
-      if (verb === "SET") item[field(name)] = input.ExpressionAttributeValues[value];
+      const first = /^if_not_exists\((#?\w+), (:\w+)\)$/.exec(value);
+      if (first) item[field(name)] = item[field(first[1])] ?? input.ExpressionAttributeValues[first[2]];
+      else if (value?.includes("(")) throw new Error("unknown function");
+      else if (verb === "SET") item[field(name)] = input.ExpressionAttributeValues[value];
       else delete item[field(name)];
     }
   }

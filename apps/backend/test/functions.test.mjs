@@ -43,8 +43,17 @@ describe("rally-state", () => {
     expect(answer.statusCode).toBe(200);
     expect(JSON.parse(answer.body)).toEqual({
       matchId: "x", baseStartedAt: 1000, lastSequence: 73, tickMs: 1500, pauseMs: 15_000, halfTimeMs, status: "running",
-      serverNow: expect.any(Number),
+      isFeedOn: false, serverNow: expect.any(Number),
     });
+  });
+
+  test.each([
+    { label: "true", env: { FEED_ENABLED: "true" }, isFeedOn: true },
+    { label: "false", env: { FEED_ENABLED: "false" }, isFeedOn: false },
+    { label: "another value", env: { FEED_ENABLED: "TRUE" }, isFeedOn: false },
+    { label: "missing", env: {}, isFeedOn: false },
+  ])("tells whether the feed is on: $label", ({ env, isFeedOn }) => {
+    expect(JSON.parse(call("state", ITEM, env).answer.body).isFeedOn).toBe(isFeedOn);
   });
 });
 

@@ -97,6 +97,8 @@ describe("resources that must not be recreated", () => {
       SeenRoute: "AWS::ApiGatewayV2::Route",
       WsStage: "AWS::ApiGatewayV2::Stage",
       WsInvokePermission: "AWS::Lambda::Permission",
+      FeedTable: "AWS::DynamoDB::Table",
+      IngestFunction: "AWS::Serverless::Function",
     });
   });
 
@@ -145,14 +147,28 @@ test.each([
 describe("capacity", () => {
   // Every table counts, with its indexes, including the tables added later.
   const tables = [production, preview].flatMap(({ resources }) =>
-    Object.values(resources).filter(({ Type }) => /DynamoDB|SimpleTable/.test(Type)).map(({ Properties }) => Properties));
+    Object.entries(resources).filter(([, { Type }]) => /DynamoDB|SimpleTable/.test(Type)).map(([id, { Properties }]) => ({ id, ...Properties })));
+  // The only table on demand, by name: another one would fail here.
+  const provisioned = tables.filter(({ id }) => id !== "FeedTable");
 
-  test("is provisioned for every table", () => {
-    expect(tables.map((table) => table.BillingMode)).toEqual(tables.map(() => "PROVISIONED"));
+  test("is provisioned for every table, except RallyFeed", () => {
+    expect(provisioned).toHaveLength(tables.length - 2); // one in each stack
+    expect(provisioned.map((table) => table.BillingMode)).toEqual(provisioned.map(() => "PROVISIONED"));
+  });
+
+  test("is on demand for RallyFeed, with a ceiling", () => {
+    for (const { resources } of [production, preview]) {
+      const { BillingMode, OnDemandThroughput, ProvisionedThroughput } = resources.FeedTable.Properties;
+      expect({ BillingMode, OnDemandThroughput, ProvisionedThroughput }).toEqual({
+        BillingMode: "PAY_PER_REQUEST",
+        OnDemandThroughput: { MaxReadRequestUnits: 100, MaxWriteRequestUnits: 50 },
+        ProvisionedThroughput: undefined,
+      });
+    }
   });
 
   test.each(["ReadCapacityUnits", "WriteCapacityUnits"])("both stacks together stay within 25 %s", (unit) => {
-    const units = tables.flatMap((table) => [table, ...(table.GlobalSecondaryIndexes ?? [])])
+    const units = provisioned.flatMap((table) => [table, ...(table.GlobalSecondaryIndexes ?? [])])
       .map((owner) => owner.ProvisionedThroughput[unit]);
     for (const value of units) expect(value).toBeGreaterThanOrEqual(1);
     expect(units.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(25);
@@ -298,5 +314,62 @@ describe("functions", () => {
 
   test("the WebSocket function is deployed from its bundle", () => {
     expect(template.Resources.WsFunction.Properties).toMatchObject({ CodeUri: "dist/ws/", Handler: "index.handler" });
+  });
+});
+
+describe("simulated feed", () => {
+  const { FeedTable, IngestFunction } = template.Resources;
+
+  test("its names carry the suffix of the stack", () => {
+    const names = ({ resources: r }) => [r.FeedTable.Properties.TableName, r.IngestFunction.Properties.FunctionName];
+    expect(names(production)).toEqual(["RallyFeed", "rally-ingest"]);
+    expect(names(preview)).toEqual(["RallyFeed-preview", "rally-ingest-preview"]);
+  });
+
+  test("FeedTable has an item per loop and per message, which expires", () => {
+    const { KeySchema, AttributeDefinitions, TimeToLiveSpecification } = FeedTable.Properties;
+    expect(KeySchema).toEqual([{ AttributeName: "cycleIndex", KeyType: "HASH" }, { AttributeName: "id", KeyType: "RANGE" }]);
+    expect(AttributeDefinitions).toEqual([
+      { AttributeName: "cycleIndex", AttributeType: "N" }, { AttributeName: "id", AttributeType: "S" },
+    ]);
+    expect(TimeToLiveSpecification).toEqual({ AttributeName: "expiresAt", Enabled: true });
+  });
+
+  test("IngestFunction only reads the anchor and updates the feed", () => {
+    expect(statements(production, "IngestFunction")).toEqual([[
+      { Effect: "Allow", Action: ["dynamodb:GetItem"], Resource: { "Fn::GetAtt": "RallyStateTable.Arn" } },
+      { Effect: "Allow", Action: ["dynamodb:UpdateItem"], Resource: { "Fn::GetAtt": "FeedTable.Arn" } },
+    ]]);
+  });
+
+  // Every property is listed: a public URL or an event would fail here.
+  test("IngestFunction has its configuration, no public URL and no event", () => {
+    const { Policies, ...properties } = IngestFunction.Properties;
+    expect(properties).toEqual({
+      FunctionName: { "Fn::Sub": "rally-ingest${Suffix}" },
+      CodeUri: "dist/ingest/",
+      Handler: "index.handler",
+      MemorySize: 256,
+      Environment: {
+        Variables: {
+          FEED_TABLE: { Ref: "FeedTable" },
+          STATE_TABLE: { Ref: "RallyStateTable" },
+          MATCH_PK: template.Resources.RollFunction.Properties.Environment.Variables.MATCH_PK,
+          FEED_ENABLED: { Ref: "FeedEnabled" },
+        },
+      },
+    });
+    // Nothing else in the template opens it either.
+    const { IngestFunction: _own, ...others } = template.Resources;
+    expect(JSON.stringify([others, template.Outputs, template.Globals])).not.toContain("IngestFunction");
+    expect(template.Globals.Function).not.toHaveProperty("FunctionUrlConfig");
+  });
+
+  test("is off in production and on in preview, for both functions", () => {
+    expect(template.Parameters.FeedEnabled).toMatchObject({ Type: "String", Default: "false", AllowedValues: ["true", "false"] });
+    const given = ({ resources }) => ["StateFunction", "IngestFunction"]
+      .map((id) => resources[id].Properties.Environment.Variables.FEED_ENABLED);
+    expect(given(production)).toEqual(["false", "false"]);
+    expect(given(preview)).toEqual(["true", "true"]);
   });
 });

@@ -1,13 +1,13 @@
 // The DynamoDB requests of the room. `send(operation, input)` performs them, so that they can be
 // tested without AWS. Items come back as plain objects.
-const read = (item) => item && Object.fromEntries(Object.entries(item).map(([key, value]) =>
+export const read = (item) => item && Object.fromEntries(Object.entries(item).map(([key, value]) =>
   [key, value.N === undefined ? value.S : Number(value.N)]));
-const text = (value) => ({ S: value });
-const number = (value) => ({ N: String(value) });
-const ttl = (ms) => number(Math.ceil(ms / 1000)); // DynamoDB expects seconds
+export const text = (value) => ({ S: value });
+export const number = (value) => ({ N: String(value) });
+export const ttl = (ms) => number(Math.ceil(ms / 1000)); // DynamoDB expects seconds
 
 /** Runs a conditional write. When its condition fails, gives the item that made it fail, if any. */
-async function attempt(write) {
+export async function attempt(write) {
   try {
     return { ok: true, previous: read((await write).Attributes) };
   } catch (e) {
