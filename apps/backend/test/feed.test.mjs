@@ -340,7 +340,8 @@ describe("a refusal stops the run", () => {
 });
 
 test("anchor-missing: the run stops at once, and gives the lease back", async () => {
-  const world = createFeedWorld({ now: startOf(1), anchor: null });
+  const world = createFeedWorld({ now: startOf(1) });
+  world.feed.onRequest = () => { world.tables.State.delete("match#test"); }; // gone once the visitor has started the run
   await world.until((await world.start()).run);
   expect(world.feed.calls).toEqual([]);
   expect(logged()).toEqual([stopped("anchor-missing", 0)]);

@@ -1,6 +1,6 @@
 // The referee: judges a pick, and tells the standings. Pure functions, on top of the engine.
 // Correct answers, points, ranks and the picks of the bots are derived, never stored.
-import { PREDICTIONS, SEED_EVENTS, computeStandings, lifecycle } from "../../../../packages/engine/src/index.ts";
+import { PREDICTIONS, computeStandings, lifecycle } from "../../../../packages/engine/src/index.ts";
 
 const MAX_HUMAN_ROWS = 100;
 const REFUSED_PHASES = { hidden: "not_open", locked: "locked", resolved: "locked" };
@@ -24,10 +24,11 @@ export const choicesOf = (item, predictions = PREDICTIONS) =>
 
 /**
  * The `standings` message, for `sender` (a connection).
+ * `match`: `{ events }`, or `{ messages, timing }` when the feed is on. It only decides the points.
  * `items`: the players who picked in this loop, or only saw the campaign. `connections`: everyone connected.
  * A choice that can still change never appears in it, not even the sender's own.
  */
-export function standingsMessage({ clock: { cycleIndex, seq }, items, connections, sender }) {
+export function standingsMessage({ clock: { cycleIndex, seq }, match, items, connections, sender }) {
   // One entry per player. The name of a connection wins over the one stored with the picks, and
   // the sender comes last: its own connection was read with the strongest guarantee.
   // Someone who only saw the campaign has not picked: they are listed while connected, like anyone.
@@ -42,7 +43,7 @@ export function standingsMessage({ clock: { cycleIndex, seq }, items, connection
   for (const { name, item } of players.values()) humanPicks[name] = choicesOf(item);
 
   let humans = 0;
-  const rows = computeStandings({ cycleIndex, seq, events: SEED_EVENTS, predictions: PREDICTIONS, humanPicks })
+  const rows = computeStandings({ cycleIndex, seq, predictions: PREDICTIONS, humanPicks, ...match })
     .filter((row) => row.isBot || ++humans <= MAX_HUMAN_ROWS || row.name === sender.name);
 
   const isPhase = (...phases) => (p) => phases.includes(lifecycle(p, seq));

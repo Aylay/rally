@@ -148,8 +148,8 @@ describe("WebSocket bundle", () => {
     ]);
   });
 
-  test("does not know the script of the feed", () => {
-    expect(readFileSync(bundle, "utf8")).not.toMatch(/feedOf|scenario\.ts/);
+  test("knows the script of the feed, which completes the messages received", () => {
+    expect(readFileSync(bundle, "utf8")).toMatch(/scenario\.ts[\s\S]*function feedOf[\s\S]*function completeFeed/);
   });
 
   test("only imports the AWS SDK and Node modules", async () => {

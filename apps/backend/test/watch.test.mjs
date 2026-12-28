@@ -273,6 +273,15 @@ describe("the answer", () => {
     expect(logged()).toEqual([]);
   });
 
+  test("is nothing without an anchor: the lease is not read, and nothing is started", async () => {
+    const world = await room(undefined, { anchor: null });
+    expect(await world.watch("c1")).toEqual({ statusCode: 200 });
+    expect(world.sent).toEqual([]);
+    expect(world.requests).toEqual([]);
+    expect(world.started).toEqual([]);
+    expect(logged()).toEqual([{ route: "watch", reason: "anchor-missing" }]);
+  });
+
   test.each(["feed_status", "feed"])("finds a connection that died before `%s`: it leaves, and the roster follows", async (type) => {
     const world = await room();
     await world.connect("c2");
