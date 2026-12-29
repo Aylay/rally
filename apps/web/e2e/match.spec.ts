@@ -183,6 +183,7 @@ test.describe("movement of the score", () => {
     await watchMovements(page);
     const replay = await openLocal(page);
     await replay.playTo(3);
+    await replay.untilMessage();
     await expectScore(page, 0, 2);
     await expect.poll(() => movedOn(page)).toEqual(["2"]);
   });

@@ -62,6 +62,7 @@
   "recap.finished": "Full time. You finished {ordinal}.",
   "recap.finishedEqual": "Full time. You finished equal {ordinal}.",
   "recap.noPick": "Full time. France win bronze.",
+  "recap.waiting": "Full time. Waiting for the official result.",
   "recap.line": "{short}: {answer}",
   "recap.points": "+10",
   "restart.title": "Tip-off! First prediction opens in a moment.",

@@ -1,7 +1,8 @@
 // anchor.ts — fetches the shared anchor, and tries again until it gets it.
 import type { ClockAnchor } from "@rally/engine";
 
-type Anchor = ClockAnchor & { serverNow: number }; // serverNow: the time of the server when it answered
+// serverNow: the time of the server when it answered. isFeedOn: the match follows the simulated feed.
+type Anchor = ClockAnchor & { serverNow: number; isFeedOn: boolean };
 
 const FIELDS = ["baseStartedAt", "lastSequence", "tickMs", "pauseMs", "serverNow"] as const;
 const TIMEOUT_MS = 5_000;
@@ -17,7 +18,7 @@ async function fetchAnchor(url: string): Promise<Anchor> {
     if (!FIELDS.every((field) => Number.isFinite(body?.[field]))) throw new Error("Anchor: missing field");
     // Optional: an anchor without it has no half-time.
     if (body.halfTimeMs !== undefined && !Number.isFinite(body.halfTimeMs)) throw new Error("Anchor: invalid half-time");
-    return body;
+    return { ...body, isFeedOn: body.isFeedOn === true }; // optional too: anything else is off
   } finally {
     clearTimeout(timeout);
   }

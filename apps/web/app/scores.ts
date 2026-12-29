@@ -4,13 +4,18 @@
 // asks when the connection opens, when picks close and when a prediction resolves, and only if a
 // player has answered. For the prediction of the sponsor, it also asks when the server knows that I have
 // seen it: the loop is counted by a request that follows its result. The last two are spread at random: every page crosses them together.
+//
+// With the feed, a result comes with a message, and may be corrected: the page asks each time the right answers
+// change, and when the result of the sponsor's prediction becomes official, instead of when the clock says "resolved".
 import { PREDICTIONS, type Standing } from "@rally/engine";
 import type { Connection } from "./connection";
+import { botChoiceOf, botOf, winnersOf, type Match } from "./match";
 import type { ServerMessage } from "./messages";
 import { createStore, type Moment } from "./store";
 
 const MIN_DELAY_MS = 400, SPREAD_MS = 1_500;
 export const SLOW_MS = 400;
+export const WIN_POINTS = 10;
 const ANSWER_MS = 4_000, TOO_EARLY_MS = 1_500, MAX_RETRIES = 2;
 
 type StandingsMessage = Extract<ServerMessage, { type: "standings" }>;
@@ -20,6 +25,8 @@ export type Scores = {
   round: string;
   /** The rows of the server, once it knows an answer. Before that, the page computes the same ones. */
   rows: Standing[] | null;
+  /** With the feed, what the page knew when these rows came: their points were counted on these results. */
+  counted: Match | null;
   /** nickname → { predictionId → choice }, for the closed predictions. */
   choices: ReadonlyMap<string, Record<string, string>>;
   /** predictionId → nicknames of the players who have answered. */
@@ -34,7 +41,28 @@ export type Scores = {
 };
 
 export const blankScores = (round: string): Scores =>
-  ({ round, rows: null, choices: new Map(), answered: new Map(), isUpdating: false, isStale: false, countsTo: 0 });
+  ({ round, rows: null, counted: null, choices: new Map(), answered: new Map(), isUpdating: false, isStale: false, countsTo: 0 });
+
+/** The results that the clock lets the page show: the right answers in one text, null while they are missing. */
+const resultsOf = (match: Match, seq: number) => PREDICTIONS.map((p) => {
+  const result = seq < p.resolveAtSequence ? null : match.results.get(p.id);
+  return { id: p.id, bound: p.resolveAtSequence, winners: result?.winners.join() ?? null, isOfficial: result?.isOfficial ?? false };
+});
+
+/**
+ * Whether the rows of the server have the points that these results give. If not, one of the two sides has a message
+ * that the other does not have yet: a row would show a mark without its points.
+ */
+function isAgreed({ cycleIndex, seq, rows, picks }: StandingsMessage, match: Match): boolean {
+  return rows.every((row) => {
+    const bot = botOf(row);
+    const hits = PREDICTIONS.filter((p) => {
+      const pick = bot ? botChoiceOf(bot, p, cycleIndex, match) : picks.get(row.name)?.[p.id];
+      return seq >= p.resolveAtSequence && pick != null && winnersOf(match, p)?.includes(pick);
+    });
+    return row.points === hits.length * WIN_POINTS;
+  });
+}
 
 export function createScores() {
   const store = createStore(blankScores(""));
@@ -43,6 +71,7 @@ export function createScores() {
   let isOpen = false;
   let isAlone = true; // no connection yet, or not any more
   let latest: StandingsMessage | null = null;
+  let results: ReturnType<typeof resultsOf> | null = null; // with the feed only
   let staleBound = 0; // the sequence that the last request without a valid answer had to reach
 
   // One request at a time. `bound`: the sequence that its answer must have reached.
@@ -142,18 +171,24 @@ export function createScores() {
 
     attach(connection: Pick<Connection, "send">) { link = connection; },
 
-    /** `hasMine`: my own confirmed picks count as answers too. `hasSeen`: the server counts me among those who have seen it. */
-    setMoment(to: Moment, hasMine: (predictionId: string) => boolean, hasSeen: (predictionId: string) => boolean) {
-      const from = moment;
+    /** `hasMine`: my own confirmed picks count as answers too. `hasSeen`: the server counts me among those who have seen it. `match`: with the feed only. */
+    setMoment(to: Moment, hasMine: (predictionId: string) => boolean, hasSeen: (predictionId: string) => boolean, match: Match | null) {
+      const from = moment, known = results;
       moment = to;
+      results = match && resultsOf(match, to.seq);
       if (to.round !== from.round) return forget();
       if (!isOpen) return;
       const isCrossed = (sequence: number) => from.seq < sequence && sequence <= to.seq;
       const isAnswered = ({ id }: { id: string }) => hasMine(id) || store.get().answered.has(id);
       const bounds = [
         ...PREDICTIONS.filter(isAnswered).map((p) => p.lockAtSequence),
-        ...PREDICTIONS.filter((p) => PREDICTIONS.some(isAnswered) || hasSeen(p.id)).map((p) => p.resolveAtSequence),
+        ...(results ? [] : PREDICTIONS.filter((p) => PREDICTIONS.some(isAnswered) || hasSeen(p.id)).map((p) => p.resolveAtSequence)),
       ].filter(isCrossed);
+      for (const [i, { id, bound, winners, isOfficial }] of (results ?? []).entries()) {
+        const before = known?.[i];
+        const isNew = PREDICTIONS.some(isAnswered) && winners !== (before?.winners ?? null);
+        if (isNew || (hasSeen(id) && isOfficial && !before?.isOfficial)) bounds.push(bound);
+      }
       if (bounds.length > 0) ask(Math.max(...bounds), MIN_DELAY_MS + Math.round(Math.random() * SPREAD_MS));
     },
 
@@ -179,8 +214,13 @@ export function createScores() {
       if (cycleIndex === moment.cycle) addAnswers([[predictionId, name]]);
     },
 
-    received(message: StandingsMessage) {
+    /** `match`: with the feed only, what the page knows now. */
+    received(message: StandingsMessage, match: Match | null) {
       if (message.cycleIndex !== moment.cycle || message.seq < (latest?.seq ?? 0)) return;
+      if (match && !isAgreed(message, match)) {
+        if (current && !current.isPaused) retry(TOO_EARLY_MS);
+        return;
+      }
       latest = message;
       const { rows, picks, picked, seq } = message;
       const answers = [...picks].flatMap(([name, choices]) => Object.keys(choices).map((id): [string, string] => [id, name]));
@@ -188,7 +228,7 @@ export function createScores() {
       addAnswers(answers);
       // Without any answer, these rows only have the points of the bots, as they were at `seq`:
       // nothing would refresh them, whereas the page computes them at any time.
-      if (answers.length > 0 || store.get().rows) update({ rows, choices: picks });
+      if (answers.length > 0 || store.get().rows) update({ rows, counted: match, choices: picks });
       update({ countsTo: store.get().answered.size > 0 ? seq : Infinity });
 
       if (seq >= staleBound && store.get().isStale) update({ isStale: false });

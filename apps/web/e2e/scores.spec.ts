@@ -416,6 +416,7 @@ test("a local replay sends nothing and computes everything", async ({ page }) =>
   await replay.playTo(5);
   await pick(page, "Australia");
   await replay.playTo(16);
+  await replay.untilMessage();
   await expectStandings(page, ["1 Rebel 10", "1 You 10", "3 Chalk 0", "3 Flip 0"]);
   await expectPoints(page, 10);
   await expect(scoresStatus(page)).toHaveText("");

@@ -1,6 +1,6 @@
 // timeline.ts — the match laid out on a width. The four quarters take the same share of it, and inside a quarter
 // every sequence does. The line and the track read their positions here, so that they always agree.
-import { SEED_EVENTS, deriveState, type MatchPrediction, type MatchState } from "@rally/engine";
+import { SEED_EVENTS, type MatchPrediction, type MatchState } from "@rally/engine";
 
 const LAST_SEQUENCE = SEED_EVENTS[SEED_EVENTS.length - 1].sequence;
 
@@ -26,6 +26,3 @@ export const windowOf = (p: MatchPrediction) => spanOf(p.openAtSequence, p.resol
 
 /** The lead of France, in points. Below zero, Australia leads. */
 export const leadOf = ({ scoreByTeam }: MatchState) => (scoreByTeam.team_fra ?? 0) - (scoreByTeam.team_aus ?? 0);
-
-/** The lead after each event, in order. */
-export const LEADS = SEED_EVENTS.map(({ sequence }) => ({ sequence, lead: leadOf(deriveState(SEED_EVENTS, sequence)) }));

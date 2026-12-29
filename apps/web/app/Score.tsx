@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Play } from "./Plays";
+import type { Play } from "./match";
 import { TEAMS, labelOf, type TeamId } from "./teams";
 import { aroundOf, text, timeOf } from "./texts";
 import styles from "./Score.module.css";
@@ -11,12 +11,12 @@ type Props = {
   isBreak: boolean;
   halfTimeLeft: number;       // in seconds, 0 outside the half-time
   lastPlay: Play | undefined; // the last basket of the match
-  seq: number;                // the event of the moment
+  scoring: string | undefined; // the team of the basket that has just come, if any
 };
 
 /**
- * The points of a team. They rise in place when the event of the moment is a basket of this team, not when
- * the page opens nor when it catches up with the match. A new loop mounts them again: see the key of Score.
+ * The points of a team. They rise in place when a basket of this team has just come, even late, not when the
+ * page opens, nor when it catches up with the match, nor with a correction. A new loop mounts them again: see the key of Score.
  */
 function Points({ points, isScoring }: { points: number; isScoring: boolean }) {
   const [shown, setShown] = useState({ points, isRising: false });
@@ -42,7 +42,7 @@ export const LoadingScore = () => (
   </section>
 );
 
-export default function Score({ score, period, gameClock, isBreak, halfTimeLeft, lastPlay, seq }: Props) {
+export default function Score({ score, period, gameClock, isBreak, halfTimeLeft, lastPlay, scoring }: Props) {
   const lead = score.team_fra - score.team_aus;
   return (
     <section aria-label={text("a11y.score")} className={styles.score}>
@@ -51,7 +51,7 @@ export default function Score({ score, period, gameClock, isBreak, halfTimeLeft,
         return (
           <div key={team.id} className={`${styles.team} ${styles[team.id]}`}>
             <p className={styles.name}>{team.name}</p>
-            <Points points={score[team.id]} isScoring={last?.event.sequence === seq} />
+            <Points points={score[team.id]} isScoring={scoring === team.id} />
             {last && <LastPlay play={last} />}
           </div>
         );
