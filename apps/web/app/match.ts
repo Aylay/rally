@@ -3,7 +3,7 @@
 // leaves its place empty.
 import {
   BOTS, PREDICTIONS, SEED_EVENTS, applyEvent, blankState, botPick, deriveState, feedIdOf, lifecycle, mergeFeed, resultOf, sequenceStartOf, tallyAtLock,
-  type Bot, type ClockTiming, type FeedMessage, type FeedResult, type GameEvent, type MatchPrediction, type MatchState, type Phase, type Standing,
+  type Bot, type ClockTiming, type FeedEvent, type FeedMessage, type FeedResult, type GameEvent, type MatchPrediction, type MatchState, type Phase, type Standing,
 } from "@rally/engine";
 import { leadOf } from "./timeline";
 
@@ -11,7 +11,8 @@ import { leadOf } from "./timeline";
 // comes from the engine.
 const POINTS: Record<string, number> = { shot_2pts: 2, shot_3pts: 3, free_throw: 1 };
 
-export type Play = { event: GameEvent; points: number };
+/** `before`: the player and the points of its first version, once a correction has changed one of them. */
+export type Play = { event: GameEvent; points: number; before: { playerId?: string; points: number } | null };
 
 export type Match = {
   /** The moment on screen: the last known event, never ahead of the clock. The tip-off before the first one. */
@@ -29,6 +30,8 @@ export type Match = {
   latest: GameEvent | null;
   /** By prediction, whatever the clock says: read them once it says "resolved", see `phaseOf`. null: not known yet. */
   results: ReadonlyMap<string, FeedResult | null>;
+  /** By prediction, the right answers before any correction, once none of them is right any more. In between, a tie explains nothing. */
+  replaced: ReadonlyMap<string, string[] | null>;
   /** By prediction, what the bots pick on. null: not known yet. */
   tallies: ReadonlyMap<string, Record<string, number> | null>;
 };
@@ -51,11 +54,36 @@ function leadsOf(events: GameEvent[], upTo: number) {
   });
 }
 
-/** `seq`: the sequence of the clock. The order of `messages` has no effect, nor have the duplicates. */
-export function matchOf(messages: FeedMessage[], seq: number, timing: ClockTiming): Match {
+const pointsOf = (event: FeedEvent) => POINTS[event.type] ?? 0;
+
+/** A basket of the match, and what its first version said if it was different. */
+function playOf(event: GameEvent, firsts: FeedMessage[]): Play {
+  const points = pointsOf(event);
+  const first = firsts.find((m) => m.kind === "event" && m.event.sequence === event.sequence);
+  const before = first?.kind === "event" ? { playerId: first.event.playerId, points: pointsOf(first.event) } : null;
+  return { event, points, before: before && (before.playerId !== event.playerId || before.points !== points) ? before : null };
+}
+
+/** Whether one of these corrections, on screen at `seq`, changes the points of a team. */
+export const changesScore = (corrections: FeedMessage[], messages: FeedMessage[], seq: number) => corrections.some((m) => {
+  if (m.kind !== "event" || m.event.sequence > seq) return false;
+  const first = messages.find((other) => other.kind === "event" && other.rev === 1 && other.event.sequence === m.event.sequence);
+  return first?.kind === "event" && (pointsOf(first.event) !== pointsOf(m.event) || first.event.teamId !== m.event.teamId);
+});
+
+/**
+ * `seq`: the sequence of the clock. The order of `messages` has no effect, nor have the duplicates. `isFeedOn`: they
+ * are those of the feed. Otherwise, it is the real match, which has no official message: its results are official.
+ */
+export function matchOf(messages: FeedMessage[], seq: number, timing: ClockTiming, isFeedOn = true): Match {
   const shown = messages.filter((message) => sequenceOf(message) <= seq);
   const events = mergeFeed(shown);
   const state = deriveState(events.length > 0 ? events : SEED_EVENTS.slice(0, 1));
+  const firsts = messages.filter((message) => message.kind === "event" && message.rev === 1);
+  const results = new Map(PREDICTIONS.map((p) => {
+    const result = resultOf(p, messages);
+    return [p.id, result && { ...result, isOfficial: result.isOfficial || !isFeedOn }];
+  }));
   const last = shown.reduce<FeedMessage | null>((a, b) => (a && isAfter(a, b) ? a : b), null);
   return {
     sequence: state.lastSequence,
@@ -63,16 +91,23 @@ export function matchOf(messages: FeedMessage[], seq: number, timing: ClockTimin
     events,
     isComplete: events.length === SEED_EVENTS.length,
     leads: leadsOf(events, state.lastSequence),
-    plays: events.filter((event) => POINTS[event.type]).reverse().map((event) => ({ event, points: POINTS[event.type] })),
+    plays: events.filter((event) => POINTS[event.type]).reverse().map((event) => playOf(event, firsts)),
     latest: last?.kind === "event" && last.rev === 1 && POINTS[last.event.type]
       ? events.find((event) => event.sequence === last.event.sequence)! : null,
-    results: new Map(PREDICTIONS.map((p) => [p.id, resultOf(p, messages)])),
+    results,
+    replaced: new Map(PREDICTIONS.map((p) => {
+      const before = resultOf(p, firsts)?.winners, now = results.get(p.id)?.winners;
+      return [p.id, before && now && !before.some((id) => now.includes(id)) ? before : null];
+    })),
     tallies: new Map(PREDICTIONS.map((p) => [p.id, tallyAtLock(p, messages, timing)])),
   };
 }
 
 /** The right answers, or null while they are not known. */
 export const winnersOf = (match: Match, { id }: MatchPrediction) => match.results.get(id)?.winners ?? null;
+
+/** A correction may still change the right answers. False while they are not known. */
+export const isProvisional = (match: Match, { id }: MatchPrediction) => match.results.get(id)?.isOfficial === false;
 
 /** The phase on screen. It follows the clock, but a prediction stays locked while its result is missing. */
 export function phaseOf(prediction: MatchPrediction, seq: number, match: Match): Phase {

@@ -128,6 +128,8 @@ test("the local replay, its break included", async ({ page }) => {
   await replay.untilMessage();
   await expect(page.locator("[data-sponsor]")).toHaveAttribute("data-sponsor", "half-presented"); // Mills, until the correction
   await replay.runInHalfTime(4_700);
+  await expect(page.locator("[data-sponsor]")).toHaveAttribute("data-sponsor", "half-presented"); // Ingles, but not official yet
+  await replay.runInHalfTime(4_000);
   await expect(page.locator("[data-sponsor]")).toHaveAttribute("data-sponsor", "half-win");
   await expect(page.locator("[data-sponsor]")).toContainText(SENTENCES.win);
   await expectLabelled(page, 1);

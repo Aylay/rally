@@ -2,7 +2,7 @@
 import {
   PREDICTIONS, computeStandings, withPresent, type ClockTiming, type FeedMessage, type MatchPrediction, type Standing,
 } from "@rally/engine";
-import { botChoiceOf, botOf, phaseOf, winnersOf, type Match } from "./match";
+import { botChoiceOf, botOf, isProvisional, phaseOf, winnersOf, type Match } from "./match";
 import { outcomeOf, type Outcome } from "./outcome";
 import { WIN_POINTS, type Scores } from "./scores";
 import type { TextId } from "./texts";
@@ -90,8 +90,8 @@ function countedPickOf(row: Standing, isReceived: boolean, prediction: MatchPred
 
 const LABELS = { correct: "a11y.row.correct", missed: "a11y.row.missed", none: "a11y.row.none" } as const satisfies Record<string, TextId>;
 
-/** `label`: null when there is nothing to say yet. */
-export type RowMark = { prediction: MatchPrediction; outcome: Outcome; label: TextId | null };
+/** `label`: null when there is nothing to say yet. `isProvisional`: the result that it follows is not official, or not the right one any more. */
+export type RowMark = { prediction: MatchPrediction; outcome: Outcome; label: TextId | null; isProvisional: boolean };
 
 /**
  * How the picks of a row went, in the order of the match. A result shows together with the points that
@@ -102,11 +102,23 @@ export function marksOf(row: Standing, board: Board): RowMark[] {
   return PREDICTIONS.map((prediction) => {
     const pick = countedPickOf(row, isReceived, prediction, board);
     if (pick === undefined) {
-      return { prediction, outcome: "unknown", label: phaseOf(prediction, board.seq, board.match) !== "resolved" ? "a11y.row.toCome" : null };
+      return { prediction, outcome: "unknown", label: phaseOf(prediction, board.seq, board.match) !== "resolved" ? "a11y.row.toCome" : null, isProvisional: false };
     }
-    const outcome = outcomeOf(pick, winnersOf(isReceived ? countedBy(board) : board.match, prediction), false);
-    return { prediction, outcome, label: outcome === "unknown" ? null : LABELS[outcome] };
+    const winners = winnersOf(isReceived ? countedBy(board) : board.match, prediction), outcome = outcomeOf(pick, winners, false);
+    const isReplaced = winners?.join() !== winnersOf(board.match, prediction)?.join();
+    return {
+      prediction, outcome, label: outcome === "unknown" ? null : LABELS[outcome],
+      isProvisional: isReplaced || isProvisional(board.match, prediction),
+    };
   });
+}
+
+/** Next to the title, when the points are up to date. `isCorrected`: the panel can say what a correction has changed. */
+export function boardNoteOf(rows: Standing[], board: Board, isCorrected: boolean): TextId {
+  if (isCorrected) return "board.corrected";
+  const isAnyProvisional = PREDICTIONS.some((p) => phaseOf(p, board.seq, board.match) === "resolved" && isProvisional(board.match, p))
+    || rows.some((row) => marksOf(row, board).some((mark) => mark.isProvisional));
+  return isAnyProvisional ? "board.provisional" : "board.note";
 }
 
 export const PICKED = "picked"; // not a choice: they have answered, that is all we know

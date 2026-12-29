@@ -8,7 +8,7 @@ import { QUARTERS, endOf, leadOf, shareOf, spanOf, startOf } from "./timeline";
 import Track from "./Track";
 import styles from "./Line.module.css";
 
-const FULL_LEAD = 16; // the lead, in points, that fills one side. The scale never changes
+const FULL_LEAD = 16; // the lead, in points, that fills one side. The scale never changes: a larger one stops there
 const NOW_WIDTH = 3;  // px, as in the stylesheet
 const ROOM = 6;       // px, the least that keeps two labels apart
 
@@ -20,6 +20,9 @@ type Props = {
   choices: Record<string, string>;
   arePicksUnknown: boolean;
 };
+
+/** The lead as it is drawn. */
+const drawn = (lead: number) => Math.max(-FULL_LEAD, Math.min(FULL_LEAD, lead));
 
 /** The drawing in one sentence, for a screen reader. */
 function sentenceOf({ match: { state, isComplete }, isBreak }: Props): string {
@@ -110,11 +113,11 @@ export default function Line(props: Props) {
         {leads.map(({ sequence, lead }) => lead !== 0 && (
           <div key={sequence} data-lead={lead} data-sequence={sequence}
                className={`${styles.column} ${lead > 0 ? styles.fra : styles.aus} ${sequence === now ? styles.latest : ""}`}
-               style={{ ...spanOf(sequence, sequence), height: `${(Math.abs(lead) / FULL_LEAD) * 50}%` }} />
+               style={{ ...spanOf(sequence, sequence), height: `${(Math.abs(drawn(lead)) / FULL_LEAD) * 50}%` }} />
         ))}
         <Zero />
         <svg className={styles.outline} viewBox={`0 ${-FULL_LEAD} 100 ${FULL_LEAD * 2}`} preserveAspectRatio="none">
-          <path d={`M0 0${leads.map(({ sequence, lead }) => `V${-lead}H${shareOf(sequence) * 100}`).join("")}`} />
+          <path d={`M0 0${leads.map(({ sequence, lead }) => `V${-drawn(lead)}H${shareOf(sequence) * 100}`).join("")}`} />
         </svg>
         {open && (
           <div className={styles.lock} style={{ left: startOf(open.lockAtSequence) }} data-lock="">

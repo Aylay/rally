@@ -12,6 +12,7 @@ type Props = {
   halfTimeLeft: number;       // in seconds, 0 outside the half-time
   lastPlay: Play | undefined; // the last basket of the match
   scoring: string | undefined; // the team of the basket that has just come, if any
+  isCorrected: boolean;       // a correction has just changed it
 };
 
 /**
@@ -42,7 +43,7 @@ export const LoadingScore = () => (
   </section>
 );
 
-export default function Score({ score, period, gameClock, isBreak, halfTimeLeft, lastPlay, scoring }: Props) {
+export default function Score({ score, period, gameClock, isBreak, halfTimeLeft, lastPlay, scoring, isCorrected }: Props) {
   const lead = score.team_fra - score.team_aus;
   return (
     <section aria-label={text("a11y.score")} className={styles.score}>
@@ -61,7 +62,7 @@ export default function Score({ score, period, gameClock, isBreak, halfTimeLeft,
         <p className={styles.time}>{halfTimeLeft > 0 ? timeOf(halfTimeLeft) : gameClock}</p>
       </div>
       <p className={styles.lead}>
-        {lead === 0 ? text("score.level")
+        {isCorrected ? text("score.corrected") : lead === 0 ? text("score.level")
           : text("score.lead", { team: TEAMS[lead > 0 ? 0 : 1].name, margin: Math.abs(lead) })}
       </p>
     </section>

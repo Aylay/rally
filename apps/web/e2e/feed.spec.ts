@@ -11,7 +11,9 @@ import {
   pickStatus, plays, recapLines, score, scoresStatus, setTabHidden, sharedLoop, violationsOf, type Room,
 } from "./app";
 import { BRONZE, H1, Q1 } from "./boardStates";
-import { FEED_STATES, LOCKED, WAITING_TITLE, isEvent, openFeed, openFeedPicked, openTopScorerFeed, startOf, timeIn, without } from "./feedStates";
+import {
+  CORRECTED_AT, FEED_STATES, GAIN, HIT, LOCKED, LOSE, WAITING_TITLE, isEvent, openFeed, openFeedPicked, openTopScorerFeed, plannedAt, startOf, timeIn, without,
+} from "./feedStates";
 import { halfBand } from "./halfTimeStates";
 
 checkConsoleAfterEachTest();
@@ -19,9 +21,6 @@ checkConsoleAfterEachTest();
 const GRACE_MS = 3_000, MINUTE = 60_000;
 const at = (sequence: number, loop = 1) => ({ loop, sequence });
 const watch = (cycleIndex = 1, isActive = true) => ({ action: "watch", cycleIndex, isActive });
-/** The planned time of a message in its loop, by id. */
-const plannedAt = (id: string, loop: number) => feedOf(loop, TIMING).find(({ message }) => feedIdOf(message) === id)!.message.at;
-const CORRECTED_AT = startOf(31) + 5_250;
 
 const expectWatches = async (room: Room, messages: object[]) => {
   await room.handled();
@@ -105,7 +104,7 @@ test("a message slightly ahead of the clock shows nothing before it", async ({ p
   await expect(panelTop(page)).toHaveText("Prediction 1 of 3Locked");
   await runToTime(startOf(16) + 50); // before the planned time of the event
   await expectMoment(page, 16);
-  await expect(panelTop(page)).toHaveText("Prediction 1 of 3Result");
+  await expect(panelTop(page)).toHaveText("Prediction 1 of 3Provisional");
 });
 
 // ---------- The first render ----------
@@ -159,10 +158,9 @@ async function watchPoints(page: Page) {
   };
 }
 
-const HIT = "You got it: +10 pts.";
 for (const [label, before, after, points] of [
-  ["Mills", `${HIT} Equal 1st so far.`, "You picked Mills. Equal 3rd so far.", [10, 0]],
-  ["Ingles", "You picked Ingles. 5th so far.", `${HIT} Equal 1st so far.`, [0, 10]],
+  ["Mills", `${HIT} Equal 1st so far.`, LOSE, [10, 0]],
+  ["Ingles", "You picked Ingles. 5th so far.", GAIN, [0, 10]],
 ] as const) {
   test(`odd loop, ${label}: the result, then the other one once the match is corrected`, async ({ page }) => {
     const expectAgreement = await watchPoints(page);
@@ -171,20 +169,21 @@ for (const [label, before, after, points] of [
     await runToTime(startOf(31) + 50); // the clock says "resolved", the message has not come
     await expect(pickStatus(page)).toHaveText(`Your pick: ${label}. Waiting for the result.`);
     await runToTime(startOf(31) + 600);
-    await expect(panelTitle(page)).toHaveText("Top scorer: Mills");
+    await expect(panelTitle(page)).toHaveText("Top scorer: Mills Provisional");
     await expectPoints(page, points[0]);
     await expect(pickStatus(page)).toHaveText(before);
     await expect(panel(page).getByRole("listitem")).toContainText(["Ingles8", "Fournier8", "Mills12"], { useInnerText: false });
-    await expectMarks(page, { Lee: `none ${points[0] ? "correct" : "missed"} toCome`, Zed: `none ${points[0] ? "missed" : "correct"} toCome` });
+    await expectMarks(page, { Lee: `none ${points[0] ? "correct" : "missed"}~ toCome`, Zed: `none ${points[0] ? "missed" : "correct"}~ toCome` });
 
     room.syncAnswer = "silent"; // the points of the server come later: until then, the marks stay with them
     await runToTime(CORRECTED_AT);
-    await expect(panelTitle(page)).toHaveText("Top scorer: Ingles");
-    await expect(pickStatus(page)).toHaveText(after.replace(/ Equal.*/, ""));
+    await expect(panelTitle(page)).toHaveText("Top scorer: Ingles Provisional");
+    await expect(pickStatus(page)).toHaveText(after);
     await expectPoints(page, points[0]);
-    await expectMarks(page, { Lee: `none ${points[0] ? "correct" : "missed"} toCome` });
+    await expectMarks(page, { Lee: `none ${points[0] ? "correct" : "missed"}~ toCome` });
     room.knows({ Lee: { [H1]: label === "Mills" ? "player_mills" : "player_ingles" }, Zed: { [H1]: otherId } });
-    await runToTime(startOf(32) - 200);
+    await runToTime(startOf(32) - 200); // official by now
+    await expect(panelTitle(page)).toHaveText("Top scorer: Ingles Official");
     await expectPoints(page, points[1]);
     await expect(pickStatus(page)).toHaveText(after);
     await expectMarks(page, { Lee: `none ${points[1] ? "correct" : "missed"} toCome`, Zed: `none ${points[1] ? "missed" : "correct"} toCome` });
@@ -314,7 +313,7 @@ test("ten seconds without a connection during the correction: the same screen as
   await cut.room.cutConnection();
   await expect(notice(other)).toHaveText("Connection lost. Reconnecting…");
   for (const { runToTime } of [stayed, cut]) await runToTime(startOf(31) + 11_500);
-  await expect(panelTitle(other)).toHaveText("Top scorer: Ingles"); // completed alone
+  await expect(panelTitle(other)).toHaveText("Top scorer: Ingles Official"); // completed alone
   cut.room.unblock("open");
   await expectJoined(other);
   await cut.room.handled();
@@ -339,8 +338,8 @@ test("the end of Q2 is missing: the question stays locked and the half-time wait
   await expectSyncs(room, 2); // the opening and the lock
   await runToTime(startOf(31) + 2_091);
   await expectMoment(page, 31);
-  await expect(panelTitle(page)).toHaveText("Top scorer: Mills");
-  await expect(halfBand(page)).toHaveAttribute("data-sponsor", "half-win");
+  await expect(panelTitle(page)).toHaveText("Top scorer: Mills Provisional");
+  await expect(halfBand(page)).toHaveAttribute("data-sponsor", "half-presented"); // it waits for the official result
 });
 
 test("the end of Q1 is missing after the next question opens: its result is recalled once it is known", async ({ page }) => {
@@ -353,16 +352,19 @@ test("the end of Q1 is missing after the next question opens: its result is reca
 });
 
 test("the end of the match is missing: the break waits for the medal, then tells it", async ({ page }) => {
-  await FEED_STATES["feed-recap-waiting"](page);
+  const { runToTime } = (await FEED_STATES["feed-recap-waiting"](page)) as Awaited<ReturnType<typeof openFeed>>;
+  const completedAt = startOf(72) + 538 + GRACE_MS;
   await expect(panelTitle(page)).toHaveText(WAITING_TITLE);
   await expect(recapLines(page)).toHaveText(["Q1 leader: Australia", /^Top scorer: Ingles/, "Bronze medal"]);
   await expect(recapLines(page).last().locator("[data-mark]")).toHaveAttribute("data-mark", "unknown");
   await expect(line(page).getByRole("paragraph")).not.toContainText("Full time");
-  await page.clock.runFor(startOf(72) + 538 + GRACE_MS - (startOf(74) + 300) - 1);
+  await runToTime(completedAt - 1, 4);
   await expect(panelTitle(page)).toHaveText(WAITING_TITLE);
-  await page.clock.runFor(1);
+  await runToTime(completedAt, 4);
   await expect(recapLines(page).last()).toContainText("Bronze medal: France+10");
-  await expect(panelTitle(page)).not.toHaveText(WAITING_TITLE);
+  await expect(panelTitle(page)).toHaveText(WAITING_TITLE); // my rank does not count it yet
+  await runToTime(completedAt + 400, 4);
+  await expect(panelTitle(page)).toHaveText(/^Full time\. (Equal )?\w+ so far\.$/);
   await expect(line(page).getByRole("paragraph")).toHaveText("Full time. France beat Australia, 67 to 59.");
 });
 
@@ -406,9 +408,9 @@ test("off: nothing more is asked, the loop ends on the script, and the next one 
   room.send({ type: "feed_status", status: "off" });
   await room.handled();
   await runToTime(startOf(31) + 600);
-  await expect(panelTitle(page)).toHaveText("Top scorer: Mills");
+  await expect(panelTitle(page)).toHaveText("Top scorer: Mills Provisional");
   await runToTime(CORRECTED_AT);
-  await expect(panelTitle(page)).toHaveText("Top scorer: Ingles");
+  await expect(panelTitle(page)).toHaveText("Top scorer: Ingles Provisional");
   await page.mouse.move(300, 300);
   await runToTime(startOf(73) + 600);
   await expectScore(page, 67, 59);
@@ -465,11 +467,11 @@ test("a full room: the whole script, up to the real score", async ({ page }) => 
   await runTo(startOf(31) + 200); // the clock is read again that often
   await expect(pickStatus(page)).toHaveText(/^You picked Ingles\./);
   await runTo(CORRECTED_AT);
-  await expect(pickStatus(page)).toHaveText(/^You got it: \+10 pts\./);
+  await expect(pickStatus(page)).toHaveText(GAIN);
   await runTo(startOf(73) + 520);
   await expectScore(page, 67, 59);
   await runTo(startOf(74) + 200);
-  await expect(panelTitle(page)).toHaveText(/^Full time\. You finished/);
+  await expect(panelTitle(page)).toHaveText(/^Full time\. (Equal )?\w+ so far\.$/);
   await expectMarks(page, { You: "none correct none" });
   expect(room.received).toEqual([]);
 });
@@ -563,7 +565,7 @@ test("the server does not have a result yet: its rows wait, and are asked again"
   await expectMarks(page, { Lee: "none ? toCome" });
   await runToTime(startOf(31) + 5_000);
   await expect(pickStatus(page)).toHaveText(`${HIT} Equal 1st so far.`);
-  await expectMarks(page, { Lee: "none correct toCome" });
+  await expectMarks(page, { Lee: "none correct~ toCome" });
   await expect(scoresStatus(page)).toHaveText("");
   await expectAgreement(["LeeYou 10: none correct unknown"]);
 });
@@ -585,7 +587,7 @@ test("a whole loop with the feed: 10 points for each correct mark, at every chan
     room.knows(picks);
   }
   await runToTime(startOf(74) + 2_000);
-  await expectMarks(page, { Lee: "correct missed correct", Zed: "missed correct missed" });
+  await expectMarks(page, { Lee: "correct missed correct~", Zed: "missed correct missed~" });
   await expectStandings(page, ["1 Lee 20", "1 Rebel 20", "3 Zed 10", "4 Chalk 0", "4 Flip 0"]);
   await expectAgreement(["LeeYou 20: correct correct unknown", "LeeYou 10: correct missed unknown", "Zed 0: missed missed unknown", "Zed 10: missed correct unknown"]);
 });
@@ -727,6 +729,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
           await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {}))));
           expect(await violationsOf(page)).toEqual([]);
           await expect(panelTitle(page)).toHaveText(title); // the state has not changed meanwhile
+          if (state === "feed-score-corrected") await expect(score(page)).toContainText("Score corrected");
         });
       }
     });

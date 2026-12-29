@@ -16,12 +16,18 @@ function MyScore({ name, rank, points }: Me) {
   );
 }
 
-/** `me`: null while the moment of the match is not known. `notice`: the message about the connection, if any. */
-export default function Header({ me, notice }: { me: Me | null; notice: TextId | null }) {
+type Props = {
+  me: Me | null;         // null while the moment of the match is not known
+  isFeedOn: boolean;     // this loop follows the simulated feed: the header always says so
+  notice: TextId | null; // the message about the connection, if any
+};
+
+export default function Header({ me, isFeedOn, notice }: Props) {
   return (
     <header className={styles.header}>
       <h1 className={styles.title}>{text("header.name")}</h1>
       <span className={styles.replay}>{text("header.replay")}</span>
+      {isFeedOn && <span className={styles.feed}>{text("feed.mention")}</span>}
       {!notice && <span className={styles.game}>{text("header.game")}</span>}
       <Notice id={notice} />
       {me && <MyScore {...me} />}

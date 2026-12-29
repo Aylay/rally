@@ -14,8 +14,11 @@
   border-top: 1px solid var(--rule);
   line-height: 1.05;
 }
+/* With the feed only, a row may have a trace under its text. */
+.traced > .play { padding-block: 4px; }
 .latest { font-weight: 700; }
 .time { color: var(--ink-2); font-size: 15px; }
+.was { display: block; margin-top: 2px; color: var(--ink-2); font-size: 14px; font-weight: 500; }
 .points { padding-top: 2px; font: 800 22px/1 var(--display); }
 
 @media (min-width: 900px) {

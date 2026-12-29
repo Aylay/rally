@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import { PREDICTIONS } from "@rally/engine";
-import { phaseOf, winnersOf, type Match } from "./match";
+import { isProvisional, phaseOf, winnersOf, type Match } from "./match";
 import { outcomeOf, shortOf } from "./outcome";
 import OutcomeMark from "./OutcomeMark";
 import { spanOf, windowOf } from "./timeline";
@@ -26,7 +26,8 @@ export default function Track({ match, seq, choices, arePicksUnknown }: Props) {
             <div className={`${styles.window} ${phase === "open" || phase === "locked" ? styles.current : ""}`}
                  style={windowOf(prediction)} data-window={id}>
               <span>{shortOf(prediction)}</span>
-              {match && phase === "resolved" && <OutcomeMark outcome={outcomeOf(pick, winnersOf(match, prediction), arePicksUnknown)} />}
+              {match && phase === "resolved" && <OutcomeMark outcome={outcomeOf(pick, winnersOf(match, prediction), arePicksUnknown)}
+                                                                 isProvisional={isProvisional(match, prediction)} />}
             </div>
             <div className={styles.open} style={spanOf(openAtSequence, lockAtSequence - 1)} />
             <div className={styles.closed} style={spanOf(lockAtSequence, resolveAtSequence)} data-closed={id} />

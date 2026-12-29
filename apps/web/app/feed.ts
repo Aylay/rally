@@ -15,6 +15,7 @@ import type { FeedStatus, ReceivedMessage } from "./messages";
 import { createStore } from "./store";
 
 const GRACE_MS = 3_000;
+const CORRECTION_MS = 4_500; // how long a corrected score says so
 const SPREAD_MS = 1_500, RETRY_MS = [10_000, 30_000, 60_000];
 const ACTIVE_MS = 5 * 60_000;
 
@@ -37,16 +38,22 @@ export type Feed = {
   /** The server has said that the feed is off: the next loop is the real match. */
   isOff: boolean;
   messages: FeedMessage[];
+  /** Among them, the corrections whose time was less than 4.5 seconds ago, whenever they came. */
+  recent: FeedMessage[];
 };
+
+const recentOf = (messages: FeedMessage[], elapsedMs: number) =>
+  messages.filter((message) => message.kind === "event" && message.rev > 1 && elapsedMs - message.at < CORRECTION_MS);
 
 /** What a loop starts with: all that is due, before anything is received. `isOff`: see `Feed`. */
 export function firstFeedOf({ round, cycle, timing, elapsedMs, isFeedOn }: FeedPosition, isOff: boolean): Feed {
   const isOn = isFeedOn && !isOff;
-  return { round, isOn, isOff, messages: isOn ? completeFeed([], { cycleIndex: cycle, timing, elapsedMs, graceMs: 0 }) : seedMessages(timing) };
+  const messages = isOn ? completeFeed([], { cycleIndex: cycle, timing, elapsedMs, graceMs: 0 }) : seedMessages(timing);
+  return { round, isOn, isOff, messages, recent: recentOf(messages, elapsedMs) };
 }
 
 export function createFeed() {
-  const store = createStore<Feed>({ round: "", isOn: false, isOff: false, messages: [] });
+  const store = createStore<Feed>({ round: "", isOn: false, isOff: false, messages: [], recent: [] });
   let position: (FeedPosition & { readAt: number }) | null = null;
   let link: Pick<Connection, "send"> | null = null;
   let isOpen = false;
@@ -60,7 +67,7 @@ export function createFeed() {
   let known = new Set<string>();
   let planned: FeedMessage[] = [];
 
-  let updateTimer: Timer | undefined;                   // the next message to complete, or that becomes late
+  let updateTimer: Timer | undefined;                   // the next message to complete or that becomes late, or a correction that is recent no more
   let retry: { count: number; timer?: Timer } = { count: 0 }; // the requests already sent for what is late
 
   const elapsed = () => (position ? position.elapsedMs + Date.now() - position.readAt : 0);
@@ -109,16 +116,17 @@ export function createFeed() {
     const { cycle, timing } = position, graceMs = graceOf();
     const complete = completeFeed([...received.values()], { cycleIndex: cycle, timing, elapsedMs: elapsed(), graceMs });
     const added = complete.filter((message) => !known.has(feedIdOf(message)));
-    if (added.length > 0) {
-      for (const message of added) known.add(feedIdOf(message));
-      store.set({ ...store.get(), messages: [...store.get().messages, ...added] });
-    }
+    for (const message of added) known.add(feedIdOf(message));
+    const messages = added.length > 0 ? [...store.get().messages, ...added] : store.get().messages;
+    const now = elapsed(), recent = recentOf(messages, now);
+    // `recent` only loses messages, unless some are added.
+    if (added.length > 0 || recent.length < store.get().recent.length) store.set({ ...store.get(), messages, recent });
     planRetry();
 
-    const now = elapsed();
     const next = Math.min(
       ...planned.filter((message) => !known.has(feedIdOf(message))).map(({ at }) => at + graceMs),
       ...(isWatching() ? notReceived().map(({ at }) => at + GRACE_MS).filter((lateAt) => lateAt > now) : []),
+      ...recent.map(({ at }) => at + CORRECTION_MS),
     );
     if (next < Infinity) updateTimer = setTimeout(update, Math.max(1, next - now));
   }

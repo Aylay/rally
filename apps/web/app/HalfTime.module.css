@@ -1,5 +1,7 @@
 /* .state and .title complete the classes of Prediction.module.css. The element is there on purpose: without it, the order of the files decides. */
 h2.title { margin-bottom: 8px; }
+.stage { display: inline-block; margin-left: 6px; padding: 4px 7px 2px; border: 2px solid var(--on-panel); border-radius: 3px; background: var(--on-panel); color: var(--panel); font-size: 18px; line-height: 1; vertical-align: 4px; }
+.provisional { border-style: dashed; background: none; color: var(--on-panel); }
 .race { display: grid; gap: 6px; padding: 0; list-style: none; }
 .race li { display: grid; grid-template-columns: 18px 72px 1fr 26px; align-items: center; gap: 8px; min-height: 26px; color: var(--ink-soft); font: 800 21px/1 var(--display); }
 .race .best { color: var(--on-panel); }
@@ -14,6 +16,7 @@ h2.title { margin-bottom: 8px; }
 
 @media (min-width: 900px) {
   span.state { font-size: 38px; }
+  .stage { font-size: 21px; vertical-align: 6px; }
   h2.title { margin: 0 0 8px; font-size: 40px; }
   .race li { grid-template-columns: 20px 92px 1fr 34px; gap: 10px; min-height: 28px; font-size: 26px; }
   .lane { height: 20px; }

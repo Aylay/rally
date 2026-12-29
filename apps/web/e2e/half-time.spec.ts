@@ -438,19 +438,20 @@ test("the local replay: a whole loop, with its half-time", async ({ page }) => {
   await expectScreen(page, { sequence: 30, clock: gameClockOf(30), ...locked(2, "Top scorer at half time?") });
   await replay.untilMessage();
   // In an odd loop, two baskets of Ingles are first given to Mills.
-  const first = { ...pause("0:12"), title: "Top scorer: Mills" };
+  const first = { ...pause("0:12"), title: "Top scorer: Mills Provisional" };
   await expectScreen(page, { sequence: 31, clock: "Q200:00", ...first });
   await expect(pickStatus(page)).toHaveText("You picked Ingles. 4th so far.");
   await expectHalfBand(page, "presented");
   await replay.runInHalfTime(1_000);
   await expectScreen(page, { sequence: 31, clock: "Half time0:15", ...first, top: pause("0:11").top });
   await replay.runInHalfTime(3_700);
-  await expectScreen(page, { sequence: 31, clock: "Half time0:12", ...pause("0:07") });
-  await expect(pickStatus(page)).toHaveText("You got it: +10 pts. Equal 1st so far.");
+  await expectScreen(page, { sequence: 31, clock: "Half time0:12", ...pause("0:07"), title: `${RESULT} Provisional` });
+  await expect(pickStatus(page)).toHaveText("Correction: two baskets go to Ingles, not Mills. You gain 10 pts.");
   await expect.poll(() => raceOf(page)).toEqual(raceWith({ Ingles: "check" }));
-  await expectHalfBand(page, "win");
+  await expectHalfBand(page, "presented"); // until the result is official
   await replay.runInHalfTime(6_100);
-  await expectScreen(page, { sequence: 31, clock: "Half time0:06", ...pause("0:01") });
+  await expectScreen(page, { sequence: 31, clock: "Half time0:06", ...pause("0:01"), title: `${RESULT} Official` });
+  await expectHalfBand(page, "win");
   await replay.playTo(32);
   await expectScreen(page, { sequence: 31, clock: "Half time0:05", ...question("0:47") });
   await expectQuestion(page);
