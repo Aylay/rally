@@ -1,6 +1,6 @@
 // The DynamoDB requests of the guard. `send(operation, input)` performs them, so that they can be tested without AWS.
 import { attempt, number, read, text } from "../../ws/store.mjs";
-import { AGENDA, keyOf, matchIdOf, matchKey, readSeason, slugKey } from "../matches.mjs";
+import { AGENDA, keyOf, liveKey, matchIdOf, matchKey, readSeason, slugKey } from "../matches.mjs";
 
 // The table takes 50 writes per second. The start of each write is at least this far from the previous one.
 const WRITE_GAP_MS = 25;
@@ -60,10 +60,30 @@ export function createGuardStore({ send, table, season, now, wait }) {
       });
     },
 
-    writeAgenda: ({ readAt, dueAt }) => write("UpdateItem", {
+    /** `watch`: the matches that the guard looks at every minute, `[{ id, startAt }]`. */
+    writeAgenda: ({ readAt, dueAt, watch }) => write("UpdateItem", {
       Key: keyOf(season, AGENDA),
-      UpdateExpression: "SET readAt = :readAt, dueAt = :dueAt, failures = :failures",
-      ExpressionAttributeValues: { ":readAt": number(readAt), ":dueAt": number(dueAt), ":failures": number(0) },
+      UpdateExpression: "SET readAt = :readAt, dueAt = :dueAt, failures = :failures, watch = :watch",
+      ExpressionAttributeValues: {
+        ":readAt": number(readAt), ":dueAt": number(dueAt), ":failures": number(0), ":watch": text(JSON.stringify(watch)),
+      },
     }),
+
+    async getLive(id) {
+      const { Item } = await send("GetItem", { TableName: table, Key: keyOf(season, liveKey(id)), ConsistentRead: true });
+      return read(Item);
+    },
+
+    /** Books the launch of a listener, only if nobody has done so since `live` was read, and the match is not over. */
+    bookLaunch: (id, live, { launchId, launchedAt }) => attempt(send("UpdateItem", {
+      TableName: table,
+      Key: keyOf(season, liveKey(id)),
+      UpdateExpression: "SET #launchId = :launchId, #launchedAt = :launchedAt",
+      ConditionExpression: `attribute_not_exists(#endedAt) AND ${live?.launchedAt ? "#launchedAt = :before" : "attribute_not_exists(#launchedAt)"}`,
+      ExpressionAttributeNames: { "#launchId": "launchId", "#launchedAt": "launchedAt", "#endedAt": "endedAt" },
+      ExpressionAttributeValues: {
+        ":launchId": text(launchId), ":launchedAt": number(launchedAt), ...(live?.launchedAt && { ":before": number(live.launchedAt) }),
+      },
+    })),
   };
 }

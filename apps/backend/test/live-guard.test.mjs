@@ -8,7 +8,7 @@ const START = utc("2027-03-01T00:00:00");
 const T = utc("2027-03-20T05:00:00");
 const LAMBDA_LIMIT_MS = template.Resources.GuardFunction.Properties.Timeout * 1000;
 const OK = { route: "live-guard", reason: "calendar", status: 200, games: 1, ignored: 0, followed: 1, skipped: 0, unconfirmed: 0, withdrawn: 0, written: 2 };
-const calendarOf = (world) => new Map([...world.items].filter(([key]) => !key.endsWith("agenda")).map(([key, item]) => [key, structuredClone(item)]));
+const calendarOf = (world) => new Map([...world.items].filter(([key]) => !/agenda$| live#/.test(key)).map(([key, item]) => [key, structuredClone(item)]));
 
 describe("the first reading", () => {
   test("calls the source once, with the contact, then writes the address, the match and the agenda", async () => {
@@ -30,7 +30,9 @@ describe("the first reading", () => {
       season: 2027, sk: "slug#2027-03-20-sydney-v-geelong", matchId: "2027-40308",
     });
     const readAt = world.agenda().readAt;
-    expect(world.agenda()).toEqual({ season: 2027, sk: "agenda", readAt, dueAt: readAt + 6 * HOUR, failures: 0 });
+    expect(world.agenda()).toEqual({
+      season: 2027, sk: "agenda", readAt, dueAt: readAt + 6 * HOUR, failures: 0, watch: JSON.stringify([{ id: 40308, startAt: T }]),
+    });
     expect(logged()).toEqual([{ ...OK, games: 2, ignored: 1 }]);
   });
 

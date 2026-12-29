@@ -1,22 +1,6 @@
 // The rules of the probe, without AWS. Each address is called once per probe, and never a second time.
 import { callSource, checkContact, codeOf, fetchGames, within } from "../source.mjs";
-
-/** Counts the messages of a Server-Sent Events stream, whose chunks may be cut anywhere. */
-function createCounter(onMessage) {
-  const decoder = new TextDecoder();
-  let rest = "";
-  let hasData = false;
-  return (chunk) => {
-    const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
-    rest = lines.pop();
-    for (const line of lines.map((text) => text.replace(/\r$/, ""))) {
-      if (line === "") {
-        if (hasData) onMessage();
-        hasData = false;
-      } else if (line === "data" || line.startsWith("data:")) hasData = true;
-    }
-  };
-}
+import { createSplitter } from "../sse.mjs";
 
 export function createProbe({ readContact, fetch, now, calendarUrl, testUrl, calendarLimitMs, listenMs }) {
   async function readCalendar(contact) {
@@ -32,8 +16,8 @@ export function createProbe({ readContact, fetch, now, calendarUrl, testUrl, cal
         const response = await callSource(fetch, testUrl, contact, signal);
         result.status = response.status;
         if (!response.ok || !response.body) return;
-        const count = createCounter(() => { result.messages += 1; });
-        for await (const chunk of response.body) count(chunk);
+        const split = createSplitter(() => { result.messages += 1; });
+        for await (const chunk of response.body) split(chunk);
       });
     } catch (error) {
       // The time limit is the normal end of a stream that has answered.

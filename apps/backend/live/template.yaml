@@ -2,7 +2,7 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
   Rally live — keeps the calendar of the football season, read from the public source of the live scores,
-  and publishes it. A probe tells whether that source answers a server hosted on AWS.
+  publishes it, and listens to the followed matches.
   This stack is separate from the basketball backend, and shares nothing with it.
 
 # One template, two stacks, like ../template.yaml. The preview stack takes its parameters from the
@@ -22,7 +22,14 @@ Parameters:
     Type: String
     Default: "false"
     AllowedValues: ["true", "false"]
-    Description: Whether the calendar is read. When off, the guard never calls the source.
+    Description: Whether the calendar is read and the matches are listened to. When off, only a probe calls the source.
+  QuarterCloseLeadMs:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    Description: >-
+      How long before the expected start of a quarter its first predictions close, in milliseconds.
+      0 closes them when the source says that the quarter has started.
 
 Globals:
   Function:
@@ -30,7 +37,8 @@ Globals:
     Architectures: [arm64]     # ~20% cheaper, and the runtime ships the AWS SDK v3
 
 Resources:
-  # The probe. No URL and no event: only an IAM right allows to call it.
+  # Listens to one match, and is replaced every 12 minutes. No URL and no event: only an IAM right allows to
+  # call it, and the guard has it. Called by hand, it is also the probe of the source.
   ListenFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -38,7 +46,7 @@ Resources:
       CodeUri: ../dist/live/listen/  # built from src/live/listen/ by `pnpm backend:build`
       Handler: index.handler
       MemorySize: 256
-      Timeout: 90                    # a probe lasts at most 80 s: 5 + 15 + 60
+      Timeout: 870                   # it stops by itself after 14 minutes, then has 30 s for its last write
       EventInvokeConfig:
         MaximumRetryAttempts: 0      # the source blocks insistent robots
         MaximumEventAgeInSeconds: 60
@@ -46,16 +54,31 @@ Resources:
         Variables:
           CONTACT_PARAMETER: /rally/source-contact   # created by hand: its value is never written here
           SEASON: "2027"
+          MATCHES_TABLE: !Ref MatchesTable
+          PLAYS_TABLE: !Ref PlaysTable
+          LIVE_ENABLED: !Ref LiveEnabled
+          QUARTER_CLOSE_LEAD_MS: !Ref QuarterCloseLeadMs
       Policies:
-        - Statement:                   # least privilege: this Lambda only reads one parameter
-            - Effect: Allow
+        - Statement:
+            - Effect: Allow          # the match and the lease of its listener
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt MatchesTable.Arn
+            - Effect: Allow          # its scoring plays, written with the match in one transaction
+              Action:
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt PlaysTable.Arn
+            - Effect: Allow          # the contact address that the source asks for
               Action:
                 - ssm:GetParameter
               Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/rally/source-contact"
 
-  # --- Tables. Only MatchesTable is used for now. The first two are kept for good, even without the stack. ---
+  # --- Tables. Only MatchesTable and PlaysTable are used for now. These two are kept for good, even without the stack. ---
 
-  MatchesTable:                     # the calendar: matches, their addresses, and the agenda of the guard
+  MatchesTable:                     # the calendar, the agenda of the guard, and the matches listened to
     Type: AWS::DynamoDB::Table
     DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
@@ -127,7 +150,7 @@ Resources:
         - { AttributeName: n, KeyType: RANGE }
       TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
 
-  # Keeps the calendar. Started every minute, it only calls the source when a reading is due.
+  # Keeps the calendar and starts the listeners. Started every minute, it only calls the source when a reading is due.
   GuardFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -145,9 +168,10 @@ Resources:
           CONTACT_PARAMETER: /rally/source-contact   # created by hand: its value is never written here
           SEASON: "2027"
           LIVE_ENABLED: !Ref LiveEnabled
+          LISTEN_FUNCTION: !Ref ListenFunction
       Policies:
         - Statement:
-            - Effect: Allow          # the matches, their addresses and the agenda
+            - Effect: Allow          # the matches, their addresses, the agenda and the launches
               Action:
                 - dynamodb:GetItem
                 - dynamodb:Query
@@ -158,6 +182,10 @@ Resources:
               Action:
                 - ssm:GetParameter
               Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/rally/source-contact"
+            - Effect: Allow          # starts the listener, and nothing else
+              Action:
+                - lambda:InvokeFunction
+              Resource: !GetAtt ListenFunction.Arn
       Events:
         EveryMinute:
           Type: ScheduleV2           # SAM creates its role, which can only start this function

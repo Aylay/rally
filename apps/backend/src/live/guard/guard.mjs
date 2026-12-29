@@ -1,5 +1,7 @@
-// The guard of the calendar, without AWS. Started every minute, it only calls the source when a reading is due.
+// The guard of the calendar, without AWS. Started every minute, it first looks after the listeners of the
+// matches being played, then only calls the source when a reading is due.
 import { checkContact, fetchGames } from "../source.mjs";
+import { createLauncher, listWatched } from "./launch.mjs";
 import { nextReadAt, planSeason, readGame } from "./schedule.mjs";
 import { createGuardStore, hasChanged } from "./store.mjs";
 
@@ -7,13 +9,15 @@ const RETRY_MS = [10, 20, 40, 60].map((minutes) => minutes * 60_000); // after 1
 
 const log = (reason, fields) => console.log(JSON.stringify({ route: "live-guard", reason, ...fields }));
 
-export function createGuard({ isLiveEnabled, send, table, season, readContact, fetch, now, wait, calendarUrl, calendarLimitMs }) {
+export function createGuard({ isLiveEnabled, send, table, season, readContact, fetch, now, wait, newId, startListener, calendarUrl, calendarLimitMs }) {
   const store = createGuardStore({ send, table, season, now, wait });
+  const launchDue = createLauncher({ store, season, now, newId, startListener, log });
 
   return async function guard() {
     if (!isLiveEnabled) return;
     const at = now();
     const agenda = await store.getAgenda();
+    await launchDue(agenda?.watch);
     if (agenda && at < agenda.dueAt) return;
 
     // The failure is written first: a guard that loses the race, or stops on the way, has nothing else to write.
@@ -49,7 +53,8 @@ export function createGuard({ isLiveEnabled, send, table, season, readContact, f
       await store.writeMatch(match);
       written += 1;
     }
-    await store.writeAgenda({ readAt, dueAt: nextReadAt(matches, readAt) }); // last: until then, the reading has failed
+    // Last: until then, the reading has failed.
+    await store.writeAgenda({ readAt, dueAt: nextReadAt(matches, readAt), watch: listWatched(matches, readAt) });
 
     const count = (follow) => matches.filter((match) => isUpcoming(match) && match.follow === follow).length;
     log("calendar", {
