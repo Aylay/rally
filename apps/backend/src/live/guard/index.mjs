@@ -1,0 +1,30 @@
+// Rally — Lambda that keeps the calendar of the football season. Started every minute, it has no public address.
+// This file only connects guard.mjs to AWS.
+import { setTimeout as wait } from "node:timers/promises";
+import { DynamoDBClient, GetItemCommand, PutItemCommand, QueryCommand, UpdateItemCommand } from "@aws-sdk/client-dynamodb";
+import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
+import { createGuard } from "./guard.mjs";
+
+// The SDK has no time limit of its own: a dead connection would hold the guard until its timeout.
+const AWS_LIMIT_MS = 5_000;
+
+const env = process.env;
+const ddb = new DynamoDBClient({});
+const ssm = new SSMClient({});
+const COMMANDS = { GetItem: GetItemCommand, PutItem: PutItemCommand, Query: QueryCommand, UpdateItem: UpdateItemCommand };
+const limit = () => ({ abortSignal: AbortSignal.timeout(AWS_LIMIT_MS) });
+
+const guard = createGuard({
+  isLiveEnabled: env.LIVE_ENABLED === "true", // missing: off
+  send: (operation, input) => ddb.send(new COMMANDS[operation](input), limit()),
+  table: env.MATCHES_TABLE,
+  season: Number(env.SEASON),
+  readContact: async () => (await ssm.send(new GetParameterCommand({ Name: env.CONTACT_PARAMETER }), limit())).Parameter?.Value,
+  fetch,
+  now: Date.now,
+  wait,
+  calendarUrl: `https://api.squiggle.com.au/?q=games;year=${env.SEASON};complete=!100`,
+  calendarLimitMs: 15_000,
+});
+
+export const handler = () => guard();

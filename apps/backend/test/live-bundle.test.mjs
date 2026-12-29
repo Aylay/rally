@@ -1,4 +1,4 @@
-// Checks dist/live/listen/, produced by `pnpm backend:build`. `fetch` is replaced: no request is made.
+// Checks the folders of dist/live/, produced by `pnpm backend:build`. `fetch` is replaced: no request is made.
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -6,12 +6,12 @@ import { build } from "esbuild";
 import { describe, expect, test } from "vitest";
 import { importWithoutSdk } from "./without-sdk.mjs";
 
-const listen = new URL("../dist/live/listen/", import.meta.url);
-const file = new URL("index.mjs", listen);
+const folder = (name) => new URL(`../dist/live/${name}/`, import.meta.url);
+const bundleOf = (name) => new URL("index.mjs", folder(name));
 const CONTACT = "probe@example.test";
 
-function run(script, env = {}) {
-  const output = execFileSync(process.execPath, ["--input-type=module", "-e", script, file.href], { encoding: "utf8", env });
+function run(name, script, env = {}) {
+  const output = execFileSync(process.execPath, ["--input-type=module", "-e", script, bundleOf(name).href], { encoding: "utf8", env });
   return output.trim().split("\n").map((line) => JSON.parse(line));
 }
 
@@ -47,29 +47,35 @@ const script = (events) => importWithoutSdk
   `);
 const env = { CONTACT_PARAMETER: "/rally/source-contact", SEASON: "2027" };
 
-describe("live listen bundle", () => {
+describe.each([
+  { name: "listen", sdk: ["@aws-sdk/client-ssm"] },
+  { name: "guard", sdk: ["@aws-sdk/client-dynamodb", "@aws-sdk/client-ssm"] },
+  { name: "read", sdk: ["@aws-sdk/client-dynamodb"] },
+])("live $name bundle", ({ name, sdk }) => {
   test("is a single module, with its package.json", () => {
-    expect(readdirSync(listen).sort()).toEqual(["index.mjs", "package.json"]);
-    expect(JSON.parse(readFileSync(new URL("package.json", listen), "utf8")).type).toBe("module");
+    expect(readdirSync(folder(name)).sort()).toEqual(["index.mjs", "package.json"]);
+    expect(JSON.parse(readFileSync(new URL("package.json", folder(name)), "utf8")).type).toBe("module");
   });
 
   test("can be imported and exposes the handler", () => {
-    expect(run(importWithoutSdk)).toEqual([{ handler: "function", others: [] }]);
+    expect(run(name, importWithoutSdk)).toEqual([{ handler: "function", others: [] }]);
   });
 
   test("only imports the AWS SDK and Node modules", async () => {
     const { metafile } = await build({
-      entryPoints: [fileURLToPath(file)], bundle: true, external: ["*"], format: "esm", write: false, metafile: true, logLevel: "silent",
+      entryPoints: [fileURLToPath(bundleOf(name))], bundle: true, external: ["*"], format: "esm", write: false, metafile: true, logLevel: "silent",
     });
     const paths = Object.values(metafile.inputs).flatMap((input) => input.imports.map((i) => i.path));
-    expect(paths).toContain("@aws-sdk/client-ssm");
+    expect(paths.filter((path) => path.startsWith("@aws-sdk/")).sort()).toEqual(sdk);
     expect(paths.filter((path) => !/^(@aws-sdk\/|node:)/.test(path))).toEqual([]);
   });
+});
 
+describe("live listen bundle", () => {
   test("reads the parameter, then calls the two addresses of the source", () => {
     const headers = { "User-Agent": "Rally live scores (rally.lucas-attali.me) - <contact>" };
     const answer = { calendar: { status: 200, games: 2 }, test: { status: 200, messages: 1, seconds: 0 } };
-    const lines = run(script("[{ probe: true }]"), env);
+    const lines = run("listen", script("[{ probe: true }]"), env);
     expect(lines.filter((line) => line[0] === "limit")).toEqual([["limit", 15_000], ["limit", 60_000]]);
     expect(lines.filter((line) => line[0] !== "limit")).toEqual([
       ["GetParameterCommand", { Name: "/rally/source-contact" }, 5_000],
@@ -81,6 +87,84 @@ describe("live listen bundle", () => {
   });
 
   test("refuses any other event, without reading or calling anything", () => {
-    expect(run(script('[{}, { probe: "true" }, undefined]'), env)).toEqual(Array(3).fill({ error: "unknown-event" }));
+    expect(run("listen", script('[{}, { probe: "true" }, undefined]'), env)).toEqual(Array(3).fill({ error: "unknown-event" }));
+  });
+});
+
+// Prints the requests to AWS and to the source. The table is empty, except for what `items` gives.
+const connected = (event, items = {}) => importWithoutSdk
+  .replace('" {}"', '" extends globalThis.Fake {}"')
+  .replace(/const \{ handler[\s\S]*$/, `
+    const log = console.log;
+    const contact = ${JSON.stringify(CONTACT)};
+    const print = (value) => log(JSON.stringify(value).replaceAll(contact, "<contact>"));
+    console.log = (line) => print({ log: JSON.parse(line) });
+    AbortSignal.timeout = (ms) => ms;
+    const items = ${JSON.stringify(items)};
+    globalThis.Fake = class {
+      constructor(input) { this.input = input; }
+      async send({ constructor, input }, options) {
+        const sk = (input.Key ?? input.Item)?.sk.S;
+        print([constructor.name, input.TableName ?? input.Name, sk ?? null, options?.abortSignal ?? null]);
+        if (constructor.name === "GetParameterCommand") return { Parameter: { Value: contact } };
+        return constructor.name === "QueryCommand" ? { Items: Object.values(items) } : { Item: items[sk] };
+      }
+    };
+    globalThis.fetch = async (url, { headers, redirect }) => {
+      print(["fetch", url, headers, redirect]);
+      return Response.json({ games: [{
+        id: 7, round: 1, unixtime: 4e9, localtime: "2027-03-17 19:30:00", hteam: "Sydney", ateam: "Geelong", venue: "S.C.G.",
+      }] });
+    };
+    const { handler } = await import(bundle);
+    print({ answer: await handler(${JSON.stringify(event)}) ?? null });
+  `);
+const live = (value) => ({ MATCHES_TABLE: "M", CONTACT_PARAMETER: "/rally/source-contact", SEASON: "2027", ...(value !== undefined && { LIVE_ENABLED: value }) });
+const OFF = ["false", "TRUE", "1", "", undefined];
+
+describe("live guard, connected", () => {
+  test("reads the agenda, the contact and the source, then writes", () => {
+    expect(run("guard", connected({}), live("true"))).toEqual([
+      ["GetItemCommand", "M", "agenda", 5_000],
+      ["UpdateItemCommand", "M", "agenda", 5_000],
+      ["GetParameterCommand", "/rally/source-contact", null, 5_000],
+      ["fetch", "https://api.squiggle.com.au/?q=games;year=2027;complete=!100", { "User-Agent": "Rally live scores (rally.lucas-attali.me) - <contact>" }, "manual"],
+      ["QueryCommand", "M", null, 5_000],
+      ["PutItemCommand", "M", "slug#2027-03-17-sydney-v-geelong", 5_000],
+      ["UpdateItemCommand", "M", "match#7", 5_000],
+      ["UpdateItemCommand", "M", "agenda", 5_000],
+      { log: { route: "live-guard", reason: "calendar", status: 200, games: 1, ignored: 0, followed: 1, skipped: 0, unconfirmed: 0, withdrawn: 0, written: 2 } },
+      { answer: null },
+    ]);
+  });
+
+  test.each(OFF)("does nothing when LIVE_ENABLED is %j", (value) => {
+    expect(run("guard", connected({}), live(value))).toEqual([{ answer: null }]);
+  });
+});
+
+describe("live read, connected", () => {
+  const event = (method, queryStringParameters) => ({ requestContext: { http: { method } }, queryStringParameters });
+  const agenda = { season: { N: "2027" }, sk: { S: "agenda" }, readAt: { N: String(Date.now()) } };
+  const ask = (value, method, query) => {
+    const lines = run("read", connected(event(method, query), { agenda }), live(value));
+    const { statusCode, body } = lines.at(-1).answer;
+    return { requests: lines.slice(0, -1), statusCode, body: JSON.parse(body) };
+  };
+
+  test("answers from the table", () => {
+    expect(ask("true", "GET", { view: "home" })).toEqual({
+      requests: [["QueryCommand", "M", null, null]], statusCode: 200,
+      body: { serverNow: expect.any(Number), isLiveEnabled: true, status: "none", match: null },
+    });
+    expect(ask("true", "GET", { view: "match", slug: "2027-03-17-a-v-b" })).toMatchObject({
+      requests: [["GetItemCommand", "M", "slug#2027-03-17-a-v-b", null]], statusCode: 404,
+    });
+    expect(ask("true", "GET", undefined).statusCode).toBe(400);
+    expect(ask("true", "POST", { view: "home" }).statusCode).toBe(405);
+  });
+
+  test.each(OFF)("is down when LIVE_ENABLED is %j", (value) => {
+    expect(ask(value, "GET", { view: "home" })).toMatchObject({ requests: [], body: { isLiveEnabled: false, status: "down", match: null } });
   });
 });
