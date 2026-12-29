@@ -3,9 +3,9 @@
 import { readFileSync } from "node:fs";
 import { YAMLSeq, parse } from "yaml";
 
-const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+export const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
-const intrinsic = (tag, key) => ({ tag, resolve: (value) => ({ [key]: value }) });
+export const intrinsic = (tag, key) => ({ tag, resolve: (value) => ({ [key]: value }) });
 class Join extends YAMLSeq {
   toJSON(...args) { return { "Fn::Join": super.toJSON(...args) }; }
 }
