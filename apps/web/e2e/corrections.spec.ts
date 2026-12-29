@@ -391,7 +391,8 @@ for (const [width, height] of [[390, 600], [1000, 500], [1440, 300]]) {
     }
     // Each element is first scrolled under the header, then takes the focus from the one before it.
     const count = await page.evaluate(() => {
-      const items = [...document.querySelectorAll<HTMLElement>("main button:enabled, main input:enabled, main a, footer a")];
+      const items = [...document.querySelectorAll<HTMLElement>("main button:enabled, main input:enabled, main a, main summary, footer a")]
+        .filter((e) => e.checkVisibility()); // not what the closed log hides
       Object.assign(window, { items });
       return items.length;
     });

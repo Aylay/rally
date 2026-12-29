@@ -1,5 +1,6 @@
 "use client";
 import { useRef } from "react";
+import FeedLog from "./FeedLog";
 import Footer from "./Footer";
 import Header from "./Header";
 import JoinForm from "./JoinForm";
@@ -30,7 +31,7 @@ export default function Home() {
   const isLoading = clock === "loading"; // neither the loop nor the sequence means anything yet
 
   // What has happened comes from the messages, when it counts comes from the clock.
-  const { feed, messages, match, isOn: isFeedOn, isScoreCorrected } = useFeed(position);
+  const { feed, messages, received, match, isOn: isFeedOn, isScoreCorrected } = useFeed(position);
 
   const hasHalfTime = (timing.halfTimeMs ?? 0) > 0;
   const secondsUntil = (sequence: number) => Math.max(0, Math.ceil((sequenceStartOf(timing, sequence) - atMs) / 1000));
@@ -113,6 +114,7 @@ export default function Home() {
           </Leaderboard>
           <Plays isLoading={isLoading} isFeedOn={isFeedOn} plays={match.plays} latest={match.latest?.sequence} />
         </div>
+        <FeedLog isShown={!isLoading && isFeedOn} messages={messages} received={received} timing={timing} startedAt={loopStartedAt ?? 0} />
       </main>
       <Footer page="game" />
     </>

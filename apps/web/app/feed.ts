@@ -38,6 +38,8 @@ export type Feed = {
   /** The server has said that the feed is off: the next loop is the real match. */
   isOff: boolean;
   messages: FeedMessage[];
+  /** What the server has told of this loop, by id, with the time and the count of each message. Another map at every change. */
+  received: ReadonlyMap<string, ReceivedMessage>;
   /** Among them, the corrections whose time was less than 4.5 seconds ago, whenever they came. */
   recent: FeedMessage[];
 };
@@ -49,11 +51,11 @@ const recentOf = (messages: FeedMessage[], elapsedMs: number) =>
 export function firstFeedOf({ round, cycle, timing, elapsedMs, isFeedOn }: FeedPosition, isOff: boolean): Feed {
   const isOn = isFeedOn && !isOff;
   const messages = isOn ? completeFeed([], { cycleIndex: cycle, timing, elapsedMs, graceMs: 0 }) : seedMessages(timing);
-  return { round, isOn, isOff, messages, recent: recentOf(messages, elapsedMs) };
+  return { round, isOn, isOff, messages, received: new Map(), recent: recentOf(messages, elapsedMs) };
 }
 
 export function createFeed() {
-  const store = createStore<Feed>({ round: "", isOn: false, isOff: false, messages: [], recent: [] });
+  const store = createStore<Feed>({ round: "", isOn: false, isOff: false, messages: [], received: new Map(), recent: [] });
   let position: (FeedPosition & { readAt: number }) | null = null;
   let link: Pick<Connection, "send"> | null = null;
   let isOpen = false;
@@ -63,7 +65,6 @@ export function createFeed() {
   let watchedAt = -Infinity;            // when the last `watch` left
 
   // In this loop, by id.
-  let received = new Map<string, ReceivedMessage>();
   let known = new Set<string>();
   let planned: FeedMessage[] = [];
 
@@ -71,8 +72,8 @@ export function createFeed() {
   let retry: { count: number; timer?: Timer } = { count: 0 }; // the requests already sent for what is late
 
   const elapsed = () => (position ? position.elapsedMs + Date.now() - position.readAt : 0);
-  const graceOf = () => (isOpen && status !== "paused" && status !== "off" && received.size > 0 ? GRACE_MS : 0);
-  const notReceived = () => missingIn([...received.values()], planned);
+  const graceOf = (received: Feed["received"]) => (isOpen && status !== "paused" && status !== "off" && received.size > 0 ? GRACE_MS : 0);
+  const notReceived = () => missingIn([...store.get().received.values()], planned);
   const isWatching = () => isOpen && !isQuiet && store.get().isOn;
   const isLate = () => notReceived().some(({ at }) => elapsed() - at >= GRACE_MS);
 
@@ -109,18 +110,19 @@ export function createFeed() {
 
   // ----- What is known -----
 
-  /** To call after every change. */
-  function update() {
+  /** To call after every change. `received`: another map when the server has just told something new. */
+  function update(received = store.get().received) {
     clearTimeout(updateTimer);
     if (!position || !store.get().isOn) return;
-    const { cycle, timing } = position, graceMs = graceOf();
+    const { cycle, timing } = position, graceMs = graceOf(received);
     const complete = completeFeed([...received.values()], { cycleIndex: cycle, timing, elapsedMs: elapsed(), graceMs });
     const added = complete.filter((message) => !known.has(feedIdOf(message)));
     for (const message of added) known.add(feedIdOf(message));
     const messages = added.length > 0 ? [...store.get().messages, ...added] : store.get().messages;
     const now = elapsed(), recent = recentOf(messages, now);
     // `recent` only loses messages, unless some are added.
-    if (added.length > 0 || recent.length < store.get().recent.length) store.set({ ...store.get(), messages, recent });
+    const isChanged = added.length > 0 || received !== store.get().received || recent.length < store.get().recent.length;
+    if (isChanged) store.set({ ...store.get(), messages, received, recent });
     planRetry();
 
     const next = Math.min(
@@ -134,8 +136,6 @@ export function createFeed() {
   return {
     get: store.get,
     subscribe: store.subscribe,
-    /** What the server has told of this loop, with the time and the count of each message. */
-    received: (): ReadonlyMap<string, ReceivedMessage> => received,
 
     attach(connection: Pick<Connection, "send">) { link = connection; },
 
@@ -146,7 +146,6 @@ export function createFeed() {
       if (isNewRound) {
         const first = firstFeedOf(to, store.get().isOff);
         resetRetry();
-        received = new Map();
         known = new Set(first.messages.map(feedIdOf));
         planned = first.isOn ? missingIn([], feedOf(to.cycle, to.timing).map(({ message }) => message)) : [];
         store.set(first);
@@ -188,13 +187,16 @@ export function createFeed() {
     /** Messages of the server, maybe already known. */
     add(cycleIndex: number, messages: ReceivedMessage[]) {
       if (!position || !store.get().isOn || cycleIndex !== position.cycle) return;
-      const now = elapsed();
+      const now = elapsed(), before = store.get().received, received = new Map(before);
+      let isNew = false;
       for (const message of messages) {
-        const id = feedIdOf(message), before = received.get(id);
-        if (!before && now - message.at >= GRACE_MS) resetRetry(); // the feed is back
-        received.set(id, before ? { ...before, count: Math.max(before.count, message.count) } : message);
+        const id = feedIdOf(message), kept = received.get(id);
+        if (kept && kept.count >= message.count) continue;
+        if (!kept && now - message.at >= GRACE_MS) resetRetry(); // the feed is back
+        received.set(id, kept ? { ...kept, count: message.count } : message);
+        isNew = true;
       }
-      update();
+      update(isNew ? received : before);
     },
 
     /** The page is gone. A new position starts again. */

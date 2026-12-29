@@ -34,8 +34,8 @@ export default function useFeed({ clock, cycle, seq, paused, timing, elapsedMs, 
   }, [feed, clock, isFeedOn]);
 
   // The first render of a loop already has the right messages: the store only knows of it afterwards.
-  const { isOn, messages, recent } = state.round === round ? state
+  const { isOn, messages, received, recent } = state.round === round ? state
     : firstFeedOf({ round, cycle, timing, elapsedMs, readAt, isFeedOn }, state.isOff);
   const match = useMemo(() => matchOf(messages, seq, timing, isOn), [messages, seq, timing, isOn]);
-  return { feed, messages, match, isOn, isScoreCorrected: changesScore(recent, messages, seq) };
+  return { feed, messages, received, match, isOn, isScoreCorrected: changesScore(recent, messages, seq) };
 }
