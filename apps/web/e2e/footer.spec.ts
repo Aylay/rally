@@ -49,7 +49,10 @@ for (const [state, open] of Object.entries(STATES)) {
     for (const hidden of await footer(page).getByText("(on lucas-attali.me)", { exact: true }).all()) {
       expect((await hidden.boundingBox())!.width).toBe(1);
     }
-    await expect(page.getByRole("link")).toHaveCount(LINKS.length);
+    // The local replay follows the script of the feed: its two mentions are links too.
+    const mentions = state === "local replay" ? ["#feed-log", "#feed-log"] : [];
+    await expect.poll(() => page.getByRole("link").evaluateAll((links) => links.map((e) => e.getAttribute("href"))))
+      .toEqual([...mentions, ...LINKS.map(([, address]) => address)]);
     for (const [name, address] of LINKS) {
       await expect(link(page, name)).toBeVisible();
       await expect(link(page, name)).toHaveAttribute("href", address);

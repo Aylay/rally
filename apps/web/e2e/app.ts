@@ -1,7 +1,8 @@
 // Shared helpers: the simulated backend, the controlled clock and the reading of the screen.
 import AxeBuilder from "@axe-core/playwright";
 import {
-  PREDICTIONS, SEED_EVENTS, computeStandings, deriveClock, lifecycle, loopMsOf, sequenceStartOf, type ClockTiming,
+  PREDICTIONS, SEED_EVENTS, completeFeed, computeStandings, deriveClock, feedIdOf, feedOf, lifecycle, loopMsOf, sequenceStartOf,
+  type ClockTiming, type FeedMessage, type FeedSend, type MatchSource,
 } from "@rally/engine";
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 
@@ -24,6 +25,12 @@ type Options = {
   storage?: string;
   /** How the room receives the first connection. */
   door?: Room["door"];
+  /** The switch of the feed in the anchor, sent as it is. Missing by default. `true`: the room plays the feed. */
+  isFeedOn?: unknown;
+  /** When the server gets each message of the feed: see `Room.feedDelay`. */
+  feedDelay?: Room["feedDelay"];
+  /** When the page opens, in ms since the start of the loop. By default, half an event after the start of the sequence. */
+  openedAt?: number;
   /** What Math.random gives, always. 0 by default. */
   random?: number;
 };
@@ -116,13 +123,17 @@ const timingOf = ({ halfTimeMs = TIMING.halfTimeMs }: Options): ClockTiming =>
 const elapsed = (timing: ClockTiming, { loop, sequence }: Position) =>
   (loop - 1) * loopMsOf(timing) + sequenceStartOf(timing, sequence) + TICK_MS / 2;
 
+/** The time since the start of the first loop when the page opens. */
+const openingOf = (timing: ClockTiming, start: Position, { openedAt }: Options) =>
+  (openedAt === undefined ? elapsed(timing, start) : (start.loop - 1) * loopMsOf(timing) + openedAt);
+
 function positionAt(timing: ClockTiming, ms: number): Position {
   const { cycleIndex, seq } = deriveClock({ ...timing, baseStartedAt: 0 }, ms);
   return { loop: cycleIndex, sequence: seq };
 }
 
-/** The match is at `start` when the anchor is received, whatever the time spent before. */
-async function simulateAnchor(page: Page, start: Position, timing: ClockTiming, replies: AnchorReply[]) {
+/** The first loop has started `startMs` before the moment when the anchor is received, whatever the time spent before. */
+async function simulateAnchor(page: Page, startMs: number, timing: ClockTiming, replies: AnchorReply[], isFeedOn: unknown) {
   const headers = { "access-control-allow-origin": "*" };
   let requests = 0;
   await page.route("https://anchor.test/state", (route) => {
@@ -133,9 +144,10 @@ async function simulateAnchor(page: Page, start: Position, timing: ClockTiming, 
     if (reply === "unreadable") return route.fulfill({ headers, body: "{" });
     const json: Record<string, unknown> = {
       matchId: "fra_aus_2019",
-      baseStartedAt: SERVER_NOW - elapsed(timing, start),
+      baseStartedAt: SERVER_NOW - startMs,
       ...timing, // an undefined half-time is not sent
       status: "playing",
+      isFeedOn, // an undefined switch neither
       serverNow: SERVER_NOW,
     };
     if (reply.startsWith("without ")) delete json[reply.slice("without ".length)];
@@ -187,8 +199,13 @@ export function standings(at: Position, rows: string[], known: { picks?: Record<
   };
 }
 
-/** The same message, as the server computes it: `answers` are the picks of a whole loop, `connected` the players in the room. */
-export function computedStandings(at: Position, answers: Record<string, Choices>, connected: string[]): Standings {
+/**
+ * The same message, as the server computes it: `answers` are the picks of a whole loop, `connected` the players in the room.
+ * `match`: the messages of the feed when it is on.
+ */
+export function computedStandings(
+  at: Position, answers: Record<string, Choices>, connected: string[], match: MatchSource = { events: SEED_EVENTS },
+): Standings {
   const isPhase = (id: string, ...phases: string[]) => phases.includes(lifecycle(PREDICTIONS.find((p) => p.id === id)!, at.sequence));
   const only = (...phases: string[]) => Object.entries(answers).map(([name, choices]) =>
     [name, Object.fromEntries(Object.entries(choices).filter(([id]) => isPhase(id, ...phases)))] as const)
@@ -197,7 +214,7 @@ export function computedStandings(at: Position, answers: Record<string, Choices>
   return {
     type: "standings", cycleIndex: at.loop, seq: at.sequence,
     rows: computeStandings({
-      cycleIndex: at.loop, seq: at.sequence, events: SEED_EVENTS, predictions: PREDICTIONS,
+      cycleIndex: at.loop, seq: at.sequence, ...match, predictions: PREDICTIONS,
       humanPicks: { ...Object.fromEntries(connected.map((name) => [name, {}])), ...Object.fromEntries(only("open", "locked", "resolved")) },
     }),
     picks: Object.fromEntries(only("locked", "resolved")),
@@ -205,6 +222,9 @@ export function computedStandings(at: Position, answers: Record<string, Choices>
   };
 }
 
+const FEED_GRACE_MS = 3_000;
+
+type Received = FeedMessage & { receivedAt: number; count: number };
 type JoinAnswer = "joined" | "silent" | { type: string; [key: string]: unknown };
 
 export class Room {
@@ -228,6 +248,20 @@ export class Room {
   sendsRosterOnOpen = true;
   /** Where the match is, for the server. */
   position: Position = { loop: 1, sequence: 1 };
+  /** The answer to `watch`. "on": the messages of the loop follow, then each new one is broadcast. "silent": nothing at all. */
+  feedStatus: "on" | "paused" | "off" | "silent" = "on";
+  /** How late the server gets a message, in ms after its sending. null: never. It is broadcast at once. */
+  feedDelay: (send: FeedSend) => number | null = () => 0;
+  /** Changes the messages of every `feed` before it leaves: their order, or some of them twice. */
+  arrangeFeed = (messages: Received[]) => messages;
+  /** The switch of the feed, and the durations of the loop. */
+  feedTiming: ClockTiming | null = null;
+  /** The time since the start of the first loop. */
+  time = 0;
+  /** The start of the first loop, on the clock of the server. */
+  startedAt = 0;
+  private kept: { loop: number; messages: Map<string, Received> } = { loop: 0, messages: new Map() };
+  private isConnected = false;
   private readonly sockets: WebSocketRoute[] = [];
   private player: string | null = null;
   private unblockDoor = () => {};
@@ -240,10 +274,11 @@ export class Room {
       this.sockets.push(ws);
       this.player = null;
       // With this handler, the page does not hear of the end of the connection it closes: see `endLate`.
-      ws.onClose(() => { this.closedByPage += 1; });
+      ws.onClose(() => { this.closedByPage += 1; this.isConnected = false; });
       ws.onMessage((data) => this.answer(JSON.parse(String(data))));
       if (this.door === "stuck") await new Promise<void>((resolve) => { this.unblockDoor = resolve; });
       if (this.door === "refused") return ws.close();
+      this.isConnected = true;
       if (this.sendsRosterOnOpen) this.sendRoster();
     });
   }
@@ -257,7 +292,62 @@ export class Room {
   private get players() { return this.player ? [...this.others, this.player] : this.others; }
 
   /** From now on, the server knows these picks. */
-  knows(answers: Record<string, Choices>) { this.syncAnswer = () => computedStandings(this.position, answers, this.players); }
+  knows(answers: Record<string, Choices>) { this.syncAnswer = () => computedStandings(this.position, answers, this.players, this.match); }
+
+  // ----- The feed -----
+
+  /** What the server gets in a loop, in order, with the time since the start of the first loop. */
+  private arrivalsIn(loop: number) {
+    if (!this.feedTiming) return [];
+    const startedAt = (loop - 1) * loopMsOf(this.feedTiming);
+    return feedOf(loop, this.feedTiming).flatMap((send) => {
+      const delay = this.feedDelay(send);
+      return delay === null ? [] : [{ message: send.message, time: startedAt + send.sentAt + delay }];
+    }).sort((a, b) => a.time - b.time);
+  }
+
+  /** The next time when the server gets something. */
+  get nextArrival() {
+    const { loop } = this.position;
+    return [...this.arrivalsIn(loop), ...this.arrivalsIn(loop + 1)].find(({ time }) => time > this.time)?.time ?? Infinity;
+  }
+
+  /** The messages of the loop that the server gets up to now. Those that are new are broadcast, each one alone. */
+  receiveFeed({ isSilent = false } = {}) {
+    const { loop } = this.position;
+    if (this.kept.loop !== loop) this.kept = { loop, messages: new Map() };
+    if (this.feedStatus !== "on") return;
+    const { messages } = this.kept, counts = new Map<string, number>();
+    for (const { message, time } of this.arrivalsIn(loop)) {
+      if (time > this.time) break;
+      const id = feedIdOf(message), count = (counts.get(id) ?? 0) + 1, before = messages.get(id);
+      counts.set(id, count);
+      if (before && before.count >= count) continue;
+      const received = { ...message, receivedAt: before?.receivedAt ?? this.startedAt + time, count };
+      messages.set(id, received);
+      if (!isSilent && this.isConnected) this.sendFeed([received]);
+    }
+  }
+
+  sendFeed(messages: Received[] = [...this.kept.messages.values()], isSnapshot = false) {
+    this.send({ type: "feed", cycleIndex: this.position.loop, isSnapshot, messages: this.arrangeFeed(messages) });
+  }
+
+  /** What the points are computed on: the messages received, completed as the server does. */
+  private get match(): MatchSource {
+    const { feedTiming: timing, position: { loop } } = this;
+    if (!timing) return { events: SEED_EVENTS };
+    const received = [...this.kept.messages.values()];
+    const elapsedMs = this.time - (loop - 1) * loopMsOf(timing);
+    return { messages: completeFeed(received, { cycleIndex: loop, timing, elapsedMs, graceMs: received.length > 0 ? FEED_GRACE_MS : 0 }), timing };
+  }
+
+  private answerWatch() {
+    if (this.feedStatus === "silent") return;
+    this.send({ type: "feed_status", status: this.feedStatus });
+    this.receiveFeed({ isSilent: true });
+    if (this.feedStatus === "on") this.sendFeed(undefined, true);
+  }
 
   send(message: object | string) {
     const socket = this.sockets.at(-1);
@@ -287,6 +377,8 @@ export class Room {
       if (this.player) this.sendPicked(this.player, String(message.predictionId), Number(message.cycleIndex));
     } else if (message.action === "sync" && this.syncAnswer !== "silent") {
       this.sendStandings();
+    } else if (message.action === "watch") {
+      this.answerWatch();
     }
   }
 
@@ -328,7 +420,7 @@ export class Room {
   }
   private marks = 0;
 
-  async cutConnection() { await this.sockets.at(-1)?.close(); }
+  async cutConnection() { this.isConnected = false; await this.sockets.at(-1)?.close(); }
 
   /** Tells the page, late, that a connection it has given up is closed. The first one is number 1. */
   async endLate(connection: number) { await this.sockets[connection - 1].close(); }
@@ -336,6 +428,7 @@ export class Room {
   get joins() { return this.received.filter((m) => m.action === "join"); }
   get picks() { return this.received.filter((m) => m.action === "pick"); }
   get seens() { return this.received.filter((m) => m.action === "seen"); }
+  get watches() { return this.received.filter((m) => m.action === "watch"); }
   get syncs() { return this.received.filter((m) => m.action === "sync").length; }
   /** Token of the last `join`. */
   get token() { return String(this.joins.at(-1)?.token); }
@@ -466,10 +559,14 @@ export async function openPage(page: Page, start: Position, options: Options = {
   watchConsole(page);
   await blockOutsideHosts(page);
   await stopClock(page, SERVER_NOW + (options.clockError ?? 0));
-  await simulateAnchor(page, start, timingOf(options), options.anchor ?? ["ok"]);
+  await simulateAnchor(page, openingOf(timingOf(options), start, options), timingOf(options), options.anchor ?? ["ok"], options.isFeedOn);
   const room = new Room(page);
   room.door = options.door ?? "open";
-  room.position = start;
+  room.position = options.openedAt === undefined ? start : positionAt(timingOf(options), openingOf(timingOf(options), start, options));
+  room.time = openingOf(timingOf(options), start, options);
+  room.startedAt = SERVER_NOW - room.time;
+  if (options.isFeedOn === true) room.feedTiming = timingOf(options);
+  if (options.feedDelay) room.feedDelay = options.feedDelay;
   await room.start();
   await installProbe(page);
   await page.addInitScript((value) => { Math.random = () => value; }, options.random ?? 0);
@@ -503,28 +600,34 @@ export async function openSynced(page: Page, start: Position, options: Options =
   await expectCanJoin(page);
 
   const timing = timingOf(options);
-  let now = elapsed(timing, start);
+  let now = openingOf(timing, start, options);
   const goTo = (target: number) => {
     now = target;
     room.position = positionAt(timing, target);
+    room.time = target;
   };
   const jump = async (target: number) => {
     const step = target - now;
     await settle(page);
     goTo(target);
     await page.clock.fastForward(step);
+    room.receiveFeed();
+  };
+  const run = async (ms: number) => {
+    for (let left = ms, step; left > 0; left -= step) {
+      step = Math.min(left, 1000, room.nextArrival - now);
+      await settle(page);
+      goTo(now + step);
+      await page.clock.runFor(step);
+      room.receiveFeed();
+    }
   };
   return {
     room,
-    /** Lets the time pass, without skipping anything. */
-    async run(ms: number) {
-      for (let left = ms; left > 0; left -= 1000) {
-        const step = Math.min(left, 1000);
-        await settle(page);
-        goTo(now + step);
-        await page.clock.runFor(step);
-      }
-    },
+    /** Lets the time pass, without skipping anything. Each message of the feed comes at its time. */
+    run,
+    /** The same, up to `ms` after the start of a loop. */
+    async runToTime(ms: number, loop = 1) { await run((loop - 1) * loopMsOf(timing) + ms - now); },
     /** Jumps straight into a sequence, half an event after its start, like a tab that was suspended. */
     async jumpTo(position: Position) { await jump(elapsed(timing, position)); },
     /** The same, to `ms` after the start of a loop. */
@@ -576,13 +679,15 @@ export async function openLocal(page: Page) {
       for (; sequence < target; sequence++) { await beat(durationOf(sequence) - spent); spent = 0; }
     },
     /** From the last sequence to the break. */
-    async playToBreak() { await beat(durationOf(LAST_SEQUENCE)); },
+    async playToBreak() { await beat(durationOf(LAST_SEQUENCE) - spent); spent = 0; },
     /** From the break to the start of the next loop. */
     async playToNextLoop() { await beat(TIMING.pauseMs - spent); sequence = 1; spent = 0; },
     /** Lets a part of the break pass. */
     runInBreak: run,
     /** Lets a part of the sequence 31 or 32 pass. */
     runInHalfTime: run,
+    /** Lets the message of the sequence come: at most 0.6 seconds, unless the script makes it late. */
+    async untilMessage() { await run(600); },
   };
 }
 
@@ -774,8 +879,8 @@ export async function expectPicks(page: Page, picks: Record<string, string>) {
 
 // ---------- Marks of the leaderboard ----------
 
-/** What a mark says. "?": nothing to say yet, and nothing for a screen reader. */
-type MarkShown = "correct" | "missed" | "none" | "toCome" | "?";
+/** What a mark says. "?": nothing to say yet, and nothing for a screen reader. "~": provisional, so dashed. */
+type MarkShown = "correct" | "missed" | "none" | "toCome" | "?" | "correct~" | "missed~";
 const MARK_TEXTS = { correct: "correct", missed: "missed", none: "no pick", toCome: "to come" };
 const SHORTS = ["Q1 leader", "Top scorer", "Bronze medal"];
 
@@ -783,12 +888,13 @@ const SHORTS = ["Q1 leader", "Top scorer", "Bronze medal"];
 export async function expectMarks(page: Page, rows: Record<string, `${MarkShown} ${MarkShown} ${MarkShown}`>) {
   const expected = Object.fromEntries(Object.entries(rows).map(([name, marks]) => [name, marks.split(" ").map((mark, i) => {
     if (mark === "?") return "unknown, hidden";
-    return `${mark === "toCome" ? "unknown" : mark}, img "${SHORTS[i]}: ${MARK_TEXTS[mark as keyof typeof MARK_TEXTS]}"`;
+    const kind = mark.replace("~", ""), [dashed, said] = mark === kind ? ["", ""] : [" dashed", ", provisional"];
+    return `${kind === "toCome" ? "unknown" : kind}${dashed}, img "${SHORTS[i]}: ${MARK_TEXTS[kind as keyof typeof MARK_TEXTS]}${said}"`;
   })]));
   await expect.poll(async () => {
     const shownRows = await standingRows(page).evaluateAll((items) => items.map((item) => [
       item.children[1].firstElementChild!.textContent,
-      [...item.querySelectorAll("svg")].map((svg) => `${svg.dataset.mark}, ${svg.getAttribute("aria-hidden") === "true" && !svg.hasAttribute("aria-label")
+      [...item.querySelectorAll("svg")].map((svg) => `${svg.dataset.mark}${svg.hasAttribute("data-provisional") ? " dashed" : ""}, ${svg.getAttribute("aria-hidden") === "true" && !svg.hasAttribute("aria-label")
         ? "hidden" : `${svg.getAttribute("role")} "${svg.getAttribute("aria-label")}"`}`),
     ] as [string, string[]]));
     return Object.fromEntries(shownRows.filter(([name]) => name in rows));

@@ -15,6 +15,9 @@ const names = ({ resources: r }) => ({
   rule: r.RollFunction.Properties.Events.Guardian.Properties.Name,
 });
 
+// Limits a right to the item of the lease: the anchor is in the same table.
+const ONLY_LEASE = { "ForAllValues:StringEquals": { "dynamodb:LeadingKeys": ["feed#fra_aus_2019"] } };
+
 const statements = (stack, id) => stack.resources[id].Properties.Policies.map((policy) => policy.Statement);
 
 describe("names", () => {
@@ -97,6 +100,10 @@ describe("resources that must not be recreated", () => {
       SeenRoute: "AWS::ApiGatewayV2::Route",
       WsStage: "AWS::ApiGatewayV2::Stage",
       WsInvokePermission: "AWS::Lambda::Permission",
+      FeedTable: "AWS::DynamoDB::Table",
+      IngestFunction: "AWS::Serverless::Function",
+      FeedFunction: "AWS::Serverless::Function",
+      WatchRoute: "AWS::ApiGatewayV2::Route",
     });
   });
 
@@ -135,7 +142,7 @@ test("StatsTable has an item per campaign and per day, which never expires", () 
 test.each([
   { id: "ConnectRoute", key: "$connect" }, { id: "DisconnectRoute", key: "$disconnect" },
   { id: "JoinRoute", key: "join" }, { id: "PickRoute", key: "pick" }, { id: "SyncRoute", key: "sync" },
-  { id: "SeenRoute", key: "seen" },
+  { id: "SeenRoute", key: "seen" }, { id: "WatchRoute", key: "watch" },
 ])("$id sends $key to the WebSocket function", ({ id, key }) => {
   expect(template.Resources[id].Properties).toEqual({
     ApiId: { Ref: "WebSocketApi" }, RouteKey: key, Target: { "Fn::Sub": "integrations/${WsIntegration}" },
@@ -145,14 +152,28 @@ test.each([
 describe("capacity", () => {
   // Every table counts, with its indexes, including the tables added later.
   const tables = [production, preview].flatMap(({ resources }) =>
-    Object.values(resources).filter(({ Type }) => /DynamoDB|SimpleTable/.test(Type)).map(({ Properties }) => Properties));
+    Object.entries(resources).filter(([, { Type }]) => /DynamoDB|SimpleTable/.test(Type)).map(([id, { Properties }]) => ({ id, ...Properties })));
+  // The only table on demand, by name: another one would fail here.
+  const provisioned = tables.filter(({ id }) => id !== "FeedTable");
 
-  test("is provisioned for every table", () => {
-    expect(tables.map((table) => table.BillingMode)).toEqual(tables.map(() => "PROVISIONED"));
+  test("is provisioned for every table, except RallyFeed", () => {
+    expect(provisioned).toHaveLength(tables.length - 2); // one in each stack
+    expect(provisioned.map((table) => table.BillingMode)).toEqual(provisioned.map(() => "PROVISIONED"));
+  });
+
+  test("is on demand for RallyFeed, with a ceiling", () => {
+    for (const { resources } of [production, preview]) {
+      const { BillingMode, OnDemandThroughput, ProvisionedThroughput } = resources.FeedTable.Properties;
+      expect({ BillingMode, OnDemandThroughput, ProvisionedThroughput }).toEqual({
+        BillingMode: "PAY_PER_REQUEST",
+        OnDemandThroughput: { MaxReadRequestUnits: 100, MaxWriteRequestUnits: 50 },
+        ProvisionedThroughput: undefined,
+      });
+    }
   });
 
   test.each(["ReadCapacityUnits", "WriteCapacityUnits"])("both stacks together stay within 25 %s", (unit) => {
-    const units = tables.flatMap((table) => [table, ...(table.GlobalSecondaryIndexes ?? [])])
+    const units = provisioned.flatMap((table) => [table, ...(table.GlobalSecondaryIndexes ?? [])])
       .map((owner) => owner.ProvisionedThroughput[unit]);
     for (const value of units) expect(value).toBeGreaterThanOrEqual(1);
     expect(units.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(25);
@@ -179,7 +200,7 @@ describe("WebSocket limits", () => {
 
   test("the routes are throttled, once they exist", () => {
     const { DependsOn, Properties } = template.Resources.WsStage;
-    expect(DependsOn).toEqual(["ConnectRoute", "JoinRoute", "PickRoute", "SyncRoute", "SeenRoute"]);
+    expect(DependsOn).toEqual(["ConnectRoute", "JoinRoute", "PickRoute", "SyncRoute", "SeenRoute", "WatchRoute"]);
     expect(Properties).toEqual({
       ApiId: { Ref: "WebSocketApi" },
       StageName: "prod",
@@ -190,6 +211,7 @@ describe("WebSocket limits", () => {
         pick: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 },
         sync: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 100 },
         seen: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 },
+        watch: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 },
       },
     });
   });
@@ -242,14 +264,26 @@ describe("functions", () => {
     expect(statements(production, "StatsFunction")).toEqual([
       [{ Effect: "Allow", Action: ["dynamodb:Query"], Resource: { "Fn::GetAtt": "StatsTable.Arn" } }],
     ]);
-    const { CodeUri, Handler, Environment, FunctionUrlConfig } = template.Resources.StatsFunction.Properties;
-    expect({ CodeUri, Handler, Environment, FunctionUrlConfig }).toEqual({
+    const { Policies, FunctionName, ...properties } = template.Resources.StatsFunction.Properties;
+    expect(properties).toEqual({
       CodeUri: "dist/stats/",
       Handler: "index.handler",
+      ReservedConcurrentExecutions: 10,
       Environment: { Variables: { TABLE_NAME: { Ref: "StatsTable" } } },
       FunctionUrlConfig: { AuthType: "NONE", Cors: { AllowOrigins: { Ref: "AllowedOrigins" }, AllowMethods: ["GET"] } },
     });
     expect(template.Outputs.StatsUrl.Value).toEqual({ "Fn::GetAtt": "StatsFunctionUrl.FunctionUrl" });
+  });
+
+  // The two public addresses: calls in a loop on one of them cannot take the place of the game.
+  test("only the two public functions have a reserved concurrency, in both stacks", () => {
+    for (const { resources } of [production, preview]) {
+      const having = (name) => Object.entries(resources).filter(([, { Properties }]) => Properties[name] !== undefined);
+      expect(having("ReservedConcurrentExecutions").map(([id, { Properties }]) => [id, Properties.ReservedConcurrentExecutions]))
+        .toEqual([["StateFunction", 10], ["StatsFunction", 10]]);
+      expect(having("FunctionUrlConfig").map(([id]) => id)).toEqual(["StateFunction", "StatsFunction"]);
+    }
+    expect(template.Globals.Function).not.toHaveProperty("ReservedConcurrentExecutions");
   });
 
   test("all run on nodejs24.x", () => {
@@ -274,6 +308,9 @@ describe("functions", () => {
       allow(["execute-api:ManageConnections"], {
         "Fn::Sub": "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/prod/POST/@connections/*",
       }),
+      { ...allow(["dynamodb:UpdateItem"], { "Fn::GetAtt": "RallyStateTable.Arn" }), Condition: ONLY_LEASE },
+      allow(["lambda:InvokeFunction"], { "Fn::GetAtt": "FeedFunction.Arn" }),
+      allow(["dynamodb:Query"], { "Fn::GetAtt": "FeedTable.Arn" }),
     ]]);
   });
 
@@ -289,6 +326,10 @@ describe("functions", () => {
       MATCH_PK: "match#fra_aus_2019",
       ALLOWED_ORIGINS: { "Fn::Join": [",", { Ref: "AllowedOrigins" }] },
       MAX_CONNECTIONS: { Ref: "MaxConnections" },
+      LEASE_PK: "feed#fra_aus_2019",
+      FEED_FUNCTION: { Ref: "FeedFunction" },
+      FEED_TABLE: { Ref: "FeedTable" },
+      FEED_ENABLED: { Ref: "FeedEnabled" },
     });
     // The three functions must read the same anchor.
     for (const id of ["RollFunction", "StateFunction"]) {
@@ -298,5 +339,118 @@ describe("functions", () => {
 
   test("the WebSocket function is deployed from its bundle", () => {
     expect(template.Resources.WsFunction.Properties).toMatchObject({ CodeUri: "dist/ws/", Handler: "index.handler" });
+  });
+});
+
+describe("simulated feed", () => {
+  const { FeedTable, IngestFunction } = template.Resources;
+
+  test("its names carry the suffix of the stack", () => {
+    const names = ({ resources: r }) => [r.FeedTable.Properties.TableName, r.IngestFunction.Properties.FunctionName];
+    expect(names(production)).toEqual(["RallyFeed", "rally-ingest"]);
+    expect(names(preview)).toEqual(["RallyFeed-preview", "rally-ingest-preview"]);
+  });
+
+  test("FeedTable has an item per loop and per message, which expires", () => {
+    const { KeySchema, AttributeDefinitions, TimeToLiveSpecification } = FeedTable.Properties;
+    expect(KeySchema).toEqual([{ AttributeName: "cycleIndex", KeyType: "HASH" }, { AttributeName: "id", KeyType: "RANGE" }]);
+    expect(AttributeDefinitions).toEqual([
+      { AttributeName: "cycleIndex", AttributeType: "N" }, { AttributeName: "id", AttributeType: "S" },
+    ]);
+    expect(TimeToLiveSpecification).toEqual({ AttributeName: "expiresAt", Enabled: true });
+  });
+
+  test("IngestFunction only reads the anchor, updates the feed, reads the room and sends to it", () => {
+    expect(statements(production, "IngestFunction")).toEqual([[
+      { Effect: "Allow", Action: ["dynamodb:GetItem"], Resource: { "Fn::GetAtt": "RallyStateTable.Arn" } },
+      { Effect: "Allow", Action: ["dynamodb:UpdateItem"], Resource: { "Fn::GetAtt": "FeedTable.Arn" } },
+      { Effect: "Allow", Action: ["dynamodb:Scan"], Resource: { "Fn::GetAtt": "ConnectionsTable.Arn" } },
+      {
+        Effect: "Allow", Action: ["execute-api:ManageConnections"],
+        Resource: { "Fn::Sub": "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/prod/POST/@connections/*" },
+      },
+    ]]);
+  });
+
+  // Every property is listed: a public URL or an event would fail here.
+  test("IngestFunction has its configuration, no public URL and no event", () => {
+    const { Policies, ...properties } = IngestFunction.Properties;
+    expect(properties).toEqual({
+      FunctionName: { "Fn::Sub": "rally-ingest${Suffix}" },
+      CodeUri: "dist/ingest/",
+      Handler: "index.handler",
+      MemorySize: 256,
+      Environment: {
+        Variables: {
+          FEED_TABLE: { Ref: "FeedTable" },
+          STATE_TABLE: { Ref: "RallyStateTable" },
+          CONNECTIONS_TABLE: { Ref: "ConnectionsTable" },
+          API_ENDPOINT: { "Fn::Sub": "https://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/prod" },
+          MATCH_PK: template.Resources.RollFunction.Properties.Environment.Variables.MATCH_PK,
+          FEED_ENABLED: { Ref: "FeedEnabled" },
+        },
+      },
+    });
+    // Nothing else in the template opens it either, except to the function that sends the feed.
+    const { IngestFunction: _own, FeedFunction: _sender, ...others } = template.Resources;
+    expect(JSON.stringify([others, template.Outputs, template.Globals])).not.toContain("IngestFunction");
+    expect(template.Globals.Function).not.toHaveProperty("FunctionUrlConfig");
+  });
+
+  test("FeedFunction reads the anchor, updates its lease only, and calls IngestFunction", () => {
+    expect(statements(production, "FeedFunction")).toEqual([[
+      { Effect: "Allow", Action: ["dynamodb:GetItem"], Resource: { "Fn::GetAtt": "RallyStateTable.Arn" } },
+      { Effect: "Allow", Action: ["dynamodb:UpdateItem"], Resource: { "Fn::GetAtt": "RallyStateTable.Arn" }, Condition: ONLY_LEASE },
+      { Effect: "Allow", Action: ["lambda:InvokeFunction"], Resource: { "Fn::GetAtt": "IngestFunction.Arn" } },
+    ]]);
+  });
+
+  // Every property is listed: a public URL or an event would fail here.
+  test("FeedFunction has its configuration, no public URL and no event", () => {
+    const { Policies, ...properties } = template.Resources.FeedFunction.Properties;
+    expect(properties).toEqual({
+      FunctionName: { "Fn::Sub": "rally-feed${Suffix}" },
+      CodeUri: "dist/feed/",
+      Handler: "index.handler",
+      MemorySize: 256,
+      Timeout: 870,
+      EventInvokeConfig: { MaximumRetryAttempts: 0, MaximumEventAgeInSeconds: 60 },
+      Environment: {
+        Variables: {
+          STATE_TABLE: { Ref: "RallyStateTable" },
+          MATCH_PK: "match#fra_aus_2019",
+          LEASE_PK: "feed#fra_aus_2019",
+          INGEST_FUNCTION: { Ref: "IngestFunction" },
+        },
+      },
+    });
+    const names = [production, preview].map(({ resources }) => resources.FeedFunction.Properties.FunctionName);
+    expect(names).toEqual(["rally-feed", "rally-feed-preview"]);
+    // Nothing else in the template opens it either, except to the function that starts it.
+    const { FeedFunction: _own, WsFunction: _starter, ...others } = template.Resources;
+    expect(JSON.stringify([others, template.Outputs, template.Globals])).not.toContain("FeedFunction");
+  });
+
+  test("the lease and the anchor are two items, the same ones for every function", () => {
+    const variables = (id) => template.Resources[id].Properties.Environment.Variables;
+    const [leasePk] = ONLY_LEASE["ForAllValues:StringEquals"]["dynamodb:LeadingKeys"];
+    for (const id of ["WsFunction", "FeedFunction"]) {
+      expect(variables(id).LEASE_PK).toBe(leasePk);
+      expect(variables(id).MATCH_PK).toBe(variables("RollFunction").MATCH_PK);
+      expect(variables(id).MATCH_PK).not.toBe(leasePk);
+    }
+  });
+
+  test("the switch is also given to the function that starts the feed", () => {
+    const given = ({ resources }) => resources.WsFunction.Properties.Environment.Variables.FEED_ENABLED;
+    expect([given(production), given(preview)]).toEqual(["false", "true"]);
+  });
+
+  test("is off in production and on in preview, for both functions", () => {
+    expect(template.Parameters.FeedEnabled).toMatchObject({ Type: "String", Default: "false", AllowedValues: ["true", "false"] });
+    const given = ({ resources }) => ["StateFunction", "IngestFunction"]
+      .map((id) => resources[id].Properties.Environment.Variables.FEED_ENABLED);
+    expect(given(production)).toEqual(["false", "false"]);
+    expect(given(preview)).toEqual(["true", "true"]);
   });
 });

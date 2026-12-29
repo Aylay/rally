@@ -3,4 +3,7 @@
 .check { stroke: var(--paper); stroke-width: 2.4; }
 .frame { stroke: var(--ink-2); stroke-width: 1.6; }
 .stroke { stroke: var(--ink-2); stroke-width: 2; }
+/* Dashed: not official yet. */
+.dashed { stroke: var(--ink); stroke-width: 1.8; stroke-dasharray: 4 2.6; }
+.strong { stroke: var(--ink); stroke-width: 2.4; }
 .dot { fill: var(--ink-edge); }

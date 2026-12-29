@@ -2,6 +2,7 @@
 .head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-3); margin-bottom: 6px; }
 .title { font-size: 24px; }
 .note { color: var(--ink-2); font-size: 14px; }
+.mention { padding-block: 15px; margin-block: -15px; text-underline-offset: 2px; } /* 48 px to press, without moving anything */
 .empty { padding-block: var(--s-3); border-top: 1px solid var(--rule); color: var(--ink-2); }
 
 /* Two lines of text fit in the height of a row. */
@@ -14,8 +15,11 @@
   border-top: 1px solid var(--rule);
   line-height: 1.05;
 }
+/* With the feed only, a row may have a trace under its text. */
+.traced > .play { padding-block: 4px; }
 .latest { font-weight: 700; }
 .time { color: var(--ink-2); font-size: 15px; }
+.was { display: block; margin-top: 2px; color: var(--ink-2); font-size: 14px; font-weight: 500; }
 .points { padding-top: 2px; font: 800 22px/1 var(--display); }
 
 @media (min-width: 900px) {

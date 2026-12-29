@@ -6,7 +6,7 @@ import { shortOf } from "./outcome";
 import OutcomeMark from "./OutcomeMark";
 import TeamMark from "./TeamMark";
 import { labelOf, teamOf } from "./teams";
-import { text } from "./texts";
+import { text, type TextId } from "./texts";
 import styles from "./Leaderboard.module.css";
 
 type Props = {
@@ -16,13 +16,14 @@ type Props = {
   titleRef: Ref<HTMLHeadingElement>;
   marksOf: (row: Standing) => RowMark[];
   pickOf: (row: Standing) => string | null; // a choice, PICKED, or null
+  note: TextId; // unless the points are late
   isUpdating: boolean;
   isStale: boolean;
   isAlone: boolean;
   children: ReactNode; // the form to join
 };
 
-export default function Leaderboard({ isLoading, rows, me, titleRef, marksOf, pickOf, isUpdating, isStale, isAlone, children }: Props) {
+export default function Leaderboard({ isLoading, rows, me, titleRef, marksOf, pickOf, note, isUpdating, isStale, isAlone, children }: Props) {
   const isError = isStale && !isUpdating;
   const news = isUpdating ? text("board.updating") : isStale ? text("board.stale") : null;
   return (
@@ -31,7 +32,7 @@ export default function Leaderboard({ isLoading, rows, me, titleRef, marksOf, pi
         {/* Out of the keyboard order: it only takes the focus that the form loses once the player is in. */}
         <h2 id="board-title" ref={titleRef} tabIndex={-1} className={styles.title}>{text("board.title")}</h2>
         <p className={styles.note}>
-          {!news && !isLoading && <span>{text("board.note")}</span>}
+          {!news && !isLoading && <span>{text(note)}</span>}
           {/* Always rendered, so that a change is announced. */}
           <span role="status" data-status="board" className={isError ? styles.stale : undefined}>
             {isError && <ErrorMark />}{news && <span>{news}</span>}
@@ -52,8 +53,9 @@ export default function Leaderboard({ isLoading, rows, me, titleRef, marksOf, pi
                 {tag && <span className={styles.tag}>{tag}</span>}
               </span>
               <span className={styles.marks}>
-                {marksOf(row).map(({ prediction, outcome, label }) => (
-                  <OutcomeMark key={prediction.id} outcome={outcome} label={label ? text(label, { short: shortOf(prediction) }) : undefined} />
+                {marksOf(row).map(({ prediction, outcome, label, isProvisional }) => (
+                  <OutcomeMark key={prediction.id} outcome={outcome} isProvisional={isProvisional}
+                               label={label ? text(label, { short: shortOf(prediction) }) : undefined} />
                 ))}
               </span>
               <span className={styles.pick}>

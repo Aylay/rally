@@ -1,28 +1,32 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { PREDICTIONS, SEED_EVENTS, deriveState, lifecycle } from "@rally/engine";
+import { PREDICTIONS, lifecycle } from "@rally/engine";
+import type { Match } from "./match";
 import { TEAMS } from "./teams";
 import { text } from "./texts";
-import { LEADS, QUARTERS, endOf, leadOf, shareOf, spanOf, startOf } from "./timeline";
+import { QUARTERS, endOf, leadOf, shareOf, spanOf, startOf } from "./timeline";
 import Track from "./Track";
 import styles from "./Line.module.css";
 
-const FULL_LEAD = 16; // the lead, in points, that fills one side. The scale never changes
+const FULL_LEAD = 16; // the lead, in points, that fills one side. The scale never changes: a larger one stops there
 const NOW_WIDTH = 3;  // px, as in the stylesheet
 const ROOM = 6;       // px, the least that keeps two labels apart
 
 type Props = {
-  seq: number;
+  match: Match;
+  seq: number; // of the clock: the windows follow it. The lead follows the match, which may be one event late
   isBreak: boolean;
   playing: number | null; // null: not known
   choices: Record<string, string>;
   arePicksUnknown: boolean;
 };
 
+/** The lead as it is drawn. */
+const drawn = (lead: number) => Math.max(-FULL_LEAD, Math.min(FULL_LEAD, lead));
+
 /** The drawing in one sentence, for a screen reader. */
-function sentenceOf({ seq, isBreak }: Props): string {
-  if (isBreak) return text("a11y.line.final");
-  const state = deriveState(SEED_EVENTS, seq);
+function sentenceOf({ match: { state, isComplete }, isBreak }: Props): string {
+  if (isBreak && isComplete) return text("a11y.line.final");
   const lead = leadOf(state), { period, gameClock: clock } = state;
   if (lead === 0) return text("a11y.line.level", { period, clock });
   const values = { team: TEAMS[lead > 0 ? 0 : 1].name, margin: Math.abs(lead), period };
@@ -71,23 +75,23 @@ export const LoadingLine = () => (
   <section aria-label={text("a11y.line")}>
     <p className="sr">{text("a11y.line.loading")}</p>
     <div aria-hidden="true" className={`${styles.line} ${styles.early}`}><Quarters /><Zero /></div>
-    <Track seq={null} choices={{}} arePicksUnknown={false} />
+    <Track match={null} seq={0} choices={{}} arePicksUnknown={false} />
   </section>
 );
 
 /**
  * The lead over time, event by event, up to the current moment. Below, the windows of the predictions.
  * Something moves only when the match goes one event further, not when the page opens nor when it catches
- * up. A new loop, or the shared clock taking over, mounts it again: see its key.
+ * up. A basket that comes late, or a correction, changes the columns at once. A new loop, or the shared clock taking over, mounts it again: see its key.
  */
 export default function Line(props: Props) {
-  const { seq, playing, choices, arePicksUnknown } = props;
-  const [shown, setShown] = useState({ seq, isStep: false });
-  if (shown.seq !== seq) setShown({ seq, isStep: seq === shown.seq + 1 });
+  const { match, seq, playing, choices, arePicksUnknown } = props;
+  const { sequence: now, leads } = match, lead = leads[leads.length - 1].lead;
+  const [shown, setShown] = useState({ now, lead, isStep: false });
+  if (shown.now !== now || shown.lead !== lead) setShown({ now, lead, isStep: now === shown.now + 1 });
   const { zoneRef, sizes } = useSizes();
 
-  const past = LEADS.filter(({ sequence }) => sequence <= seq);
-  const current = QUARTERS.findLast(({ first }) => first <= seq) ?? QUARTERS[0];
+  const current = QUARTERS.findLast(({ first }) => first <= now) ?? QUARTERS[0];
   const isEarly = current === QUARTERS[0]; // the texts are on the side that is still empty
   const open = PREDICTIONS.find((p) => lifecycle(p, seq) === "open");
 
@@ -95,7 +99,7 @@ export default function Line(props: Props) {
   function isCovered(index: number) {
     if (!sizes) return QUARTERS[index] === current;
     const { width, label, quarters } = sizes;
-    const left = Math.min(Math.max(width * shareOf(seq) - NOW_WIDTH / 2, 0), width - NOW_WIDTH);
+    const left = Math.min(Math.max(width * shareOf(now) - NOW_WIDTH / 2, 0), width - NOW_WIDTH);
     const start = isEarly ? left : left + NOW_WIDTH - label;
     return quarters[index].left < start + label + ROOM && start - ROOM < quarters[index].right;
   }
@@ -106,14 +110,14 @@ export default function Line(props: Props) {
       <div ref={zoneRef} aria-hidden="true"
            className={`${styles.line} ${isEarly ? styles.early : ""} ${shown.isStep ? styles.step : ""}`}>
         <Quarters isCovered={isCovered} />
-        {past.map(({ sequence, lead }) => lead !== 0 && (
+        {leads.map(({ sequence, lead }) => lead !== 0 && (
           <div key={sequence} data-lead={lead} data-sequence={sequence}
-               className={`${styles.column} ${lead > 0 ? styles.fra : styles.aus} ${sequence === seq ? styles.latest : ""}`}
-               style={{ ...spanOf(sequence, sequence), height: `${(Math.abs(lead) / FULL_LEAD) * 50}%` }} />
+               className={`${styles.column} ${lead > 0 ? styles.fra : styles.aus} ${sequence === now ? styles.latest : ""}`}
+               style={{ ...spanOf(sequence, sequence), height: `${(Math.abs(drawn(lead)) / FULL_LEAD) * 50}%` }} />
         ))}
         <Zero />
         <svg className={styles.outline} viewBox={`0 ${-FULL_LEAD} 100 ${FULL_LEAD * 2}`} preserveAspectRatio="none">
-          <path d={`M0 0${past.map(({ sequence, lead }) => `V${-lead}H${shareOf(sequence) * 100}`).join("")}`} />
+          <path d={`M0 0${leads.map(({ sequence, lead }) => `V${-drawn(lead)}H${shareOf(sequence) * 100}`).join("")}`} />
         </svg>
         {open && (
           <div className={styles.lock} style={{ left: startOf(open.lockAtSequence) }} data-lock="">
@@ -123,11 +127,11 @@ export default function Line(props: Props) {
             </span>
           </div>
         )}
-        <div className={styles.now} style={{ left: `clamp(0px, ${endOf(seq)} - ${NOW_WIDTH / 2}px, 100% - ${NOW_WIDTH}px)` }} data-now={seq}>
+        <div className={styles.now} style={{ left: `clamp(0px, ${endOf(now)} - ${NOW_WIDTH / 2}px, 100% - ${NOW_WIDTH}px)` }} data-now={now}>
           <span>{playing === null ? text("line.now") : text("line.playing", { count: playing })}</span>
         </div>
       </div>
-      <Track seq={seq} choices={choices} arePicksUnknown={arePicksUnknown} />
+      <Track match={match} seq={seq} choices={choices} arePicksUnknown={arePicksUnknown} />
     </section>
   );
 }

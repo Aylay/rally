@@ -26,8 +26,15 @@ export type Clock = "loading" | "shared" | "local";
 // `loopStartedAt`: start of the loop in ms, on the clock of the server. Null without the shared clock.
 // `timing`: the durations of the loop, those of the anchor or of the local replay.
 // `atMs`: the time since the start of the loop, see `atMsOf`.
-type Position = { clock: Clock; timing: ClockTiming; seq: number; atMs: number; cycle: number; paused: boolean; loopStartedAt: number | null } & Break;
-const START = { timing: LOCAL_TIMING, seq: 1, atMs: 0, cycle: 1, paused: false, loopStartedAt: null, ...NO_BREAK };
+// `elapsedMs`: the same to the millisecond, as it was at `readAt` on the clock of the page. A null `readAt` means
+// when the position is on screen: the next beat of the local replay is counted from there too.
+// `isFeedOn`: the match follows the feed. The local replay knows no switch, and plays the script of the feed.
+export type Position = {
+  clock: Clock; timing: ClockTiming; seq: number; atMs: number; cycle: number; paused: boolean; loopStartedAt: number | null;
+  elapsedMs: number; readAt: number | null; isFeedOn: boolean;
+} & Break;
+const START = { timing: LOCAL_TIMING, seq: 1, atMs: 0, cycle: 1, paused: false, loopStartedAt: null, elapsedMs: 0, readAt: null, ...NO_BREAK };
+const LOCAL_START: Position = { clock: "local", ...START, isFeedOn: true };
 
 function breakOf(msLeft: number, pauseMs: number): Break {
   const secondsLeft = Math.max(1, Math.ceil(msLeft / 1000)); // never 0:00: the break is over then
@@ -48,23 +55,24 @@ const isSame = (a: Position, b: Position) =>
   a.seq === b.seq && a.atMs === b.atMs && a.cycle === b.cycle && a.paused === b.paused && a.clock === b.clock && a.secondsLeft === b.secondsLeft;
 
 export default function useMatchClock() {
-  const [position, setPosition] = useState<Position>({ clock: STATE_URL ? "loading" : "local", ...START });
+  const [position, setPosition] = useState<Position>(STATE_URL ? { clock: "loading", ...START, isFeedOn: false } : LOCAL_START);
 
   // Shared clock: does not OWN the position, it repaints from the time of the server.
   useEffect(() => {
     if (!STATE_URL) return;
     let repaint: ReturnType<typeof setInterval> | undefined;
     const stop = watchAnchor(STATE_URL, {
-      onFailure: () => setPosition((previous) => (previous.clock === "loading" ? { clock: "local", ...START } : previous)),
+      onFailure: () => setPosition((previous) => (previous.clock === "loading" ? LOCAL_START : previous)),
       onAnchor: (anchor) => {
         const offset = anchor.serverNow - Date.now();
         const tick = () => {
-          const now = Date.now() + offset;
+          const readAt = Date.now(), now = readAt + offset;
           const { seq, cycleIndex, paused } = deriveClock(anchor, now);
           const left = paused ? breakOf(loopStartOf(anchor, cycleIndex + 1) - now, anchor.pauseMs) : NO_BREAK;
           const loopStartedAt = loopStartOf(anchor, cycleIndex);
           const next: Position = {
-            clock: "shared", timing: anchor, seq, atMs: atMsOf(anchor, seq, now - loopStartedAt), cycle: cycleIndex, paused, loopStartedAt, ...left,
+            clock: "shared", timing: anchor, seq, atMs: atMsOf(anchor, seq, now - loopStartedAt), cycle: cycleIndex, paused, loopStartedAt,
+            elapsedMs: now - loopStartedAt, readAt, isFeedOn: anchor.isFeedOn, ...left,
           };
           setPosition((previous) => (isSame(previous, next) ? previous : next));
         };
@@ -87,7 +95,8 @@ export default function useMatchClock() {
     const startMs = sequenceStartOf(LOCAL_TIMING, seq);
     const durationMs = paused ? pauseMs : sequenceStartOf(LOCAL_TIMING, seq + 1) - startMs;
     const atMs = sequenceStartOf(LOCAL_TIMING, next.seq);
-    const timer = setTimeout(() => setPosition({ clock, timing: LOCAL_TIMING, loopStartedAt: null, atMs, ...next, ...left }), durationMs);
+    const elapsedMs = next.paused ? sequenceStartOf(LOCAL_TIMING, LOCAL_TIMING.lastSequence + 1) : atMs;
+    const timer = setTimeout(() => setPosition({ ...LOCAL_START, atMs, elapsedMs, ...next, ...left }), durationMs);
     if (!paused && !isAroundHalfTime(LOCAL_TIMING, seq)) return () => clearTimeout(timer);
 
     const end = performance.now() + durationMs;

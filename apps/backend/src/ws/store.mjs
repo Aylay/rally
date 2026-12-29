@@ -1,13 +1,13 @@
 // The DynamoDB requests of the room. `send(operation, input)` performs them, so that they can be
 // tested without AWS. Items come back as plain objects.
-const read = (item) => item && Object.fromEntries(Object.entries(item).map(([key, value]) =>
+export const read = (item) => item && Object.fromEntries(Object.entries(item).map(([key, value]) =>
   [key, value.N === undefined ? value.S : Number(value.N)]));
-const text = (value) => ({ S: value });
-const number = (value) => ({ N: String(value) });
-const ttl = (ms) => number(Math.ceil(ms / 1000)); // DynamoDB expects seconds
+export const text = (value) => ({ S: value });
+export const number = (value) => ({ N: String(value) });
+export const ttl = (ms) => number(Math.ceil(ms / 1000)); // DynamoDB expects seconds
 
 /** Runs a conditional write. When its condition fails, gives the item that made it fail, if any. */
-async function attempt(write) {
+export async function attempt(write) {
   try {
     return { ok: true, previous: read((await write).Attributes) };
   } catch (e) {
@@ -28,7 +28,7 @@ export async function readAll(send, operation, input) {
   return items;
 }
 
-export function createStore({ send, connectionsTable, namesTable, picksTable, stateTable, statsTable, matchPk }) {
+export function createStore({ send, connectionsTable, namesTable, picksTable, stateTable, statsTable, feedTable, matchPk }) {
   return {
     /** The shared anchor, or undefined if it has not been seeded yet. */
     async getAnchor() {
@@ -139,6 +139,17 @@ export function createStore({ send, connectionsTable, namesTable, picksTable, st
     /** The picks of every player in a loop. */
     listPicks: (cycleIndex) => readAll(send, "Query", {
       TableName: picksTable,
+      KeyConditionExpression: "cycleIndex = :cycleIndex",
+      ExpressionAttributeValues: { ":cycleIndex": number(cycleIndex) },
+      ConsistentRead: true,
+    }),
+
+    /**
+     * The messages of the feed kept in a loop. Consistent: a message written just before a page
+     * arrived may have been sent before that page was in the room.
+     */
+    listFeed: (cycleIndex) => readAll(send, "Query", {
+      TableName: feedTable,
       KeyConditionExpression: "cycleIndex = :cycleIndex",
       ExpressionAttributeValues: { ":cycleIndex": number(cycleIndex) },
       ConsistentRead: true,

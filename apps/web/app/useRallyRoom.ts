@@ -1,6 +1,6 @@
 "use client";
 // useRallyRoom — the shared room: who I am and who is there, on a single connection
-// (connection.ts). It passes the messages about the game to picks.ts and scores.ts,
+// (connection.ts). It passes the messages about the game to picks.ts, scores.ts and feed.ts,
 // and tells seen.ts who I am.
 // The components only display.
 //
@@ -8,14 +8,17 @@
 // - A known player joins again on their own, with the same name and token, each time the
 //   connection opens. A player replaced by another tab is no longer known: only a click joins again.
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
-import { checkNickname, type MatchPrediction } from "@rally/engine";
+import { checkNickname, type ClockTiming, type MatchPrediction } from "@rally/engine";
+import type { FeedStore } from "./useFeed";
 import { createConnection, type Connection } from "./connection";
 import { parseServerMessage, type NameRefusal } from "./messages";
+import { matchOf, type Match } from "./match";
 import { createPicks } from "./picks";
 import type { PlayMode } from "./pickText";
 import { blankScores, createScores } from "./scores";
 import { createSeen } from "./seen";
 import { forgetPlayer, playerAtLoad, savePlayer } from "./playerStorage";
+import { roundOf } from "./store";
 import type { Clock } from "./useMatchClock";
 
 const WS_URL = process.env.NEXT_PUBLIC_RALLY_WS_URL;
@@ -59,9 +62,13 @@ export default function useRallyRoom(opts: {
   cycle: number; // current loop: a message about another one is ignored
   seq: number;
   clock: Clock; // "shared": the connection may open
+  timing: ClockTiming;
   presented: MatchPrediction | null; // by the sponsor, in this loop
+  feed: FeedStore;
+  match: Match;
+  isFeedOn: boolean; // in this loop
 }) {
-  const { cycle, seq, clock, presented } = opts;
+  const { cycle, seq, clock, timing, presented, feed, match, isFeedOn } = opts;
   const [link, setLink] = useState<Link>("connecting");
   // The player saved by this tab, unknown to the server render. It counts until something changes.
   const saved = useSyncExternalStore(neverChanges, playerAtLoad, () => null);
@@ -75,7 +82,7 @@ export default function useRallyRoom(opts: {
   const [isReplaced, setIsReplaced] = useState(false);
 
   // The picks and the scores of another round are never shown, not even while the new one starts.
-  const round = `${clock}:${cycle}`;
+  const round = roundOf(clock, cycle);
   const [picks] = useState(createPicks);
   const [scores] = useState(createScores);
   const [seen] = useState(createSeen);
@@ -105,6 +112,7 @@ export default function useRallyRoom(opts: {
     else connectionRef.current?.settle();
     seen.opened();
     scores.opened();
+    feed.opened();
   });
 
   const onLost = useEffectEvent((isExhausted: boolean) => {
@@ -112,6 +120,7 @@ export default function useRallyRoom(opts: {
     picks.left();
     scores.closed();
     seen.closed();
+    feed.closed();
     setLink(isExhausted ? "down" : "retrying");
     if (playerRef.current) changePlayer({ ...playerRef.current, stage: "rejoining" });
     if (playerRef.current && !isExhausted) return;
@@ -124,6 +133,7 @@ export default function useRallyRoom(opts: {
     picks.left();
     scores.closed();
     seen.closed();
+    feed.closed();
     setLink((previous) => (previous === "open" ? "connecting" : previous));
     if (playerRef.current) changePlayer({ ...playerRef.current, stage: "rejoining" });
   });
@@ -177,7 +187,12 @@ export default function useRallyRoom(opts: {
       case "pick_ok": picks.accepted(message); break;
       case "pick_rejected": picks.refused(message); break;
       case "picked": scores.picked(message); break;
-      case "standings": scores.received(message);
+      case "standings":
+        // What is known now: the last messages may not be on screen yet.
+        scores.received(message, isFeedOn ? matchOf(feed.get().messages, seq, timing) : null);
+        break;
+      case "feed_status": feed.told(message.status); break;
+      case "feed": feed.add(message.cycleIndex, message.messages);
     }
   });
 
@@ -187,8 +202,8 @@ export default function useRallyRoom(opts: {
     picks.setMoment(moment);
     seen.setMoment(moment, presented);
     const isSeen = seen.isSentAs(playerRef.current?.name ?? null);
-    scores.setMoment(moment, picks.isConfirmed, (id) => isSeen && id === presented?.id);
-  }, [picks, scores, seen, round, cycle, seq, presented]);
+    scores.setMoment(moment, picks.isConfirmed, (id) => isSeen && id === presented?.id, isFeedOn ? match : null);
+  }, [picks, scores, seen, round, cycle, seq, presented, match, isFeedOn]);
 
   // Declared before the effect that starts the connection: the saved player must be known when it opens.
   useEffect(() => {
@@ -206,13 +221,15 @@ export default function useRallyRoom(opts: {
     picks.attach(connection);
     scores.attach(connection);
     seen.attach(connection);
+    feed.attach(connection);
     return () => {
       connection.stop();
       picks.left();
       scores.closed();
       seen.closed();
+      feed.closed();
     };
-  }, [picks, scores, seen]);
+  }, [picks, scores, seen, feed]);
 
   useEffect(() => {
     if (clock === "shared") connectionRef.current?.start();

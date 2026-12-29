@@ -8,7 +8,9 @@ import {
 } from "./app";
 import { BOARD_STATES } from "./boardStates";
 import { CAMPAIGN_STATES } from "./campaignStates";
+import { FEED_STATES } from "./feedStates";
 import { HALF_TIME_STATES } from "./halfTimeStates";
+import { LOG_STATES } from "./logStates";
 import { LONG_NAME_STATES } from "./noticeStates";
 import { PANEL_STATES, openResult } from "./panelStates";
 import { SPONSOR_STATES } from "./sponsorStates";
@@ -62,6 +64,7 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
   ...PANEL_STATES,
   ...SPONSOR_STATES,
   ...HALF_TIME_STATES,
+  ...FEED_STATES,
   "loading": async (page) => {
     await openPage(page, EARLY, { anchor: ["silent"] });
     await expect(loadingMain(page)).toBeVisible();
@@ -230,6 +233,16 @@ for (const viewport of SIZES) {
         await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
         await page.screenshot({ path: path.join(OUTPUT, `footer-${viewport.width}-${colorScheme}.png`), animations: "disabled" });
       });
+      // The whole page too, for the log, which is at the bottom.
+      for (const [state, open] of Object.entries(LOG_STATES)) {
+        test(state, async ({ page }) => {
+          await open(page);
+          await expectFontsLoaded(page);
+          await page.evaluate(() => scrollTo(0, 0));
+          if (viewport.width < 900) await page.addStyleTag({ content: ".prediction { visibility: hidden; }" });
+          await page.screenshot({ path: path.join(OUTPUT, `${state}-${viewport.width}-${colorScheme}.png`), animations: "disabled", fullPage: true });
+        });
+      }
       // The whole page. On a phone, without the prediction: it is fixed, and would hide some rows.
       for (const [state, open] of Object.entries(BOARD_STATES)) {
         test(`leaderboard, ${state}`, async ({ page }) => {
