@@ -10,3 +10,5 @@ export * from "./nickname";
 export * from "./campaign";
 export * from "./sponsor";
 export * from "./scenario";
+export * from "./football";
+export * from "./football-script";
