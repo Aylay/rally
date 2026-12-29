@@ -1,3 +1,4 @@
+import { FeedMention } from "./FeedLog";
 import Notice from "./Notice";
 import { aroundOf, text, type TextId } from "./texts";
 import styles from "./Header.module.css";
@@ -27,7 +28,7 @@ export default function Header({ me, isFeedOn, notice }: Props) {
     <header className={styles.header}>
       <h1 className={styles.title}>{text("header.name")}</h1>
       <span className={styles.replay}>{text("header.replay")}</span>
-      {isFeedOn && <span className={styles.feed}>{text("feed.mention")}</span>}
+      {isFeedOn && <FeedMention className={styles.feed} />}
       {!notice && <span className={styles.game}>{text("header.game")}</span>}
       <Notice id={notice} />
       {me && <MyScore {...me} />}

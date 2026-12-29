@@ -1,3 +1,4 @@
+import { FeedMention } from "./FeedLog";
 import type { Play } from "./match";
 import { playTextOf } from "./playText";
 import TeamMark from "./TeamMark";
@@ -20,7 +21,7 @@ export default function Plays({ isLoading, isFeedOn, plays, latest }: Props) {
     <section aria-labelledby="plays-title" className={styles.plays}>
       <div className={styles.head}>
         <h2 id="plays-title" className={styles.title}>{text("plays.title")}</h2>
-        <p className={styles.note}>{text(isFeedOn && !isLoading ? "feed.mention" : "plays.note")}</p>
+        {isFeedOn && !isLoading ? <FeedMention className={`${styles.note} ${styles.mention}`} /> : <p className={styles.note}>{text("plays.note")}</p>}
       </div>
       {isLoading || plays.length === 0 ? <p className={styles.empty}>{text(isLoading ? "loading.plays" : "plays.empty")}</p> : (
         <ol className={isFeedOn ? styles.traced : undefined}>

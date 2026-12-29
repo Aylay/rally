@@ -258,6 +258,8 @@ export class Room {
   feedTiming: ClockTiming | null = null;
   /** The time since the start of the first loop. */
   time = 0;
+  /** The start of the first loop, on the clock of the server. */
+  startedAt = 0;
   private kept: { loop: number; messages: Map<string, Received> } = { loop: 0, messages: new Map() };
   private isConnected = false;
   private readonly sockets: WebSocketRoute[] = [];
@@ -321,7 +323,7 @@ export class Room {
       const id = feedIdOf(message), count = (counts.get(id) ?? 0) + 1, before = messages.get(id);
       counts.set(id, count);
       if (before && before.count >= count) continue;
-      const received = { ...message, receivedAt: before?.receivedAt ?? time, count };
+      const received = { ...message, receivedAt: before?.receivedAt ?? this.startedAt + time, count };
       messages.set(id, received);
       if (!isSilent && this.isConnected) this.sendFeed([received]);
     }
@@ -562,6 +564,7 @@ export async function openPage(page: Page, start: Position, options: Options = {
   room.door = options.door ?? "open";
   room.position = options.openedAt === undefined ? start : positionAt(timingOf(options), openingOf(timingOf(options), start, options));
   room.time = openingOf(timingOf(options), start, options);
+  room.startedAt = SERVER_NOW - room.time;
   if (options.isFeedOn === true) room.feedTiming = timingOf(options);
   if (options.feedDelay) room.feedDelay = options.feedDelay;
   await room.start();

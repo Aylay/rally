@@ -634,15 +634,21 @@ test.describe("the store", () => {
     }
   }
 
-  test("keeps the first time and the highest count of each message, and tells nothing when nothing is new", () => openStore(({ feed }) => {
+  test("keeps the first time and the highest count of each message, and tells only what is new", () => openStore(({ feed }) => {
     const [first] = planned, id = feedIdOf(first);
     let changes = 0;
     feed.subscribe(() => { changes += 1; });
     feed.add(1, [received(first)]);
-    feed.add(1, [{ ...received(first, 3), receivedAt: 9 }, received(first, 2)]);
-    expect([...feed.received()]).toEqual([[id, { ...first, receivedAt: 7, count: 3 }]]);
-    expect(feed.get().messages.map(feedIdOf)).toEqual([id]);
     expect(changes).toBe(1);
+    const before = feed.get().received;
+    feed.add(1, [{ ...received(first, 3), receivedAt: 9 }, received(first, 2)]);
+    expect([...feed.get().received]).toEqual([[id, { ...first, receivedAt: 7, count: 3 }]]);
+    expect(feed.get().messages.map(feedIdOf)).toEqual([id]);
+    expect([...before.values()].map(({ count }) => count)).toEqual([1]); // another map, or React would not see the change
+    expect(changes).toBe(2);
+    feed.add(1, [received(first, 3), received(first)]);
+    feed.add(1, []);
+    expect(changes).toBe(2);
   }));
 
   test("nothing comes: asked at the opening, then after 0, 10, 30, 60, 60 seconds, until something missing comes", () => openStore(({ feed, sent, tick }) => {
@@ -683,7 +689,7 @@ test.describe("the store", () => {
     expect(feed.get().messages.length).toBeGreaterThan(30);
     feed.setPosition({ round: "shared:2", cycle: 2, timing, elapsedMs: 200, readAt: Date.now(), isFeedOn: true });
     expect(feed.get().messages).toEqual([feedOf(2, timing)[0].message]);
-    expect(feed.received().size).toBe(0);
+    expect(feed.get().received.size).toBe(0);
   }));
 });
 

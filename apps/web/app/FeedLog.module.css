@@ -1,0 +1,29 @@
+/* A band on the whole width, closed by default. */
+.log { border-top: 1px solid var(--rule); }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 14px var(--gutter); cursor: pointer; list-style: none; }
+.head::-webkit-details-marker { display: none; }
+.head:focus-visible { outline-offset: -3px; box-shadow: none; }
+.arrow { align-self: center; flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; }
+.log[open] .arrow { rotate: 90deg; }
+.title { font-size: 24px; }
+.counts { color: var(--ink-2); font-size: 15px; }
+.note { max-width: 78ch; padding: 0 var(--gutter) 14px; color: var(--ink-2); font-size: 15px; }
+.list { padding-inline: var(--gutter); }
+
+.row { display: grid; grid-template-columns: 78px 12px minmax(0, 1fr); gap: 1px 10px; align-items: center; padding-block: 7px; border-top: 1px solid var(--rule); line-height: 1.2; }
+.time { color: var(--ink-2); font-size: 15px; }
+.when, .fate { grid-column: 3; color: var(--ink-2); font-size: 14px; }
+.odd { color: var(--ink); font-weight: 700; }
+.old { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.all { min-height: 44px; margin: 0 var(--gutter) 14px; padding: 0; border: 0; background: none; color: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+
+/* The time already says it. */
+@media (max-width: 899px) {
+  .plain { display: none; }
+}
+@media (min-width: 900px) {
+  .title { font-size: 30px; }
+  .counts, .note { font-size: 16px; }
+  .row { grid-template-columns: 78px 12px minmax(0, 1fr) 260px 250px; gap: 10px; min-height: 36px; padding-block: 2px; }
+  .when, .fate { grid-column: auto; font-size: 15px; }
+}

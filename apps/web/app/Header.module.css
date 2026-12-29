@@ -12,7 +12,7 @@
 }
 .title { flex: none; font-size: 32px; font-weight: 900; }
 .replay { flex: none; padding: 3px 7px 2px; border: 2px solid var(--ink); border-radius: 3px; font: 800 18px/1 var(--display); }
-.feed { display: flex; align-items: center; min-height: 48px; font-size: 14px; font-weight: 600; line-height: 1.05; }
+.feed { display: flex; align-items: center; min-height: 48px; font-size: 14px; font-weight: 600; line-height: 1.05; color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .game { display: none; color: var(--ink-2); }
 
 .me { grid-area: 1 / 4; justify-self: end; display: flex; align-items: baseline; gap: var(--s-3); font-weight: 600; }
