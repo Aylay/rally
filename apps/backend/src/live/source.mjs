@@ -1,4 +1,4 @@
-// How Rally calls the source of the live scores, without AWS. Each function calls it once, never a second time.
+// How Rally calls the source of the live scores, without AWS. Each function here calls it once, never a second time.
 // The contact address only goes to the source: an error is known by its code or its name, because its
 // message may contain the header.
 

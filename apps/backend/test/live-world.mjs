@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, vi } from "vitest";
 import { createGuard } from "../src/live/guard/guard.mjs";
 import { createRead } from "../src/live/read/read.mjs";
 import { read } from "../src/ws/store.mjs";
+import { createTable } from "./live-table.mjs";
 
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
@@ -22,49 +23,8 @@ export function entry(id, startAt, { round = 1, home = `Home ${id}`, away = `Awa
   };
 }
 
-/** Interprets the few DynamoDB requests of the calendar, and throws on anything else. */
-export function createTable() {
-  const items = new Map();
-  const idOf = ({ season, sk }) => `${season.N} ${sk.S}`;
-  const operations = {
-    GetItem: ({ Key }) => ({ Item: structuredClone(items.get(idOf(Key))) }),
-    PutItem: ({ Item, ...others }) => {
-      expect(Object.keys(others)).toEqual(["TableName"]);
-      items.set(idOf(Item), structuredClone(Item));
-      return {};
-    },
-    Query: ({ KeyConditionExpression, ExpressionAttributeValues: values }) => {
-      expect(KeyConditionExpression).toBe("season = :season AND sk < :addresses");
-      const found = [...items.values()].filter(({ season, sk }) => season.N === values[":season"].N && sk.S < values[":addresses"].S);
-      return { Items: structuredClone(found.sort((a, b) => (a.sk.S < b.sk.S ? -1 : 1))) };
-    },
-    UpdateItem: ({ Key, UpdateExpression, ConditionExpression, ExpressionAttributeNames: names = {}, ExpressionAttributeValues: values }) => {
-      const item = structuredClone(items.get(idOf(Key)));
-      if (ConditionExpression) {
-        const isMet = {
-          "attribute_not_exists(dueAt)": () => item?.dueAt === undefined,
-          "dueAt = :before": () => item?.dueAt?.N === values[":before"].N,
-        }[ConditionExpression];
-        if (!isMet()) throw Object.assign(new Error("The conditional request failed"), { name: "ConditionalCheckFailedException" });
-      }
-      const next = item ?? structuredClone(Key);
-      const field = (name) => (name.startsWith("#") ? names[name] : name);
-      const [, set, removed] = /^SET (.+?)(?: REMOVE (.+))?$/.exec(UpdateExpression);
-      for (const part of set.split(", ")) {
-        const [name, value] = part.split(" = ");
-        expect(values[value], value).toBeDefined();
-        next[field(name)] = values[value];
-      }
-      for (const name of removed?.split(", ") ?? []) delete next[field(name)];
-      items.set(idOf(Key), next);
-      return {};
-    },
-  };
-  return { items, send: async (operation, input) => { await null; return operations[operation](input); } };
-}
-
 export function createCalendar({ now = utc("2027-03-01T00:00:00"), games = [], isLiveEnabled = true, readContact = async () => CONTACT } = {}) {
-  const { items, send } = createTable();
+  const { items, perform } = createTable();
   const world = {
     now, games, items,
     calls: [],           // the requests to the source
@@ -72,12 +32,14 @@ export function createCalendar({ now = utc("2027-03-01T00:00:00"), games = [], i
     latency: 0,          // the duration of a request to the table, in ms
     before: undefined,   // called before each request to the table: it can fail
     answer: undefined,   // replaces the answer of the source
+    launches: [],        // the calls of rally-live-listen
   };
+  let launchCount = 0;
   const request = async (operation, input) => {
     await world.before?.(operation, input);
     world.requests.push({ operation, sk: (input.Key ?? input.Item)?.sk.S, at: world.now });
     world.now += world.latency;
-    return send(operation, input);
+    return perform(operation, input);
   };
   const guardWith = (options) => createGuard({
     isLiveEnabled, send: request, table: "T", season: SEASON, readContact, now: () => world.now,
@@ -86,6 +48,8 @@ export function createCalendar({ now = utc("2027-03-01T00:00:00"), games = [], i
       world.calls.push({ url, ...options });
       return world.answer ? world.answer() : Response.json({ games: world.games });
     },
+    newId: () => `launch-${++launchCount}`,
+    startListener: async (launch) => { world.launches.push(launch); },
     calendarUrl: CALENDAR_URL, calendarLimitMs: 15_000,
     ...options,
   });

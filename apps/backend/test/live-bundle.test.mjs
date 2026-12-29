@@ -41,15 +41,15 @@ const script = (events) => importWithoutSdk
     for (const event of ${events}) {
       try {
         const answer = await handler(event);
-        print({ answer: JSON.stringify(answer).includes(contact) ? "LEAK" : answer });
+        print({ answer: JSON.stringify(answer)?.includes(contact) ? "LEAK" : answer });
       } catch (error) { print({ error: error.message }); }
     }
   `);
 const env = { CONTACT_PARAMETER: "/rally/source-contact", SEASON: "2027" };
 
 describe.each([
-  { name: "listen", sdk: ["@aws-sdk/client-ssm"] },
-  { name: "guard", sdk: ["@aws-sdk/client-dynamodb", "@aws-sdk/client-ssm"] },
+  { name: "listen", sdk: ["@aws-sdk/client-dynamodb", "@aws-sdk/client-ssm"] },
+  { name: "guard", sdk: ["@aws-sdk/client-dynamodb", "@aws-sdk/client-lambda", "@aws-sdk/client-ssm"] },
   { name: "read", sdk: ["@aws-sdk/client-dynamodb"] },
 ])("live $name bundle", ({ name, sdk }) => {
   test("is a single module, with its package.json", () => {
@@ -88,6 +88,55 @@ describe("live listen bundle", () => {
 
   test("refuses any other event, without reading or calling anything", () => {
     expect(run("listen", script('[{}, { probe: "true" }, undefined]'), env)).toEqual(Array(3).fill({ error: "unknown-event" }));
+  });
+
+  const LAUNCH = { matchId: "2027-40308", launchId: "a-1", startAt: 1 };
+  test("refuses a launch that is not well formed", () => {
+    const events = [
+      { ...LAUNCH, matchId: "40308" }, { ...LAUNCH, matchId: "2027-40308/x" }, { ...LAUNCH, matchId: 2027 }, { ...LAUNCH, launchId: "" },
+      { ...LAUNCH, launchId: undefined }, { ...LAUNCH, startAt: "1" }, { ...LAUNCH, startAt: null },
+    ];
+    expect(run("listen", script(JSON.stringify(events)), env)).toEqual(events.map(() => ({ error: "unknown-event" })));
+  });
+
+  test.each(["false", "TRUE", "1", "", undefined])("does not listen when LIVE_ENABLED is %j", (value) => {
+    const lines = run("listen", script(JSON.stringify([LAUNCH])), { ...env, ...(value !== undefined && { LIVE_ENABLED: value }) });
+    expect(lines).toEqual([
+      { log: { route: "live-listen", reason: "stopped", matchId: "2027-40308", why: "off", messages: 0, writes: 0, opens: 0 } }, {},
+    ]);
+  });
+
+  // The process ends by itself: nothing is left running.
+  test("listens when it is on, with one try for each request to the table", () => {
+    const refused = importWithoutSdk.replace('" {}"', '" extends globalThis.Fake {}"').replace(/const \{ handler[\s\S]*$/, `
+      const log = console.log;
+      const contact = ${JSON.stringify(CONTACT)};
+      const print = (value) => log(JSON.stringify(value).replaceAll(contact, "<contact>"));
+      console.log = (line) => print({ log: JSON.parse(line) });
+      globalThis.Fake = class {
+        constructor(input) { this.input = input; if (input && "maxAttempts" in input) print({ client: input }); }
+        async send({ constructor, input }, { abortSignal }) {
+          print([constructor.name, input.TableName ?? input.Name, input.UpdateExpression ?? null, abortSignal instanceof AbortSignal]);
+          return { Parameter: { Value: contact }, Attributes: {} };
+        }
+      };
+      globalThis.fetch = async (url, { headers, redirect }) => {
+        print(["fetch", url, headers, redirect]);
+        return new Response("", { status: 403 });
+      };
+      const { handler } = await import(bundle);
+      print({ answer: await handler(${JSON.stringify(LAUNCH)}) ?? null });
+    `);
+    const lines = run("listen", refused, { ...env, LIVE_ENABLED: "true", MATCHES_TABLE: "M", PLAYS_TABLE: "P" });
+    expect(lines[0]).toEqual({ client: { maxAttempts: 1 } });
+    expect(lines).toContainEqual(["GetParameterCommand", "/rally/source-contact", null, true]);
+    expect(lines).toContainEqual(["UpdateItemCommand", "M", "ADD #opens :one", true]);
+    expect(lines).toContainEqual(["UpdateItemCommand", "M", "SET #blockedUntil = :until", true]);
+    expect(lines.filter((line) => line[0] === "fetch")).toEqual([[
+      "fetch", "https://sse.squiggle.com.au/events/40308", { "User-Agent": "Rally live scores (rally.lucas-attali.me) - <contact>" }, "manual",
+    ]]);
+    expect(lines.at(-2).log).toMatchObject({ reason: "stopped", why: "refused", opens: 1 });
+    expect(lines.at(-1)).toEqual({ answer: null });
   });
 });
 
@@ -136,6 +185,18 @@ describe("live guard, connected", () => {
       { log: { route: "live-guard", reason: "calendar", status: 200, games: 1, ignored: 0, followed: 1, skipped: 0, unconfirmed: 0, withdrawn: 0, written: 2 } },
       { answer: null },
     ]);
+  });
+
+  test("starts the listener of a match being played, before anything else", () => {
+    const startAt = Date.now();
+    const agenda = { dueAt: { N: "9e15" }, watch: { S: JSON.stringify([{ id: 7, startAt }]) } };
+    const script = connected({}, { agenda }).replace("print([constructor", 'if (constructor.name === "InvokeCommand") print({ invoke: input });\n        print([constructor');
+    const lines = run("guard", script, { ...live("true"), LISTEN_FUNCTION: "L" });
+    const [invoke] = lines.filter((line) => line.invoke);
+    expect(lines.map((line) => line[0]).filter(Boolean)).toEqual(["GetItemCommand", "GetItemCommand", "UpdateItemCommand", "InvokeCommand"]);
+    expect(invoke.invoke).toEqual({ FunctionName: "L", InvocationType: "Event", Payload: expect.any(String) });
+    expect(JSON.parse(invoke.invoke.Payload)).toEqual({ matchId: "2027-7", launchId: expect.stringMatching(/^[\w-]{36}$/), startAt });
+    expect(lines.at(-2)).toEqual({ log: { route: "live-guard", reason: "launch", matchId: "2027-7", cause: "start" } });
   });
 
   test.each(OFF)("does nothing when LIVE_ENABLED is %j", (value) => {

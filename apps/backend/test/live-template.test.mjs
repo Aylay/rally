@@ -12,6 +12,7 @@ const CONTACT_RIGHT = {
   Action: ["ssm:GetParameter"],
   Resource: { "Fn::Sub": "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/rally/source-contact" },
 };
+const allow = (resource, ...actions) => ({ Effect: "Allow", Action: actions, Resource: { "Fn::GetAtt": `${resource}.Arn` } });
 const NO_RETRY = { MaximumRetryAttempts: 0, MaximumEventAgeInSeconds: 60 };
 const table = (name, [hash, hashType], [range, rangeType], others) => ({
   Type: "AWS::DynamoDB::Table",
@@ -25,9 +26,8 @@ const table = (name, [hash, hashType], [range, rangeType], others) => ({
     ...(!others.isKept && { TimeToLiveSpecification: { AttributeName: "expiresAt", Enabled: true } }),
   },
 });
-const matchesRight = (...actions) => ({
-  Effect: "Allow", Action: actions.map((action) => `dynamodb:${action}`), Resource: { "Fn::GetAtt": "MatchesTable.Arn" },
-});
+const tableRight = (resource, ...actions) => allow(resource, ...actions.map((action) => `dynamodb:${action}`));
+const matchesRight = (...actions) => tableRight("MatchesTable", ...actions);
 
 describe("live template", () => {
   // Everything is listed: another table, public URL, event or right would fail here.
@@ -40,10 +40,15 @@ describe("live template", () => {
           CodeUri: "../dist/live/listen/",
           Handler: "index.handler",
           MemorySize: 256,
-          Timeout: 90,
+          Timeout: 870,
           EventInvokeConfig: NO_RETRY,
-          Environment: { Variables: { CONTACT_PARAMETER: "/rally/source-contact", SEASON: "2027" } },
-          Policies: [{ Statement: [CONTACT_RIGHT] }],
+          Environment: { Variables: {
+            CONTACT_PARAMETER: "/rally/source-contact", SEASON: "2027", MATCHES_TABLE: { Ref: "MatchesTable" }, PLAYS_TABLE: { Ref: "PlaysTable" },
+            LIVE_ENABLED: { Ref: "LiveEnabled" }, QUARTER_CLOSE_LEAD_MS: { Ref: "QuarterCloseLeadMs" },
+          } },
+          Policies: [{ Statement: [
+            matchesRight("GetItem", "UpdateItem"), tableRight("PlaysTable", "Query", "PutItem", "DeleteItem"), CONTACT_RIGHT,
+          ] }],
         },
       },
       MatchesTable: table("RallyMatches", ["season", "N"], ["sk", "S"], { isKept: true }),
@@ -62,8 +67,11 @@ describe("live template", () => {
           EventInvokeConfig: NO_RETRY,
           Environment: { Variables: {
             MATCHES_TABLE: { Ref: "MatchesTable" }, CONTACT_PARAMETER: "/rally/source-contact", SEASON: "2027", LIVE_ENABLED: { Ref: "LiveEnabled" },
+            LISTEN_FUNCTION: { Ref: "ListenFunction" },
           } },
-          Policies: [{ Statement: [matchesRight("GetItem", "Query", "PutItem", "UpdateItem"), CONTACT_RIGHT] }],
+          Policies: [{ Statement: [
+            matchesRight("GetItem", "Query", "PutItem", "UpdateItem"), CONTACT_RIGHT, allow("ListenFunction", "lambda:InvokeFunction"),
+          ] }],
           Events: {
             EveryMinute: {
               Type: "ScheduleV2", // no role of ours: the one that SAM creates can only start this function
@@ -99,11 +107,14 @@ describe("live template", () => {
     });
   });
 
-  test("no function can start a Lambda", () => {
-    const rights = Object.values(template.Resources).flatMap(({ Properties: { Policies = [] } }) => Policies)
-      .flatMap(({ Statement }) => Statement).flatMap(({ Action }) => Action);
-    expect(rights.length).toBe(8);
-    for (const right of rights) expect(right).toMatch(/^(dynamodb|ssm):[A-Za-z]+$/);
+  test("only the guard can start a Lambda, and only the listener", () => {
+    const rights = Object.entries(template.Resources).flatMap(([name, { Properties: { Policies = [] } }]) =>
+      Policies.flatMap(({ Statement }) => Statement).flatMap(({ Action, Resource }) => Action.map((action) => ({ name, action, Resource }))));
+    expect(rights.length).toBe(14);
+    for (const { action } of rights) expect(action).toMatch(/^(dynamodb|ssm|lambda):[A-Za-z]+$/);
+    expect(rights.filter(({ action }) => action.startsWith("lambda:"))).toEqual([
+      { name: "GuardFunction", action: "lambda:InvokeFunction", Resource: { "Fn::GetAtt": "ListenFunction.Arn" } },
+    ]);
   });
 
   test("has the suffix and the origins of the basketball backend, and a switch that is off by default", () => {
@@ -112,8 +123,9 @@ describe("live template", () => {
       AllowedOrigins: { ...basketball.Parameters.AllowedOrigins, Description: "Origins whose pages may read the calendar." },
       LiveEnabled: {
         Type: "String", Default: "false", AllowedValues: ["true", "false"],
-        Description: "Whether the calendar is read. When off, the guard never calls the source.",
+        Description: "Whether the calendar is read and the matches are listened to. When off, only a probe calls the source.",
       },
+      QuarterCloseLeadMs: { Type: "Number", Default: 0, MinValue: 0, Description: expect.any(String) },
     });
   });
 

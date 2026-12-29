@@ -1,7 +1,10 @@
-// Rally — Lambda that keeps the calendar of the football season. Started every minute, it has no public address.
+// Rally — Lambda that keeps the calendar of the football season and starts rally-live-listen when a match is played.
+// Started every minute, it has no public address.
 // This file only connects guard.mjs to AWS.
+import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { DynamoDBClient, GetItemCommand, PutItemCommand, QueryCommand, UpdateItemCommand } from "@aws-sdk/client-dynamodb";
+import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import { createGuard } from "./guard.mjs";
 
@@ -10,6 +13,7 @@ const AWS_LIMIT_MS = 5_000;
 
 const env = process.env;
 const ddb = new DynamoDBClient({});
+const lambda = new LambdaClient({});
 const ssm = new SSMClient({});
 const COMMANDS = { GetItem: GetItemCommand, PutItem: PutItemCommand, Query: QueryCommand, UpdateItem: UpdateItemCommand };
 const limit = () => ({ abortSignal: AbortSignal.timeout(AWS_LIMIT_MS) });
@@ -23,6 +27,11 @@ const guard = createGuard({
   fetch,
   now: Date.now,
   wait,
+  newId: randomUUID,
+  // "Event": the answer comes as soon as the call is queued.
+  startListener: (launch) => lambda.send(new InvokeCommand({
+    FunctionName: env.LISTEN_FUNCTION, InvocationType: "Event", Payload: JSON.stringify(launch),
+  }), limit()),
   calendarUrl: `https://api.squiggle.com.au/?q=games;year=${env.SEASON};complete=!100`,
   calendarLimitMs: 15_000,
 });
