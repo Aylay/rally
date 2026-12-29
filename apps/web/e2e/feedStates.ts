@@ -1,7 +1,7 @@
 // The match that follows the simulated feed, shared by its checks and by the screenshots.
-import { loopStartOf, sequenceStartOf, type FeedSend, type PredictionId } from "@rally/engine";
+import { feedIdOf, feedOf, loopStartOf, sequenceStartOf, type FeedSend, type PredictionId } from "@rally/engine";
 import { expect, type Page } from "@playwright/test";
-import { TIMING, joinAsLee, openSynced, panelTitle, panelTop, pick, pickStatus, recapLines, type Choices } from "./app";
+import { TIMING, joinAsLee, openSynced, panelTitle, panelTop, pick, pickStatus, plays, recapLines, score, type Choices } from "./app";
 import { BRONZE, H1 } from "./boardStates";
 import { PICK_IDS, type Pick } from "./halfTimeStates";
 
@@ -11,6 +11,11 @@ const at = (sequence: number, loop = 1) => ({ loop, sequence });
 export const startOf = (sequence: number) => sequenceStartOf(TIMING, sequence);
 /** The time since the start of the first loop. */
 export const timeIn = (loop: number, ms = 0) => loopStartOf({ ...TIMING, baseStartedAt: 0 }, loop) + ms;
+
+/** The planned time of a message in its loop, by id. */
+export const plannedAt = (id: string, loop: number) => feedOf(loop, TIMING).find(({ message }) => feedIdOf(message) === id)!.message.at;
+/** The match of an odd loop is corrected, then its half is official. */
+export const CORRECTED_AT = startOf(31) + 5_250, OFFICIAL_AT = startOf(31) + 9_000;
 
 export const isEvent = ({ message }: FeedSend, sequence: number) => message.kind === "event" && message.event.sequence === sequence;
 /** The server never gets this event. */
@@ -38,6 +43,27 @@ export const openTopScorerFeed = (page: Page, label: Pick, options: Parameters<t
 export const LOCKED = "Your pick: Mills. Waiting for the result.";
 export const WAITING_TITLE = "Full time. Waiting for the official result.";
 
+export const HIT = "You got it: +10 pts.";
+export const CORRECTION = "Correction: two baskets go to Ingles, not Mills.";
+export const GAIN = `${CORRECTION} You gain 10 pts.`, LOSE = `${CORRECTION} You lose 10 pts.`;
+
+/** A state of the half-time: the choice, the time, then the title and the message. */
+const halfState = (label: Pick, ms: number, title: string, message: string) => async (page: Page) => {
+  const app = await openTopScorerFeed(page, label);
+  await app.runToTime(ms);
+  await expect(panelTitle(page)).toHaveText(title);
+  await expect(pickStatus(page)).toHaveText(message);
+  return app;
+};
+
+/** The basket 44 of the loop 2, given with 2 points instead of 3, has just been corrected. */
+async function openScoreCorrected(page: Page) {
+  const app = await openFeed(page, 43, 2);
+  await app.runToTime(plannedAt("event#044#2", 2) + 500, 2);
+  await expect(score(page)).toContainText("Score corrected");
+  return app;
+}
+
 export const FEED_STATES: Record<string, (page: Page) => Promise<unknown>> = {
   // The end of the second quarter has not come.
   "feed-half-waiting": async (page) => {
@@ -47,11 +73,23 @@ export const FEED_STATES: Record<string, (page: Page) => Promise<unknown>> = {
     await expect(pickStatus(page)).toHaveText(LOCKED);
     return app;
   },
-  "feed-half-corrected": async (page) => {
+  "feed-half-provisional": halfState("Mills", startOf(31) + 2_000, "Top scorer: Mills Provisional", `${HIT} Equal 1st so far.`),
+  "feed-half-corrected": halfState("Ingles", CORRECTED_AT + 500, "Top scorer: Ingles Provisional", GAIN),
+  "feed-half-lost": halfState("Mills", CORRECTED_AT + 500, "Top scorer: Ingles Provisional", LOSE),
+  "feed-half-official": halfState("Ingles", OFFICIAL_AT + 500, "Top scorer: Ingles Official", GAIN),
+  "feed-score-corrected": openScoreCorrected,
+  // Both kinds of error leave a trace: another player here, other points in the state before.
+  "feed-plays-corrected": async (page) => {
     const app = await openTopScorerFeed(page, "Ingles");
-    await app.runToTime(startOf(31) + 5_250 + 500);
-    await expect(panelTitle(page)).toHaveText("Top scorer: Ingles");
-    await expect(pickStatus(page)).toHaveText("You got it: +10 pts. Equal 1st so far.");
+    await app.runToTime(startOf(33) + 1_000);
+    await expect(plays(page).getByText("Corrected, was Mills")).toHaveCount(2);
+    await plays(page).getByRole("heading").evaluate((title) => title.scrollIntoView()); // on a phone, they are below
+    return app;
+  },
+  "feed-recap-provisional": async (page) => {
+    const app = await openFeedPicked(page, { sequence: 58, id: BRONZE, label: "France", choice: "team_fra" });
+    await app.runToTime(startOf(74) + 2_000);
+    await expect(panelTitle(page)).toHaveText(/^Full time\. (Equal )?\w+ so far\.$/);
     return app;
   },
   // The end of the match has not come. In the loop 4, it is completed 0.5 seconds after the start of the break.

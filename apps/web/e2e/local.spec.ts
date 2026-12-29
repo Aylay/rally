@@ -55,7 +55,7 @@ test("plays a whole loop, then the next one", async ({ page }) => {
     await expect(pickStatus(page)).toHaveText("You got it: +10 pts. 1st so far.");
     await expectPoints(page, 20);
     await replay.runInHalfTime(4_700);
-    await expect(pickStatus(page)).toHaveText("You picked Mills. Equal 1st so far.");
+    await expect(pickStatus(page)).toHaveText("Correction: two baskets go to Ingles, not Mills. You lose 10 pts.");
     await expect(panel(page).getByRole("listitem").filter({ hasText: "Mills" }).locator("[data-mark=cross]")).toBeVisible();
     await expectPoints(page, 10);
   });

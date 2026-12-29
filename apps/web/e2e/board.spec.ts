@@ -249,8 +249,9 @@ test.describe("10 points for each correct mark, at every change", () => {
       await pick(page, name);
     }
     await replay.playTo(73);
-    await expectMarks(page, { You: FINAL.Lee, Rebel: FINAL.Rebel, Chalk: FINAL.Chalk });
+    await expectMarks(page, { You: `${FINAL.Lee}~`, Rebel: `${FINAL.Rebel}~`, Chalk: `${FINAL.Chalk}~` });
     await replay.playToBreak();
+    await replay.runInBreak(6_000); // the last result is official
     await expectMarks(page, { You: FINAL.Lee, Rebel: FINAL.Rebel, Chalk: FINAL.Chalk });
     await replay.playToNextLoop();
     await expectMarks(page, { You: TO_COME, Rebel: TO_COME });

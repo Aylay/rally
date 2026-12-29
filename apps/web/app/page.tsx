@@ -14,8 +14,8 @@ import useMatchClock from "./useMatchClock";
 import useIsSlow from "./useIsSlow";
 import useRallyRoom from "./useRallyRoom";
 
-import { boardOf, chipOf, isMine, marksOf, myRankSince } from "./board";
-import { phaseOf, winnersOf } from "./match";
+import { boardNoteOf, boardOf, chipOf, isMine, marksOf, myRankSince } from "./board";
+import { isProvisional, phaseOf, winnersOf } from "./match";
 import { outcomeOf } from "./outcome";
 import { choiceOf, isRosterLive } from "./pickText";
 import { SLOW_MS } from "./scores";
@@ -30,7 +30,7 @@ export default function Home() {
   const isLoading = clock === "loading"; // neither the loop nor the sequence means anything yet
 
   // What has happened comes from the messages, when it counts comes from the clock.
-  const { feed, messages, match, isOn: isFeedOn } = useFeed(position);
+  const { feed, messages, match, isOn: isFeedOn, isScoreCorrected } = useFeed(position);
 
   const hasHalfTime = (timing.halfTimeMs ?? 0) > 0;
   const secondsUntil = (sequence: number) => Math.max(0, Math.ceil((sequenceStartOf(timing, sequence) - atMs) / 1000));
@@ -79,23 +79,25 @@ export default function Home() {
     rank: scores.isStale ? null : myRankSince(active, standings, board, isWaiting),
   } : null;
 
-  const isCorrect = presented !== undefined
+  // The sponsor waits for the official result: its thanks are never taken back.
+  const isCorrect = presented !== undefined && !isProvisional(match, presented)
     && outcomeOf(choices[presented.id] ?? null, winnersOf(match, presented), arePicksUnknown) === "correct";
   const activation = activationOf(CAMPAIGN, { seq, loopStartedAt, isCorrect, hasHalfTime });
 
   return (
     <>
-      <Header me={isLoading ? null : { name: me, rank, points }} notice={notice} />
+      <Header me={isLoading ? null : { name: me, rank, points }} isFeedOn={!isLoading && isFeedOn} notice={notice} />
       <main data-loop={isLoading ? undefined : cycle} data-clock={clock}>
         {isLoading ? <><LoadingScore /><LoadingLine /></> : <>
           {/* The key: another loop, or the shared clock taking over, is a new score and a new line, not a basket. */}
           <Score key={`score:${clock}:${cycle}`} score={score} period={period} gameClock={gameClock} isBreak={paused}
-                 halfTimeLeft={Math.ceil(halfTimeLeftOf({ ...timing, baseStartedAt: 0 }, atMs) / 1000)} lastPlay={match.plays[0]} scoring={match.latest?.teamId} />
+                 halfTimeLeft={Math.ceil(halfTimeLeftOf({ ...timing, baseStartedAt: 0 }, atMs) / 1000)} lastPlay={match.plays[0]} scoring={match.latest?.teamId}
+                 isCorrected={isScoreCorrected} />
           <Line key={`line:${clock}:${cycle}`} match={match} seq={seq} isBreak={paused} choices={choices} arePicksUnknown={arePicksUnknown}
                 playing={isRosterLive(view) && roster.length > 0 ? roster.length : null} />
         </>}
         <div className="below">
-          <Prediction isLoading={isLoading} match={match} seq={seq} active={active} phase={phase} choices={choices} arePicksUnknown={arePicksUnknown}
+          <Prediction isLoading={isLoading} isFeedOn={isFeedOn} match={match} seq={seq} active={active} phase={phase} choices={choices} arePicksUnknown={arePicksUnknown}
                       entry={(active && room.picks.get(active.id)) ?? {}} mode={room.mode}
                       secondsToLock={secondsToLock} lockFraction={lockFraction}
                       breakLeft={paused ? { seconds: secondsLeft, share: breakShare } : null} finalRank={finalRank}
@@ -104,11 +106,12 @@ export default function Home() {
                       room={{ view, hasOthers: roster.some((name) => name !== me) }} onPick={room.click} onShown={room.showPanel} />
           <Leaderboard isLoading={isLoading} rows={standings} me={me} titleRef={boardTitleRef} marksOf={(row) => marksOf(row, board)}
                        pickOf={(row) => (active && !paused ? chipOf(row, active, board) : null)}
+                       note={boardNoteOf(standings, board, halfTime !== null && active !== null && match.replaced.get(active.id) != null)}
                        isUpdating={isRejoinSlow || (room.isOpen && scores.isUpdating)} isStale={room.isOpen && scores.isStale}
                        isAlone={room.isAlone && standings.every((row) => row.isBot || isMine(row, me))}>
             <JoinForm view={view} name={room.name} setName={room.setName} refusal={room.refusal} join={room.join} exitRef={boardTitleRef} />
           </Leaderboard>
-          <Plays isLoading={isLoading} plays={match.plays} latest={match.latest?.sequence} />
+          <Plays isLoading={isLoading} isFeedOn={isFeedOn} plays={match.plays} latest={match.latest?.sequence} />
         </div>
       </main>
       <Footer page="game" />

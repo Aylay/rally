@@ -2,7 +2,7 @@
 // useFeed — the match on screen, from the messages that the page knows (feed.ts) and the clock.
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createFeed, firstFeedOf } from "./feed";
-import { matchOf } from "./match";
+import { changesScore, matchOf } from "./match";
 import { roundOf } from "./store";
 import type { Position } from "./useMatchClock";
 
@@ -34,8 +34,8 @@ export default function useFeed({ clock, cycle, seq, paused, timing, elapsedMs, 
   }, [feed, clock, isFeedOn]);
 
   // The first render of a loop already has the right messages: the store only knows of it afterwards.
-  const { isOn, messages } = state.round === round ? state
+  const { isOn, messages, recent } = state.round === round ? state
     : firstFeedOf({ round, cycle, timing, elapsedMs, readAt, isFeedOn }, state.isOff);
-  const match = useMemo(() => matchOf(messages, seq, timing), [messages, seq, timing]);
-  return { feed, messages, match, isOn };
+  const match = useMemo(() => matchOf(messages, seq, timing, isOn), [messages, seq, timing, isOn]);
+  return { feed, messages, match, isOn, isScoreCorrected: changesScore(recent, messages, seq) };
 }

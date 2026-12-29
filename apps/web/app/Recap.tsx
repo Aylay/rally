@@ -1,5 +1,5 @@
-import { PREDICTIONS, type PredictionId } from "@rally/engine";
-import { winnersOf, type Match } from "./match";
+import { PREDICTIONS, type FeedResult, type PredictionId } from "@rally/engine";
+import { isProvisional, winnersOf, type Match } from "./match";
 import { answerOf, outcomeOf, shortOf } from "./outcome";
 import OutcomeMark from "./OutcomeMark";
 import { SponsorLine } from "./Sponsor";
@@ -8,10 +8,11 @@ import styles from "./Recap.module.css";
 
 export type FinalRank = { rank: number; isShared: boolean };
 
-/** The first sentence of the break. `rank`: null until the last result counts. `isWaiting`: this result is missing. */
-export function recapTitleOf(rank: FinalRank | null, hasPicked: boolean, isWaiting: boolean): string {
-  if (isWaiting) return text("recap.waiting");
-  if (!rank || !hasPicked) return text("recap.noPick");
+/** The first sentence of the break. `rank`: null until the last result counts. `result`: the last one, null while it is missing. */
+export function recapTitleOf(rank: FinalRank | null, hasPicked: boolean, result: FeedResult | null): string {
+  if (!result) return text("recap.waiting");
+  if (!rank || !hasPicked) return text(result.isOfficial ? "recap.noPick" : "recap.waiting");
+  if (!result.isOfficial) return text(rank.isShared ? "recap.soFarEqual" : "recap.soFar", { ordinal: ordinalOf(rank.rank) });
   return text(rank.isShared ? "recap.finishedEqual" : "recap.finished", { ordinal: ordinalOf(rank.rank) });
 }
 
@@ -33,7 +34,8 @@ export default function Recap({ match, choices, arePicksUnknown, presentedId }: 
         const outcome = outcomeOf(choices[prediction.id] ?? null, winners, arePicksUnknown);
         return (
           <li key={prediction.id} className={styles.line}>
-            <OutcomeMark outcome={outcome} label={outcome === "unknown" ? undefined : text(LABELS[outcome])} />
+            <OutcomeMark outcome={outcome} isProvisional={isProvisional(match, prediction)}
+                         label={outcome === "unknown" ? undefined : text(LABELS[outcome])} />
             <span>{winners ? text("recap.line", { short: shortOf(prediction), answer: answerOf(winners) }) : shortOf(prediction)}</span>
             {outcome === "correct" && <b className={styles.points}>{text("recap.points")}</b>}
             {prediction.id === presentedId && <SponsorLine />}

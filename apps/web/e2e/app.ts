@@ -29,6 +29,8 @@ type Options = {
   isFeedOn?: unknown;
   /** When the server gets each message of the feed: see `Room.feedDelay`. */
   feedDelay?: Room["feedDelay"];
+  /** When the page opens, in ms since the start of the loop. By default, half an event after the start of the sequence. */
+  openedAt?: number;
   /** What Math.random gives, always. 0 by default. */
   random?: number;
 };
@@ -121,13 +123,17 @@ const timingOf = ({ halfTimeMs = TIMING.halfTimeMs }: Options): ClockTiming =>
 const elapsed = (timing: ClockTiming, { loop, sequence }: Position) =>
   (loop - 1) * loopMsOf(timing) + sequenceStartOf(timing, sequence) + TICK_MS / 2;
 
+/** The time since the start of the first loop when the page opens. */
+const openingOf = (timing: ClockTiming, start: Position, { openedAt }: Options) =>
+  (openedAt === undefined ? elapsed(timing, start) : (start.loop - 1) * loopMsOf(timing) + openedAt);
+
 function positionAt(timing: ClockTiming, ms: number): Position {
   const { cycleIndex, seq } = deriveClock({ ...timing, baseStartedAt: 0 }, ms);
   return { loop: cycleIndex, sequence: seq };
 }
 
-/** The match is at `start` when the anchor is received, whatever the time spent before. */
-async function simulateAnchor(page: Page, start: Position, timing: ClockTiming, replies: AnchorReply[], isFeedOn: unknown) {
+/** The first loop has started `startMs` before the moment when the anchor is received, whatever the time spent before. */
+async function simulateAnchor(page: Page, startMs: number, timing: ClockTiming, replies: AnchorReply[], isFeedOn: unknown) {
   const headers = { "access-control-allow-origin": "*" };
   let requests = 0;
   await page.route("https://anchor.test/state", (route) => {
@@ -138,7 +144,7 @@ async function simulateAnchor(page: Page, start: Position, timing: ClockTiming, 
     if (reply === "unreadable") return route.fulfill({ headers, body: "{" });
     const json: Record<string, unknown> = {
       matchId: "fra_aus_2019",
-      baseStartedAt: SERVER_NOW - elapsed(timing, start),
+      baseStartedAt: SERVER_NOW - startMs,
       ...timing, // an undefined half-time is not sent
       status: "playing",
       isFeedOn, // an undefined switch neither
@@ -551,11 +557,11 @@ export async function openPage(page: Page, start: Position, options: Options = {
   watchConsole(page);
   await blockOutsideHosts(page);
   await stopClock(page, SERVER_NOW + (options.clockError ?? 0));
-  await simulateAnchor(page, start, timingOf(options), options.anchor ?? ["ok"], options.isFeedOn);
+  await simulateAnchor(page, openingOf(timingOf(options), start, options), timingOf(options), options.anchor ?? ["ok"], options.isFeedOn);
   const room = new Room(page);
   room.door = options.door ?? "open";
-  room.position = start;
-  room.time = elapsed(timingOf(options), start);
+  room.position = options.openedAt === undefined ? start : positionAt(timingOf(options), openingOf(timingOf(options), start, options));
+  room.time = openingOf(timingOf(options), start, options);
   if (options.isFeedOn === true) room.feedTiming = timingOf(options);
   if (options.feedDelay) room.feedDelay = options.feedDelay;
   await room.start();
@@ -591,7 +597,7 @@ export async function openSynced(page: Page, start: Position, options: Options =
   await expectCanJoin(page);
 
   const timing = timingOf(options);
-  let now = elapsed(timing, start);
+  let now = openingOf(timing, start, options);
   const goTo = (target: number) => {
     now = target;
     room.position = positionAt(timing, target);
@@ -870,8 +876,8 @@ export async function expectPicks(page: Page, picks: Record<string, string>) {
 
 // ---------- Marks of the leaderboard ----------
 
-/** What a mark says. "?": nothing to say yet, and nothing for a screen reader. */
-type MarkShown = "correct" | "missed" | "none" | "toCome" | "?";
+/** What a mark says. "?": nothing to say yet, and nothing for a screen reader. "~": provisional, so dashed. */
+type MarkShown = "correct" | "missed" | "none" | "toCome" | "?" | "correct~" | "missed~";
 const MARK_TEXTS = { correct: "correct", missed: "missed", none: "no pick", toCome: "to come" };
 const SHORTS = ["Q1 leader", "Top scorer", "Bronze medal"];
 
@@ -879,12 +885,13 @@ const SHORTS = ["Q1 leader", "Top scorer", "Bronze medal"];
 export async function expectMarks(page: Page, rows: Record<string, `${MarkShown} ${MarkShown} ${MarkShown}`>) {
   const expected = Object.fromEntries(Object.entries(rows).map(([name, marks]) => [name, marks.split(" ").map((mark, i) => {
     if (mark === "?") return "unknown, hidden";
-    return `${mark === "toCome" ? "unknown" : mark}, img "${SHORTS[i]}: ${MARK_TEXTS[mark as keyof typeof MARK_TEXTS]}"`;
+    const kind = mark.replace("~", ""), [dashed, said] = mark === kind ? ["", ""] : [" dashed", ", provisional"];
+    return `${kind === "toCome" ? "unknown" : kind}${dashed}, img "${SHORTS[i]}: ${MARK_TEXTS[kind as keyof typeof MARK_TEXTS]}${said}"`;
   })]));
   await expect.poll(async () => {
     const shownRows = await standingRows(page).evaluateAll((items) => items.map((item) => [
       item.children[1].firstElementChild!.textContent,
-      [...item.querySelectorAll("svg")].map((svg) => `${svg.dataset.mark}, ${svg.getAttribute("aria-hidden") === "true" && !svg.hasAttribute("aria-label")
+      [...item.querySelectorAll("svg")].map((svg) => `${svg.dataset.mark}${svg.hasAttribute("data-provisional") ? " dashed" : ""}, ${svg.getAttribute("aria-hidden") === "true" && !svg.hasAttribute("aria-label")
         ? "hidden" : `${svg.getAttribute("role")} "${svg.getAttribute("aria-label")}"`}`),
     ] as [string, string[]]));
     return Object.fromEntries(shownRows.filter(([name]) => name in rows));
