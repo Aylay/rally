@@ -18,10 +18,13 @@ export interface Play { n: number; side: Side; kind: PlayKind; from: MatchTime; 
 // `clock` is 0 when the current quarter was never followed, and in extra time.
 // `lengths`: last known second of each quarter left, `null` when it was not followed.
 // `gapFrom`: last known moment before messages were lost, until the next total.
+// `isTimeLost`: messages were lost and nothing has told the current quarter since. A total closes
+// the gap but may not say it. `hasExtraTime`: false once the source says the match is not a final.
 export interface FootballState {
   phase: FootballPhase; quarter: number; clock: number; lengths: (number | null)[];
   totals: FootballTotals; plays: Play[]; nextN: number;
   gapFrom: MatchTime | null; correctedAt: number | null; isConfirmed: boolean;
+  isTimeLost: boolean; hasExtraTime: boolean;
 }
 
 export type FootballLabel =
@@ -76,6 +79,7 @@ export function createFootballMatch(): FootballState {
     phase: "before", quarter: 0, clock: 0, lengths: [null, null, null, null],
     totals: { home: { goal: 0, behind: 0 }, away: { goal: 0, behind: 0 } },
     plays: [], nextN: 1, gapFrom: MATCH_START, correctedAt: null, isConfirmed: false,
+    isTimeLost: true, hasExtraTime: true,
   };
 }
 
@@ -140,7 +144,8 @@ function lastKnownTime({ phase, quarter, clock }: FootballState): MatchTime {
 
 /** A connection was just lost: points may be scored unseen from the last known moment. */
 export function openGap(state: FootballState): FootballState {
-  return state.gapFrom ? state : { ...state, gapFrom: lastKnownTime(state) };
+  if (state.gapFrom && state.isTimeLost) return state;
+  return { ...state, gapFrom: state.gapFrom ?? lastKnownTime(state), isTimeLost: true };
 }
 
 const withLength = (lengths: (number | null)[], quarter: number, length: number | null) =>
@@ -161,7 +166,7 @@ function followLabel(state: FootballState, label: FootballLabel | null, canGoBac
 
   if (label.kind === "unknown") {
     if (phase === "before" || phase === "extra" || (phase === "full" && state.isConfirmed)) return state;
-    if (quarter >= LAST_QUARTER) return moveTo(state, "extra", EXTRA_TIME, 0);
+    if (quarter >= LAST_QUARTER && state.hasExtraTime) return moveTo(state, "extra", EXTRA_TIME, 0);
     return phase === "playing" ? moveTo(state, "break", quarter, clock) : state;
   }
 
@@ -208,12 +213,11 @@ function reopenLastQuarter(state: FootballState, label: FootballLabel | null): {
 // --- The total ---
 
 /** Moment of a message, once its label is followed. Without a clock, the latest it can be. */
-function momentOf(message: FootballMessage, { phase, quarter }: FootballState, isGapOpen: boolean): MatchTime {
-  const { label } = message;
+function momentOf({ label }: FootballMessage, { phase, quarter, isTimeLost, hasExtraTime }: FootballState): MatchTime {
   if (label?.kind === "clock") return { quarter: label.quarter, clock: label.clock };
-  // Extra time may have been missed altogether, unless the match cannot have any.
-  if (phase === "before" || (phase === "full" && isGapOpen)) {
-    return { quarter: message.isNotFinal ? Math.max(quarter, LAST_QUARTER) : EXTRA_TIME, clock: null };
+  // The current quarter may be over without a word: only the end of the match is certain.
+  if (!label || phase === "before" || isTimeLost) {
+    return { quarter: Math.max(quarter, hasExtraTime ? EXTRA_TIME : LAST_QUARTER), clock: null };
   }
   return { quarter, clock: null };
 }
@@ -225,17 +229,21 @@ export function applyMessage(state: FootballState, message: FootballMessage, rec
   if (totals === "refused") return { state: openGap(state), changes: [], notes: ["inconsistent-total"] };
 
   const notes: FootballNote[] = label?.kind === "unknown" ? ["unknown-label"] : [];
-  const { state: before, repaired } = reopenLastQuarter(state, label);
+  const { state: before, repaired } = reopenLastQuarter(
+    message.isNotFinal && state.hasExtraTime ? { ...state, hasExtraTime: false } : state,
+    label,
+  );
   // By number: one entry per play, even when it is repaired then corrected by the same message.
   const changes = new Map(repaired.map((play): [number, PlayChange] => [play.n, { change: "corrected", play }]));
 
   const isLowered = totals !== null && SIDES.some((side) => pointsOf(totals[side]) < pointsOf(before.totals[side]));
   let next = followLabel(before, label, isLowered);
+  if (next.isTimeLost && (label?.kind === "clock" || label?.kind === "break")) next = { ...next, isTimeLost: false };
   if (message.isComplete) next = { ...followLabel(next, { kind: "full" }, false), isConfirmed: true };
   if (!totals) return { state: next, changes: [...changes.values()], notes };
 
   const { gapFrom } = before;
-  const moment = momentOf(message, next, gapFrom !== null);
+  const moment = momentOf(message, next);
   const plays = [...before.plays];
   const added: { side: Side; kind: PlayKind }[] = [];
   let lostCount = 0;

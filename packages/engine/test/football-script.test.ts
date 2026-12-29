@@ -7,6 +7,7 @@ import {
 const CUT_MATCHES = 4000;
 const CORRECTED_MATCHES = 3000;
 const CUT_AND_CORRECTED_MATCHES = 3000;
+const POORLY_LABELLED_MATCHES = 2000;
 
 const totalOf = (m: ScriptMessage) => (m.event === "timestr" ? null : m.event === "game" ? m.data : m.data.score);
 
@@ -22,7 +23,7 @@ function addsUp({ plays, totals }: FootballState): boolean {
 }
 
 /** Plays the messages, checking the plays after each one. */
-function follow(messages: (ScriptMessage | null)[]): FootballState {
+function follow(messages: ({ at: number; event: string; data: unknown } | null)[]): FootballState {
   let state = createFootballMatch();
   for (const m of messages) {
     state = m ? applyMessage(state, readSourceMessage(m.event, m.data)!, m.at).state : openGap(state);
@@ -75,6 +76,28 @@ function drawCut(seed: string, messages: ScriptMessage[], longest: number) {
   const rng = makeRng(`${seed}:cut`);
   const first = Math.floor(rng() * messages.length);
   return { first, count: Math.min(1 + Math.floor(rng() * longest), messages.length - first) };
+}
+
+/** One or two cuts at random places. The later one is made first, so that both see whole messages. */
+function cutOnceOrTwice(seed: string, messages: ScriptMessage[]): (ScriptMessage | null)[] {
+  const later = drawCut(`${seed}:later`, messages, 150);
+  const cut = cutScript(messages, later.first, later.count);
+  if (later.first === 0 || makeRng(`${seed}:cuts`)() < 0.5) return cut;
+  const start = messages.slice(0, later.first);
+  const earlier = drawCut(`${seed}:earlier`, start, 150);
+  return [...cutScript(start, earlier.first, earlier.count), ...cut.slice(later.first)];
+}
+
+/** Every break has an unknown label, and 3% of all the labels are erased or unknown. */
+function spoilLabels(seed: string, messages: (ScriptMessage | null)[]) {
+  const rng = makeRng(`${seed}:labels`);
+  return messages.map((m) => {
+    if (!m) return m;
+    const isBreak = ["Quarter Time", "Half Time", "3/4 Time"].includes(m.data.timestr ?? "");
+    const draw = rng();
+    const timestr = draw < 0.015 ? "" : draw < 0.03 || isBreak ? "Delay" : m.data.timestr;
+    return { ...m, data: { ...m.data, timestr } };
+  });
 }
 
 describe("script", () => {
@@ -203,5 +226,20 @@ describe("made-up matches", () => {
     }
     expect(exceptions).toBeGreaterThan(0);
     expect(exceptions).toBeLessThan(CUT_AND_CORRECTED_MATCHES / 4);
+  }, 60_000);
+
+  test(`${POORLY_LABELLED_MATCHES} matches with cuts and poor labels: every true point is inside its own interval`, () => {
+    let cutTwice = 0;
+    for (let i = 0; i < POORLY_LABELLED_MATCHES; i++) {
+      const seed = `labels:${i}`;
+      const { messages, plays } = scriptMatch(seed);
+      const received = spoilLabels(seed, cutOnceOrTwice(seed, messages));
+      if (received.filter((m) => m === null).length === 2) cutTwice++;
+      const state = follow(received);
+      expectRightEnd(state, plays);
+      expect(misplaced(state.plays, plays), seed).toEqual([]);
+    }
+    expect(cutTwice).toBeGreaterThan(POORLY_LABELLED_MATCHES / 3);
+    expect(cutTwice).toBeLessThan(POORLY_LABELLED_MATCHES * 2 / 3);
   }, 60_000);
 });

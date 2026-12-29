@@ -127,6 +127,7 @@ describe("clock", () => {
       phase: "before", quarter: 0, clock: 0, lengths: [null, null, null, null],
       totals: { home: { goal: 0, behind: 0 }, away: { goal: 0, behind: 0 } },
       plays: [], nextN: 1, gapFrom: at(1, 0), correctedAt: null, isConfirmed: false,
+      isTimeLost: true, hasExtraTime: true,
     });
   });
 
@@ -307,7 +308,7 @@ describe("total", () => {
 
   test("a point announced with a break", () => {
     expect(spansOf(run(START, time("Q1 28:00"), score("Quarter Time", [1, 0, 0, 0])))).toEqual([[at(1, 1680), at(1, null)]]);
-    expect(spansOf(run(START, time("Q1 28:00"), score(null, [1, 0, 0, 0])))).toEqual([[at(1, 1680), at(1, null)]]);
+    expect(spansOf(run(START, time("Q1 28:00"), score(null, [1, 0, 0, 0])))).toEqual([[at(1, 1680), at(5, null)]]);
   });
 
   test("a point announced by a message older than the clock", () => {
@@ -367,7 +368,7 @@ describe("gap", () => {
     const wrong: Raw = ["game", { ...totalsOf([2, 0, 0, 0]), hscore: 13, complete: 100, timestr: "Unknown" }];
     const refused = run(...BASE, wrong);
     expect(refused).toEqual({
-      state: { ...run(...BASE).state, gapFrom: at(1, 180) }, changes: [], notes: ["inconsistent-total"],
+      state: { ...run(...BASE).state, gapFrom: at(1, 180), isTimeLost: true }, changes: [], notes: ["inconsistent-total"],
     });
     expect(spansOf(run(...BASE, wrong, score("Q1 9:00", [2, 0, 0, 0])))[1]).toEqual([at(1, 180), at(1, 540)]);
   });
@@ -394,6 +395,85 @@ describe("extra time that may have been missed", () => {
     const [, data] = score("Full Time", [1, 0, 0, 0]);
     const update = run(START, time("Q4 29:00"), LOST, ["score", { ...(data as object), is_final: 0 }]);
     expect(spansOf(update)).toEqual([[at(4, 1740), at(5, null)]]);
+  });
+});
+
+describe("current quarter unknown", () => {
+  // The match goes on to the third quarter unseen: the true moments are there.
+  const CASES = [["0", { is_final: 0 }, 4], ["absent", {}, 5]] as const;
+
+  for (const [name, more, quarter] of CASES) {
+    const lost = [game(null, [0, 0, 0, 0], more), time("Q1 10:00"), LOST];
+
+    test.each(["", "Delay"])(`a game labelled %j after a gap may be of any quarter, is_final ${name}`, (label) => {
+      const [span] = spansOf(run(...lost, game(label, [1, 0, 0, 0], more)));
+      expect(span).toEqual([at(1, 600), at(quarter, null)]);
+      expect(compareTimes(span[0], at(3, 300))).toBeLessThan(0);
+      expect(compareTimes(span[1], at(3, 300))).toBeGreaterThan(0);
+    });
+
+    test.each(["", "Delay"])(`it stays unknown after a total labelled %j, until a clock, is_final ${name}`, (label) => {
+      const update = run(...lost, game(label, [1, 0, 0, 0], more), score(label, [2, 0, 0, 0]), score("Q3 12:00", [3, 0, 0, 0]));
+      expect(spansOf(update)).toEqual([
+        [at(1, 600), at(quarter, null)], [at(1, 600), at(quarter, null)], [at(3, 720), at(3, 720)],
+      ]);
+    });
+  }
+
+  test("a clock or a known break makes it known, not Full Time nor an unknown label", () => {
+    const lost = [START, time("Q1 10:00"), LOST];
+    expect(run(START).state.isTimeLost).toBe(true);
+    expect(run(...lost).state.isTimeLost).toBe(true);
+    for (const label of ["Q1 10:05", "Quarter Time", "Half Time", "3/4 Time"]) {
+      expect(run(...lost, time(label)).state.isTimeLost).toBe(false);
+    }
+    for (const label of ["", "Delay", "Full Time"]) expect(run(...lost, time(label)).state.isTimeLost).toBe(true);
+  });
+
+  test("a connection lost again makes it unknown again, even in a gap already open", () => {
+    const { state } = run(START, time("Q1 10:00"), LOST, time("Q2 1:00"), LOST);
+    expect([state.gapFrom, state.isTimeLost]).toEqual([at(1, 600), true]);
+  });
+
+  test("a clock of the last quarter after the gap, then Full Time: the point is in the last quarter", () => {
+    expect(spansOf(run(START, time("Q1 10:00"), LOST, time("Q4 28:00"), score("Full Time", [1, 0, 0, 0]))))
+      .toEqual([[at(1, 600), at(4, null)]]);
+  });
+
+  test("a refused total, then a score without a clock", () => {
+    const refused: Raw = ["score", { timestr: "Q2 1:00", score: null }];
+    for (const label of ["", "Delay"]) {
+      expect(spansOf(run(START, time("Q1 10:00"), refused, score(label, [1, 0, 0, 0])))).toEqual([[at(1, 600), at(5, null)]]);
+    }
+  });
+
+  test("without any label, even a followed match may have moved on", () => {
+    const ordinary = game(null, [0, 0, 0, 0], { is_final: 0 });
+    expect(spansOf(run(ordinary, time("Q1 10:00"), score("", [1, 0, 0, 0])))).toEqual([[at(1, 600), at(4, null)]]);
+  });
+});
+
+describe("match that is not a final", () => {
+  const ORDINARY = game(null, [0, 0, 0, 0], { is_final: 0 });
+
+  test("is known from its game, for good", () => {
+    expect(run(START).state.hasExtraTime).toBe(true);
+    expect(run(ORDINARY, game("Q1 1:00", [0, 0, 0, 0], { is_final: 6 })).state.hasExtraTime).toBe(false);
+    // The game itself is read with it.
+    expect(clockOf(run(START, time("Q4 5:00"), game("Delay", [0, 0, 0, 0], { is_final: 0 })))).toEqual(["break", 4, 300]);
+  });
+
+  test("an unknown label in the last quarter is only a break", () => {
+    const messages = [ORDINARY, time("Q4 5:00"), time("Delay"), score("Delay", [1, 0, 0, 0]), time("Q4 5:10"), score("Q4 6:00", [2, 0, 0, 0])];
+    const updates = messages.map((_, i) => run(...messages.slice(0, i + 1)));
+    expect(updates.map((update) => update.state.phase)).toEqual(["before", "playing", "break", "break", "playing", "playing"]);
+    expect(spansOf(updates.at(-1)!)).toEqual([[at(4, 300), at(4, null)], [at(4, 360), at(4, 360)]]);
+  });
+
+  test("an unknown label after Full Time changes nothing", () => {
+    const update = run(ORDINARY, time("Q4 30:00"), time("Full Time"), time("Delay"));
+    expect(clockOf(update)).toEqual(["full", 4, 1800]);
+    expect(update.notes).toEqual(["unknown-label"]);
   });
 });
 
