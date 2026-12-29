@@ -12,3 +12,4 @@ export * from "./sponsor";
 export * from "./scenario";
 export * from "./football";
 export * from "./football-script";
+export * from "./football-questions";
