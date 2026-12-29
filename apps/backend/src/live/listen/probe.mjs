@@ -1,26 +1,5 @@
 // The rules of the probe, without AWS. Each address is called once per probe, and never a second time.
-// The contact address only goes to the source: an error is known by its code or its name, because its
-// message may contain the header.
-
-// Visible ASCII characters, without a space, around a single "@". Anything else is refused before `fetch`.
-const CONTACT = /^[!-?A-~]+@[!-?A-~]+$/;
-
-const codeOf = (error) => error.cause?.code ?? error.name;
-
-/** Runs a task with a time limit. Whatever the outcome, the connection is closed at the end. */
-async function within(limitMs, task) {
-  const controller = new AbortController();
-  let timer;
-  const limit = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new DOMException("time limit", "TimeoutError")), limitMs);
-  });
-  try {
-    return await Promise.race([task(controller.signal), limit]);
-  } finally {
-    clearTimeout(timer);
-    controller.abort();
-  }
-}
+import { callSource, checkContact, codeOf, fetchGames, within } from "../source.mjs";
 
 /** Counts the messages of a Server-Sent Events stream, whose chunks may be cut anywhere. */
 function createCounter(onMessage) {
@@ -40,26 +19,9 @@ function createCounter(onMessage) {
 }
 
 export function createProbe({ readContact, fetch, now, calendarUrl, testUrl, calendarLimitMs, listenMs }) {
-  // A redirection is not followed: the contact address would go to another server.
-  const call = (url, contact, signal) => fetch(url, {
-    headers: { "User-Agent": `Rally live scores (rally.lucas-attali.me) - ${contact}` }, redirect: "manual", signal,
-  });
-
   async function readCalendar(contact) {
-    const result = { status: null, games: null };
-    try {
-      await within(calendarLimitMs, async (signal) => {
-        const response = await call(calendarUrl, contact, signal);
-        result.status = response.status;
-        if (!response.ok) return;
-        const { games } = await response.json();
-        if (!Array.isArray(games)) throw new TypeError("no list of games");
-        result.games = games.length;
-      });
-    } catch (error) {
-      result.error = codeOf(error);
-    }
-    return result;
+    const calendar = await fetchGames({ fetch, url: calendarUrl, contact, limitMs: calendarLimitMs });
+    return { ...calendar, games: calendar.games?.length ?? null };
   }
 
   async function listen(contact) {
@@ -67,7 +29,7 @@ export function createProbe({ readContact, fetch, now, calendarUrl, testUrl, cal
     const startedAt = now();
     try {
       await within(listenMs, async (signal) => {
-        const response = await call(testUrl, contact, signal);
+        const response = await callSource(fetch, testUrl, contact, signal);
         result.status = response.status;
         if (!response.ok || !response.body) return;
         const count = createCounter(() => { result.messages += 1; });
@@ -90,14 +52,8 @@ export function createProbe({ readContact, fetch, now, calendarUrl, testUrl, cal
   return async function probe(event) {
     if (event?.probe !== true) throw new Error("unknown-event");
 
-    let contact;
-    try {
-      contact = (await readContact())?.trim();
-    } catch (error) {
-      if (error.name !== "ParameterNotFound") throw error;
-    }
-    if (!contact) return refuse("contact-missing");
-    if (!CONTACT.test(contact)) return refuse("contact-invalid");
+    const { contact, reason } = await checkContact(readContact);
+    if (reason) return refuse(reason);
 
     // One after the other. The second call is made even if the first one is refused: the two
     // addresses may not block the same visitors.

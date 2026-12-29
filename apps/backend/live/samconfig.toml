@@ -22,6 +22,8 @@ capabilities = "CAPABILITY_IAM"
 image_repositories = []
 parameter_overrides = [
   "Suffix=-preview",
+  "AllowedOrigins=https://preview.rally.lucas-attali.me,https://staging.rally.lucas-attali.me,http://localhost:3210,http://localhost:3211",
+  "LiveEnabled=true",
 ]
 
 [preview.global.parameters]
