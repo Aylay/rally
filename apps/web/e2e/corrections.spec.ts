@@ -551,11 +551,22 @@ test("the results of the real match are official, those of the script once it sa
   expect(resultsAt(allOf(1), true)).toEqual([true, true, true]);
 });
 
-test("one of the two corrections alone: it is a tie, and nobody who was right loses anything", async ({ page }) => {
-  const { runToTime } = await openTopScorerFeed(page, "Mills", { feedDelay: (send) => (isEvent(send, 30) && send.message.kind === "event" && send.message.rev === 2 ? 500 : 0) });
-  await runToTime(CORRECTED_AT + 100);
-  await expect(panelTitle(page)).toHaveText("Top scorer: Ingles, Mills Provisional");
-  await expect(pickStatus(page)).toContainText(SAME);
-  await runToTime(CORRECTED_AT + 500);
-  await expect(pickStatus(page)).toHaveText(LOSE);
-});
+for (const [label, message] of [["Mills", LOSE], ["Ingles", GAIN]] as const) {
+  test(`one of the two corrections alone, ${label}: a tie, still provisional, and the message once both are there`, async ({ page }) => {
+    const textsOf = await watchTexts(page);
+    const isSecond = (send: FeedSend) => isEvent(send, 30) && send.message.kind === "event" && send.message.rev === 2;
+    const { runToTime } = await openTopScorerFeed(page, label, { feedDelay: (send) => (isSecond(send) ? 500 : 0) });
+    await expectFontsLoaded(page);
+    await runToTime(CORRECTED_AT + 100);
+    await expect(panelTitle(page)).toHaveText("Top scorer: Ingles, Mills Provisional");
+    await expect(pickStatus(page)).toHaveText(HIT);
+    await expect(boardNote(page)).toHaveText("Provisional points");
+    expect((await textsOf()).filter((text) => text.startsWith("Correction:"))).toEqual([]);
+    const height = await contentHeight(page);
+    await runToTime(CORRECTED_AT + 500);
+    await expect(panelTitle(page)).toHaveText("Top scorer: Ingles Provisional");
+    await expect(pickStatus(page)).toHaveText(message);
+    await expect(boardNote(page)).toHaveText("Points corrected");
+    expect(await contentHeight(page)).toBe(height);
+  });
+}

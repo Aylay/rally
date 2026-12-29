@@ -30,7 +30,7 @@ export type Match = {
   latest: GameEvent | null;
   /** By prediction, whatever the clock says: read them once it says "resolved", see `phaseOf`. null: not known yet. */
   results: ReadonlyMap<string, FeedResult | null>;
-  /** By prediction, the right answers before any correction, when they were others. */
+  /** By prediction, the right answers before any correction, once none of them is right any more. In between, a tie explains nothing. */
   replaced: ReadonlyMap<string, string[] | null>;
   /** By prediction, what the bots pick on. null: not known yet. */
   tallies: ReadonlyMap<string, Record<string, number> | null>;
@@ -97,7 +97,7 @@ export function matchOf(messages: FeedMessage[], seq: number, timing: ClockTimin
     results,
     replaced: new Map(PREDICTIONS.map((p) => {
       const before = resultOf(p, firsts)?.winners, now = results.get(p.id)?.winners;
-      return [p.id, before && now && before.join() !== now.join() ? before : null];
+      return [p.id, before && now && !before.some((id) => now.includes(id)) ? before : null];
     })),
     tallies: new Map(PREDICTIONS.map((p) => [p.id, tallyAtLock(p, messages, timing)])),
   };
