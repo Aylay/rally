@@ -37,8 +37,8 @@ jobs:
       - name: Install cfn-lint
         run: pip install cfn-lint==1.64.0
 
-      - name: Validate the backend template
-        run: cfn-lint apps/backend/template.yaml
+      - name: Validate the backend templates
+        run: cfn-lint apps/backend/template.yaml apps/backend/live/template.yaml
 
   e2e:
     name: e2e
