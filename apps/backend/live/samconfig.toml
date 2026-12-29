@@ -1,0 +1,28 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "rally-live"
+resolve_s3 = true
+s3_prefix = "rally-live"
+region = "eu-west-3"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
+image_repositories = []
+
+[default.global.parameters]
+region = "eu-west-3"
+
+[preview.deploy.parameters]
+stack_name = "rally-live-preview"
+resolve_s3 = true
+s3_prefix = "rally-live-preview"
+region = "eu-west-3"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
+image_repositories = []
+parameter_overrides = [
+  "Suffix=-preview",
+]
+
+[preview.global.parameters]
+region = "eu-west-3"

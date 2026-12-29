@@ -1,0 +1,48 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Rally live — asks the public source of the live scores whether it answers a server hosted on AWS.
+  This stack is separate from the basketball backend, and shares nothing with it.
+
+# One template, two stacks, like ../template.yaml. The preview stack takes its suffix from the
+# `preview` section of samconfig.toml.
+Parameters:
+  Suffix:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(-[a-z0-9]+)?$"
+    ConstraintDescription: empty, or a hyphen followed by lowercase letters and digits
+    Description: Added to every resource name, so that two stacks can share an account. Empty in production.
+
+Globals:
+  Function:
+    Runtime: nodejs24.x
+    Architectures: [arm64]     # ~20% cheaper, and the runtime ships the AWS SDK v3
+
+Resources:
+  # The probe. No URL and no event: only an IAM right allows to call it.
+  ListenFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "rally-live-listen${Suffix}"
+      CodeUri: ../dist/live/listen/  # built from src/live/listen/ by `pnpm backend:build`
+      Handler: index.handler
+      MemorySize: 256
+      Timeout: 90                    # a probe lasts at most 80 s: 5 + 15 + 60
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0      # the source blocks insistent robots
+        MaximumEventAgeInSeconds: 60
+      Environment:
+        Variables:
+          CONTACT_PARAMETER: /rally/source-contact   # created by hand: its value is never written here
+          SEASON: "2027"
+      Policies:
+        - Statement:                   # least privilege: this Lambda only reads one parameter
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/rally/source-contact"
+
+Outputs:
+  ListenFunctionName:
+    Value: !Ref ListenFunction
