@@ -41,7 +41,7 @@ function outcomeOf(p: ScorablePrediction, source: MatchSource) {
 }
 
 // Sorts and ranks the rows in place. The rows must belong to the caller.
-function rankRows(rows: Standing[]): Standing[] {
+export function rankRows<T extends Standing>(rows: T[]): T[] {
   // Sort by points, descending, then by nickname in code units (locale-independent).
   rows.sort((a, b) => b.points - a.points || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 

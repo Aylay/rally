@@ -42,7 +42,7 @@ export function makeRng(seed: string): () => number {
  * exchanging a byte.
  */
 export function botPick(
-  cycleIndex: number,
+  cycleIndex: number | string,
   predictionId: string,
   bot: Bot,
   options: string[],
