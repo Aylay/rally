@@ -229,3 +229,48 @@ describe("live read, connected", () => {
     expect(ask(value, "GET", { view: "home" })).toMatchObject({ requests: [], body: { isLiveEnabled: false, status: "down", match: null } });
   });
 });
+
+// The same calls, on the preview and in production. An error is shown by its message.
+describe("the commands of the preview, connected", () => {
+  const caught = (event, items) => connected(event, items).replace(/print\(\{ answer: (await handler\(.*\)) \?\? null \}\);/, "try { print({ answer: $1 ?? null }); } catch (error) { print({ error: error.message }); }");
+  const preview = { ...live("true"), PLAYS_TABLE: "P", RECORDINGS_TABLE: "R", RECORDINGS_EXPIRE_AT: "1822521600", IS_PREVIEW: "true" };
+  const production = OFF.map((value) => ({ ...preview, IS_PREVIEW: value ?? "" }));
+
+  test("the guard starts a made-up match, without the contact or the source", () => {
+    const lines = run("guard", caught({ script: 1, speed: 10 }), preview);
+    const names = lines.filter(Array.isArray).map(([name, table, sk]) => [name, table, sk?.split("#")[0] ?? null]);
+    expect(names).toEqual([
+      ["UpdateItemCommand", "M", "live"], ["UpdateItemCommand", "M", "match"], ["PutItemCommand", "M", "slug"], ["UpdateItemCommand", "M", "agenda"],
+      ["GetItemCommand", "M", "live"], ["UpdateItemCommand", "M", "live"], ["InvokeCommand", null, null],
+    ]);
+    expect(lines.at(-1).answer).toEqual({
+      matchId: expect.stringMatching(/^2000-\d{13}$/), slug: "2000-01-01-test-home-v-test-away", startAt: expect.any(String), endsAt: expect.any(String),
+      expected: { home: { goal: 15, behind: 12 }, away: { goal: 11, behind: 9 } },
+    });
+  });
+
+  test("the listener replays a recording: it only reads", () => {
+    const messages = JSON.stringify([{ connection: 1, receivedAt: 5, event: "timestr", data: '{"gameid":7,"timestr":"Half Time"}' }]);
+    // One item stands for every item of the tables.
+    const item = { listener: { S: "a" }, takenAt: { N: "1" }, messages: { S: messages }, startAt: { N: "1" }, from: { S: "{}" }, to: { S: "{}" } };
+    const lines = run("listen", caught({ recording: "2027-7" }, { "live#7": item, "match#7": item }), { ...preview, LIVE_ENABLED: "false" });
+    expect(lines.filter(Array.isArray).map(([name, table, sk]) => [name, table, sk])).toEqual([
+      ["QueryCommand", "R", null], ["GetItemCommand", "M", "match#7"], ["GetItemCommand", "M", "live#7"], ["QueryCommand", "P", null],
+    ]);
+    expect(lines.at(-1).answer).toMatchObject({ matchId: "2027-7", labels: ["Half Time"], isSame: false });
+  });
+
+  test("both are refused in production, without any request", () => {
+    for (const env of production) {
+      expect(run("guard", caught({ script: 1, speed: 10 }), env)).toEqual([{ error: "not-preview" }]);
+      expect(run("listen", caught({ recording: "2027-7" }), env)).toEqual([{ error: "not-preview" }]);
+    }
+  });
+
+  test("the public address only reads the made-up matches on the preview", () => {
+    const event = { requestContext: { http: { method: "GET" } }, queryStringParameters: { view: "home" } };
+    const requests = (env) => run("read", caught(event), env).filter(Array.isArray).map(([name, , sk]) => [name, sk]);
+    expect(requests(preview)).toEqual([["QueryCommand", null], ["GetItemCommand", "agenda"]]);
+    for (const env of production) expect(requests(env)).toEqual([["QueryCommand", null]]);
+  });
+});

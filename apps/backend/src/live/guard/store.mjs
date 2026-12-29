@@ -69,6 +69,21 @@ export function createGuardStore({ send, table, season, now, wait }) {
       },
     }),
 
+    /** Creates the live item of a made-up match, only if it does not exist yet. */
+    writeScript: (id, script) => attempt(send("UpdateItem", {
+      TableName: table,
+      Key: keyOf(season, liveKey(id)),
+      UpdateExpression: "SET #script = :script",
+      ConditionExpression: "attribute_not_exists(#script)",
+      ExpressionAttributeNames: { "#script": "script" },
+      ExpressionAttributeValues: { ":script": text(JSON.stringify(script)) },
+    })),
+
+    /** The agenda of the made-up matches: it has no calendar to read. */
+    writeWatch: (watch) => write("UpdateItem", {
+      Key: keyOf(season, AGENDA), UpdateExpression: "SET watch = :watch", ExpressionAttributeValues: { ":watch": text(JSON.stringify(watch)) },
+    }),
+
     async getLive(id) {
       const { Item } = await send("GetItem", { TableName: table, Key: keyOf(season, liveKey(id)), ConsistentRead: true });
       return read(Item);

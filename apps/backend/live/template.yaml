@@ -2,7 +2,7 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
   Rally live — keeps the calendar of the football season, read from the public source of the live scores,
-  publishes it, and listens to the followed matches.
+  publishes it, and listens to the followed matches. The preview stack can also play a made-up match.
   This stack is separate from the basketball backend, and shares nothing with it.
 
 # One template, two stacks, like ../template.yaml. The preview stack takes its parameters from the
@@ -31,6 +31,9 @@ Parameters:
       How long before the expected start of a quarter its first predictions close, in milliseconds.
       0 closes them when the source says that the quarter has started.
 
+Conditions:
+  IsPreview: !Not [!Equals [!Ref Suffix, ""]]   # made-up matches and recordings: never in production
+
 Globals:
   Function:
     Runtime: nodejs24.x
@@ -58,6 +61,9 @@ Resources:
           PLAYS_TABLE: !Ref PlaysTable
           LIVE_ENABLED: !Ref LiveEnabled
           QUARTER_CLOSE_LEAD_MS: !Ref QuarterCloseLeadMs
+          IS_PREVIEW: !If [IsPreview, "true", "false"]
+          RECORDINGS_TABLE: !Ref RecordingsTable
+          RECORDINGS_EXPIRE_AT: "1822521600"         # in seconds: after the end of the season
       Policies:
         - Statement:
             - Effect: Allow          # the match and the lease of its listener
@@ -71,12 +77,18 @@ Resources:
                 - dynamodb:PutItem
                 - dynamodb:DeleteItem
               Resource: !GetAtt PlaysTable.Arn
+            - Effect: Allow          # what it receives, written then replayed on the preview only
+              Action:
+                - dynamodb:PutItem
+                - dynamodb:Query
+              Resource: !GetAtt RecordingsTable.Arn
             - Effect: Allow          # the contact address that the source asks for
               Action:
                 - ssm:GetParameter
               Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/rally/source-contact"
 
-  # --- Tables. Only MatchesTable and PlaysTable are used for now. These two are kept for good, even without the stack. ---
+  # --- Tables. LivePlayersTable and LiveConnectionsTable are not used yet. MatchesTable and PlaysTable are kept
+  # for good, even without the stack. ---
 
   MatchesTable:                     # the calendar, the agenda of the guard, and the matches listened to
     Type: AWS::DynamoDB::Table
@@ -136,7 +148,7 @@ Resources:
         - { AttributeName: sk, KeyType: RANGE }
       TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
 
-  RecordingsTable:                  # what the source sent, as received
+  RecordingsTable:                  # what the source sent, as received, on the preview only
     Type: AWS::DynamoDB::Table
     Properties:
       TableName: !Sub "RallyRecordings${Suffix}"
@@ -157,7 +169,7 @@ Resources:
       FunctionName: !Sub "rally-live-guard${Suffix}"
       CodeUri: ../dist/live/guard/   # built from src/live/guard/ by `pnpm backend:build`
       Handler: index.handler
-      MemorySize: 128
+      MemorySize: 256
       Timeout: 60                    # the first reading writes more than 400 items, at 40 per second at most
       EventInvokeConfig:
         MaximumRetryAttempts: 0      # the source blocks insistent robots
@@ -169,6 +181,7 @@ Resources:
           SEASON: "2027"
           LIVE_ENABLED: !Ref LiveEnabled
           LISTEN_FUNCTION: !Ref ListenFunction
+          IS_PREVIEW: !If [IsPreview, "true", "false"]
       Policies:
         - Statement:
             - Effect: Allow          # the matches, their addresses, the agenda and the launches
@@ -197,7 +210,7 @@ Resources:
               MaximumRetryAttempts: 0
               MaximumEventAgeInSeconds: 60
 
-  # Public GET endpoint: publishes the calendar. Read-only.
+  # Public GET endpoint: publishes the calendar and the scores. Read-only.
   ReadFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -210,15 +223,21 @@ Resources:
       Environment:
         Variables:
           MATCHES_TABLE: !Ref MatchesTable
+          PLAYS_TABLE: !Ref PlaysTable
           SEASON: "2027"
           LIVE_ENABLED: !Ref LiveEnabled
+          IS_PREVIEW: !If [IsPreview, "true", "false"]
       Policies:
-        - Statement:                   # least privilege: this Lambda only reads the calendar
+        - Statement:                   # least privilege: this Lambda only reads the calendar and the scores
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
                 - dynamodb:Query
               Resource: !GetAtt MatchesTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !GetAtt PlaysTable.Arn
       FunctionUrlConfig:
         AuthType: NONE                 # public endpoint (non-sensitive data, read-only)
         Cors:

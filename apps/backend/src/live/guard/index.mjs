@@ -1,5 +1,6 @@
 // Rally — Lambda that keeps the calendar of the football season and starts rally-live-listen when a match is played.
-// Started every minute, it has no public address.
+// Started every minute, it has no public address. On the preview, called by hand with `{ "script": 1, "speed": 10 }`,
+// it starts a made-up match.
 // This file only connects guard.mjs to AWS.
 import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
@@ -19,6 +20,7 @@ const COMMANDS = { GetItem: GetItemCommand, PutItem: PutItemCommand, Query: Quer
 const limit = () => ({ abortSignal: AbortSignal.timeout(AWS_LIMIT_MS) });
 
 const guard = createGuard({
+  isPreview: env.IS_PREVIEW === "true", // missing: production
   isLiveEnabled: env.LIVE_ENABLED === "true", // missing: off
   send: (operation, input) => ddb.send(new COMMANDS[operation](input), limit()),
   table: env.MATCHES_TABLE,
@@ -36,4 +38,4 @@ const guard = createGuard({
   calendarLimitMs: 15_000,
 });
 
-export const handler = () => guard();
+export const handler = (event) => guard(event);
