@@ -35,7 +35,8 @@ export function createRoom({ send, table, matchId, post, now, wait, log }) {
     if (isClosed) return;
     const message = {
       type: "live", from, rev, state: JSON.parse(fields.state), closed: JSON.parse(fields.closed),
-      changed: [...changed].map(([n, play]) => ({ n, play })), sourceAt: fields.sourceAt, serverNow: now(),
+      changed: [...changed].map(([n, play]) => ({ n, play })), sourceAt: fields.sourceAt ?? null,
+      heardAt: fields.heardAt ?? null, serverNow: now(),
     };
     from = rev;
     const { sent, failed, gone, error } = await sendToAll(connectionIds, message);

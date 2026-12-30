@@ -10,10 +10,10 @@ const MINUTE = 60 * SECOND;
 const ANNA = { name: "Anna", token: uuid(1) };
 const BEN = { name: "Ben", token: uuid(2) };
 
-/** A match that starts now, and its room. `live`: what a listener has written of it. */
+/** A match that starts in 30 minutes, and its room. `live`: what a listener has written of it. */
 function openRoom({ live, matchId = MATCH, ...options } = {}) {
   const world = createRoomWorld(options);
-  world.addMatch(matchId);
+  world.addMatch(matchId, { startAt: NOW + 30 * MINUTE });
   if (live) world.write(matchId, live);
   return world;
 }
@@ -81,6 +81,17 @@ describe("$connect", () => {
     world.write(MATCH, { state: { phase: "full", quarter: 4, isConfirmed: true }, endedAt: NOW });
     expect(await connect(world, { id: "z" })).toBe(404);
     expect(reasons()).toEqual(["too-early", "ended"]);
+  });
+
+  test("a match whose end nobody has seen: until 5 hours after its start, like the guard", async () => {
+    const world = openRoom({ latency: () => 0 });
+    world.addMatch(MATCH, { startAt: NOW });
+    world.write(MATCH, playing(4, 100));
+    world.now = NOW + 5 * HOUR - 1;
+    expect(await connect(world)).toBe(200);
+    world.now += 1;
+    expect(await connect(world, { id: "y" })).toBe(404);
+    expect([reasons(), world.connectionsOf(MATCH)]).toEqual([["too-late"], ["x"]]);
   });
 
   test("50 connections, not 51. An expired one no longer counts, nor does one of another match", async () => {
@@ -300,10 +311,10 @@ describe("join", () => {
 
 describe("pick", () => {
   /** What the first page receives when it picks, `ms` after the last word of the match. */
-  async function pick(live, questionId, choice, { ms = 0, matchId = MATCH, ...options } = {}) {
+  async function pick(live, questionId, choice, { ms = 0, heardAt = NOW + ms, matchId = MATCH, ...options } = {}) {
     const world = openRoom({ live, matchId, ...options });
     const page = await world.enter(matchId, ANNA);
-    if (live) world.write(matchId, { sourceAt: NOW, clockAt: NOW, ...live });
+    if (live) world.write(matchId, { sourceAt: NOW, heardAt, clockAt: NOW, ...live });
     world.now = NOW + ms;
     await world.finish(page.pick(questionId, choice));
     const { type, reason, kept } = page.last();
@@ -329,8 +340,8 @@ describe("pick", () => {
   });
 
   test.each([[1, MATCH, {}], [10, "2000-7", { script: '{"script":1,"speed":10}' }]])("w10 closes at 8:00 by the time alone, without a listener, at speed %i", async (speed, matchId, fields) => {
-    const live = playing(1, 400, fields);
-    const until = (80 * SECOND) / speed;
+    const live = playing(1, 440, { heardAt: NOW, ...fields });
+    const until = (40 * SECOND) / speed;
     expect(await pick(live, "q1_w10", "level", { ms: until - 1, matchId })).toBe("pick_ok");
     expect(await pick(live, "q1_w10", "level", { ms: until, matchId })).toBe("locked");
     expect(await pick(live, "q1_w20", "level", { ms: until - 1, matchId })).toBe("not_open");
@@ -361,8 +372,25 @@ describe("pick", () => {
     expect(await pick(undefined, "q1_win", "home", { ms: 20 * MINUTE })).toBe("pick_ok");
   });
 
+  test.each([
+    ["during play", playing(1, 1_200), "q2_win"], ["during a break", { state: { phase: "break", quarter: 1, clock: 1_700 } }, "q2_win"],
+    ["after the start that nobody has seen", { state: {} }, "match"],
+  ])("%s, on hold when the last sign of the source is more than 60 seconds old", async (_, live, questionId) => {
+    const ms = 31 * MINUTE;
+    const recent = { ...live, sourceAt: NOW + ms, clockAt: NOW + ms };
+    expect(await pick(recent, questionId, "home", { ms, heardAt: NOW + ms - 59 * SECOND })).toBe("pick_ok");
+    expect(await pick(recent, questionId, "home", { ms, heardAt: NOW + ms - 60 * SECOND })).toBe("pick_ok");
+    expect(await pick(recent, questionId, "home", { ms, heardAt: NOW + ms - 61 * SECOND })).toBe("on_hold");
+  });
+
+  test("a match that nobody listens to takes picks until its start, and none 2 minutes later", async () => {
+    expect(await pick(undefined, "q1_win", "home", { ms: 30 * MINUTE })).toBe("pick_ok");
+    expect(await pick(undefined, "q1_win", "home", { ms: 32 * MINUTE })).toBe("on_hold");
+    expect(await pick({ state: {} }, "q1_win", "home", { ms: 20 * MINUTE, heardAt: NOW })).toBe("pick_ok"); // too early to worry
+  });
+
   test("the first reason is given, in order", async () => {
-    const world = openRoom({ live: playing(1, 500, { sourceAt: NOW - 200 * SECOND }) });
+    const world = openRoom({ live: playing(1, 500, { sourceAt: NOW - 200 * SECOND, heardAt: NOW - 200 * SECOND }) });
     const page = await world.enter(MATCH);
     const rejected = async (questionId, choice) => {
       await world.finish(page.pick(questionId, choice));
@@ -433,7 +461,7 @@ describe("sync", () => {
     const page = await world.enter(MATCH);
     await world.finish(page.sync());
     expect(page.last()).toEqual({
-      type: "match", rev: 0, closed: {}, plays: [], sourceAt: null, players: 0, serverNow: expect.any(Number),
+      type: "match", rev: 0, closed: {}, plays: [], sourceAt: null, heardAt: null, players: 0, serverNow: expect.any(Number),
       state: {
         phase: "before", quarter: 0, clock: 0, lengths: [null, null, null, null], totals: { home: { goal: 0, behind: 0 }, away: { goal: 0, behind: 0 } },
         nextN: 1, gapFrom: { quarter: 1, clock: 0 }, correctedAt: null, isConfirmed: false, isTimeLost: true, hasExtraTime: true,

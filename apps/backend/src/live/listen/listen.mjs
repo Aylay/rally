@@ -56,6 +56,7 @@ export function createListen({
     let contact;
     let script;      // of a made-up match
     let tracker;     // once the lease is taken and the match is read
+    let heardAt;     // the last sign of the source: written with the match, it never causes a write
     let waiting = []; // the messages received before that
     const labels = new Set();
     const recorder = isPreview ? createRecorder({
@@ -136,7 +137,8 @@ export function createListen({
     let renewAt = 0;
     /** One try. True once written, false when the lease is lost, undefined when it is not known. */
     async function write(fields) {
-      const draft = tracker.draft();
+      const { version, plays, fields: known } = tracker.draft();
+      const draft = { version, plays, fields: { ...known, heardAt } };
       const at = now();
       rev += 1;
       try {
@@ -233,6 +235,7 @@ export function createListen({
       const keepOpen = createConnection({
         fetch: script ? createMadeUpSource({ id: Number(id), startAt, script, now, wait }) : fetch,
         url: eventsUrl(id), contact, now, wait, signal, onMessages,
+        onHeard(at) { heardAt = at; },
         onOpen() {
           isOpened = true;
           opening.resolve();
@@ -278,6 +281,7 @@ export function createListen({
 
         rev = live.rev ?? 0;
         room.open(rev);
+        heardAt = Math.max(heardAt ?? 0, live.heardAt ?? 0) || undefined;
         tracker = createTracker({ live, plays, startAt, takenAt, quarterCloseLeadMs, speed: script?.speed });
         waiting.forEach(applyMessages);
         waiting = [];

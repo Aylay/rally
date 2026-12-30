@@ -28,7 +28,7 @@ function createPage(world, matchId, { name, token } = {}) {
       page.lives += 1;
       if (page.rev !== undefined && message.rev <= page.rev) return;
       if (page.rev === undefined || message.from > page.rev) {
-        page.gaps += 1;
+        if (page.rev !== undefined) page.gaps += 1; // otherwise, its first match is still on its way
         page.send({ action: "sync" });
         return;
       }
@@ -159,14 +159,14 @@ export function createRoomWorld({ config, ...options } = {}) {
     const full = { ...UNTOUCHED, ...state };
     world.items.set(`${season} live#${id}`, toItem({
       season: Number(season), sk: `live#${id}`, rev: 1, state: JSON.stringify(full), closed: JSON.stringify(closed), phase: full.phase,
-      sourceAt: world.now, clockAt: world.now, ...fields,
+      sourceAt: world.now, heardAt: world.now, clockAt: world.now, ...fields,
     }));
   };
   return world;
 }
 
 const REASONS = [
-  "origin", "off", "malformed", "not-preview", "unknown-match", "too-early", "ended", "full", "length", "charset", "reserved", "unknown-connection",
+  "origin", "off", "malformed", "not-preview", "unknown-match", "too-early", "too-late", "ended", "full", "length", "charset", "reserved", "unknown-connection",
   "already-joined", "taken", "match-full", "changing", "send-failed", "failed", "not_joined", "unknown_question", "unknown_choice", "locked",
   "not_open", "on_hold", "rate_limited",
 ];

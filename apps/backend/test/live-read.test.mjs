@@ -56,7 +56,7 @@ describe("the season", () => {
     expect(steps).toEqual([
       ["open", 1, [2, 3]],
       ["open", 1, [2, 3]],    // 1 has started
-      ["open", 1, [3]],
+      ["hold", 1, [3]],       // and nobody hears it
       ["open", 3, [4, 5, 6]], // 1 started 5 hours ago, and 3 has started
       ["next", 6, []],
     ]);
@@ -76,7 +76,8 @@ describe("the status", () => {
     { label: "one hour before", now: T - HOUR, status: "open" },
     { label: "just before", now: T - 1, status: "open" },
     { label: "at the start", now: T, status: "open" },
-    { label: "just before 5 hours after the start", now: T + 5 * HOUR - 1, status: "open" },
+    { label: "one millisecond after it, and nobody listens", now: T + 1, status: "hold" },
+    { label: "just before 5 hours after the start", now: T + 5 * HOUR - 1, status: "hold" },
     { label: "5 hours after the start", now: T + 5 * HOUR, status: "none" },
   ])("$label: $status", async ({ now, status }) => {
     const world = await published({ games: [entry(1, T)], now: T - 2 * HOUR });

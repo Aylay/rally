@@ -257,7 +257,7 @@ describe("live ws, connected", () => {
     MATCHES_TABLE: "M", PLAYS_TABLE: "P", PLAYERS_TABLE: "L", CONNECTIONS_TABLE: "C", PLAYERS_EXPIRE_AT: "1822521600",
     ALLOWED_ORIGINS: "https://b.test,https://a.test", MAX_CONNECTIONS: "50", LIVE_ENABLED: "true", IS_PREVIEW: "false",
   };
-  const match = { follow: { S: "followed" }, startAt: { N: String(Date.now()) } };
+  const match = { follow: { S: "followed" }, startAt: { N: String(Date.now() + 60_000) } };
   const without = (name) => Object.fromEntries(Object.entries(env).filter(([key]) => key !== name));
   const statusOf = (lines) => lines.at(-1).answer.statusCode;
 
@@ -271,9 +271,9 @@ describe("live ws, connected", () => {
       ["GetItemCommand", "M", "match#7"], ["GetItemCommand", "M", "live#7"], ["QueryCommand", "C", null], ["TransactWriteItemsCommand", "C", "C", null],
       { answer: { statusCode: 200 } },
       ["GetItemCommand", "C", "match"], ["GetItemCommand", "M", "live#7"], ["GetItemCommand", "L", "count"],
-      { to: "c", isLimited: true, type: "match", rev: 0, state: expect.any(Object), closed: {}, plays: [], sourceAt: null, players: 0, serverNow: expect.any(Number) },
+      { to: "c", isLimited: true, type: "match", rev: 0, state: expect.any(Object), closed: {}, plays: [], sourceAt: null, heardAt: null, players: 0, serverNow: expect.any(Number) },
       { answer: { statusCode: 200 } },
-      ["GetItemCommand", "C", "match"], ["GetItemCommand", "M", "live#7"], ["UpdateItemCommand", "L", "player#p"],
+      ["GetItemCommand", "C", "match"], ["GetItemCommand", "M", "live#7"], ["GetItemCommand", "M", "match#7"], ["UpdateItemCommand", "L", "player#p"],
       { to: "c", isLimited: true, type: "pick_ok", questionId: "q1_win", choice: "home" },
       { answer: { statusCode: 200 } },
     ]);

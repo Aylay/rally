@@ -10,6 +10,9 @@ const MATCHES = 15; // in each group
 const SPEEDS = [10, 1, 10, 2, 10, 20, 10, 5, 10, 7, 10, 13, 10, 17, 3];
 const PAGES = 5;
 const HOLD_MS = 120_000;
+const DEAF_MS = 60_000;
+const PING_MS = 10_000;  // the source sends a line this often, even without a message
+const OPENING_MS = 40;   // the request that comes before each opening
 const CONNECTION_MS = 2 * 3_600_000;
 
 const GROUPS = {
@@ -39,7 +42,7 @@ function truthOf({ script, speed, corrections = 0 }, startAt) {
     const [opensAt, closesAt] = from === 600 ? [said(quarter), reaches(quarter, 480)] : [reaches(quarter, 480), reaches(quarter, 1_080)];
     return [id, { opensAt, closesAt, toldAt: said(quarter), isByTime: true }];
   }));
-  return { messages, windows, endsAt: messages.at(-1).at };
+  return { messages, windows, startAt, endsAt: messages.at(-1).at };
 }
 
 /** When the listener that has the lease hears the source: `[{ from, until }]`. */
@@ -57,14 +60,25 @@ function hearingOf(world, outage) {
   return intervals.filter(({ from, until }) => from < until);
 }
 
+/** The last sign of the source at a time: an opening, a line or a message, from what the source has sent. */
+const lastSignAt = (time, { messages }, hearing) => Math.max(...hearing.filter(({ from }) => from <= time).map(({ openedAt, until }) => {
+  const end = Math.min(time, until);
+  const message = messages.findLast(({ at }) => at <= end)?.at ?? -Infinity;
+  return Math.max(openedAt + PING_MS * Math.floor((end - openedAt) / PING_MS), message);
+}));
+
 const WRITTEN_MS = 600; // from a message to the table, with the reading that follows a lease
 
 /**
  * Why a pick should not have been accepted, or undefined. `late`: it was over in the script, but nobody had heard so.
  * `unwritten`: a listener had heard so, and was writing it. The first word of a connection is the last one of the source, which may be 15 seconds old in the match.
  */
-function judge({ at, questionId }, { messages, windows }, hearing, speed) {
+function judge({ at, questionId }, truth, hearing, speed) {
+  const { messages, windows, startAt } = truth;
   const { opensAt, closesAt, toldAt, isByTime } = windows.get(questionId);
+  const silentMs = at - lastSignAt(at, truth, hearing);
+  if (at > startAt && silentMs > DEAF_MS + 1) return { fault: `${questionId} was accepted ${silentMs} ms after the last sign of the source` };
+  if (at - closesAt > DEAF_MS + 1) return { fault: `${questionId} was accepted ${Math.round(at - closesAt)} ms after its end` };
   if (at < opensAt - 1) return { fault: `${questionId} was not open yet` };
   const heardAt = (time) => Math.min(...hearing.filter(({ until }) => until > time).map(({ from }) => Math.max(from, time)));
   const last = messages.findLast((message) => message.at <= at && hearing.some(({ openedAt, from, until }) => (message.at >= openedAt || at >= from) && message.at < until && from <= at));
@@ -90,7 +104,10 @@ function watchListeners(world) {
   world.onRequest = (operation, input, process) => {
     if (process.by === "listen") {
       process.openedAt ??= [];
-      if (input.UpdateExpression === "ADD #opens :one") process.openedAt.push(world.now);
+      if (input.UpdateExpression === "ADD #opens :one") {
+        process.openedAt.push(world.now + OPENING_MS);
+        return OPENING_MS;
+      }
       if (input.UpdateExpression?.startsWith("SET #runId = ")) process.leaseAt = world.now;
     }
     return onRequest?.(operation, input, process);
@@ -133,7 +150,7 @@ function visit(world, matchId, i, { startAt, endsAt, windows }) {
       });
     }
   }
-  for (let k = 0; k < 90; k++) world.at(between(startAt - 20_000, endsAt), pick);
+  for (let k = 0; k < 120; k++) world.at(between(startAt - 20_000, endsAt), pick);
   // Around the end of each question, which is where a mistake would show.
   for (const [id, { closesAt }] of windows) {
     for (const after of [-between(1, 400), between(3, 400), between(0, 3_000)]) {
@@ -198,7 +215,7 @@ export function testGroup(group) {
   const { logged } = watchRoomLogs();
   test(`${group}, ${MATCHES} made-up matches with a room: every page has the match, and no pick comes out of its time`, async () => {
     const wrong = [];
-    const seen = { accepted: 0, unwritten: 0, unwrittenMs: 0, late: 0, latestMs: 0, verdicts: 0, refused: 0, onHold: 0, lives: 0, gaps: 0, connected: 0, relays: 0, dead: 0, killed: 0, betweenWriteAndSend: 0, failed: 0 };
+    const seen = { accepted: 0, unwritten: 0, late: 0, latestMs: 0, verdicts: 0, refused: 0, onHold: 0, lives: 0, gaps: 0, connected: 0, relays: 0, dead: 0, killed: 0, betweenWriteAndSend: 0, failed: 0 };
     for (let i = 0; i < MATCHES; i++) {
       const before = logged().length;
       const { world, matchId, expected, truth, pages, armed, speed, hearing } = await play(group, i);
@@ -234,8 +251,7 @@ export function testGroup(group) {
         if (fault) tell(fault);
         if (unwritten !== undefined) seen.unwritten += 1;
         if (late !== undefined) seen.late += 1;
-        seen.latestMs = Math.max(seen.latestMs, Math.round(late ?? 0));
-        seen.unwrittenMs = Math.max(seen.unwrittenMs, Math.round(unwritten ?? 0));
+        seen.latestMs = Math.max(seen.latestMs, Math.round(late ?? unwritten ?? 0));
       }
       const chosen = new Map(world.picks.map(({ playerId, questionId, choice }) => [`${playerId} ${questionId}`, choice]));
       const kept = world.playersOf(matchId).flatMap(({ sk, ...player }) => FOOTBALL_QUESTIONS.filter((question) => player[question.id] !== undefined)
@@ -261,7 +277,8 @@ export function testGroup(group) {
     expect(wrong).toEqual([]);
     expect(seen.accepted).toBeGreaterThan(1_000);
     expect(seen.refused).toBeGreaterThan(1_000);
-    if (group === "calm") expect(seen).toMatchObject({ late: expect.any(Number), onHold: 0, failed: 0 });
+    if (group === "calm") expect(seen).toMatchObject({ onHold: 0, failed: 0 });
+    if (group === "calm" || group === "sends") expect([seen.late, seen.latestMs <= WRITTEN_MS]).toEqual([0, true]);
     if (group === "killed") expect(Math.min(seen.betweenWriteAndSend, seen.onHold)).toBeGreaterThan(0);
     if (group === "sends") expect(seen.failed).toBeGreaterThan(100);
     if (group === "corrected") expect(seen.onHold).toBeGreaterThan(0);

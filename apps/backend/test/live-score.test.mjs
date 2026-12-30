@@ -25,10 +25,10 @@ async function published({ now = T, readAt = T - 2 * HOUR, games = [entry(1, T)]
     return { statusCode, ...JSON.parse(body) };
   };
   /** What a listener wrote of a match. */
-  const write = (id, { rev = 1, sourceAt = world.now, season = 2027, ...state }) => {
+  const write = (id, { rev = 1, sourceAt = world.now, heardAt = world.now, season = 2027, ...state }) => {
     const { plays, ...rest } = { ...createFootballMatch(), phase: "playing", quarter: 2, clock: 61, totals: TOTALS, ...state };
     world.items.set(`${season} live#${id}`, toItem({
-      season, sk: `live#${id}`, ...INTERNAL, rev, state: JSON.stringify(rest), closed: '{"q1_win":{}}', phase: rest.phase, sourceAt,
+      season, sk: `live#${id}`, ...INTERNAL, rev, state: JSON.stringify(rest), closed: '{"q1_win":{}}', phase: rest.phase, sourceAt, ...(heardAt !== null && { heardAt }),
     }));
   };
   const addPlay = (id, n) => world.plays.set(`2027-${id} ${n}`, toItem({
@@ -46,7 +46,18 @@ describe("the status of a match", () => {
     ["one hour before", { now: T - HOUR }, undefined, "open"],
     ["listened to, before the game", { now: T - MINUTE }, { phase: "before" }, "open"],
     ["late", { now: T + 10 * MINUTE }, { phase: "before" }, "open"],
-    ["late, never listened to", { now: T + 10 * MINUTE }, undefined, "open"],
+    ["late, and the source is no longer heard", { now: T + 10 * MINUTE }, { phase: "before", heardAt: T + 9 * MINUTE - 1 }, "hold"],
+    ["at its start, never listened to", { now: T }, undefined, "open"],
+    ["2 minutes late, never listened to", { now: T + 2 * MINUTE }, undefined, "hold"],
+    ["before the game, no longer heard", { now: T - MINUTE }, { phase: "before", heardAt: T - 5 * MINUTE }, "open"],
+    ["playing, 59 s without a sign", { now: T + HOUR }, { heardAt: T + HOUR - 59 * SECOND }, "live"],
+    ["playing, 61 s without a sign", { now: T + HOUR }, { heardAt: T + HOUR - 61 * SECOND }, "hold"],
+    ["a break, 59 s without a sign", { now: T + HOUR }, { phase: "break", heardAt: T + HOUR - 59 * SECOND }, "live"],
+    ["a break, 61 s without a sign", { now: T + HOUR }, { phase: "break", heardAt: T + HOUR - 61 * SECOND }, "hold"],
+    ["extra time, 61 s without a sign", { now: T + HOUR }, { phase: "extra", heardAt: T + HOUR - 61 * SECOND }, "hold"],
+    ["extra time, 10 minutes without a message", { now: T + HOUR }, { phase: "extra", sourceAt: T + 50 * MINUTE }, "live"],
+    ["a break, without any sign ever", { now: T + HOUR }, { phase: "break", heardAt: null }, "hold"],
+    ["over, without a sign", { now: T + 4 * HOUR }, { phase: "full", heardAt: T }, "checking"],
     ["playing", { now: T + HOUR }, {}, "live"],
     ["playing, 119 s without the source", { now: T + HOUR }, { sourceAt: T + HOUR - 119 * SECOND }, "live"],
     ["playing, 120 s without the source", { now: T + HOUR }, { sourceAt: T + HOUR - 120 * SECOND }, "live"],
@@ -60,7 +71,7 @@ describe("the status of a match", () => {
     if (state) world.write(1, state);
     const answer = await world.match();
     expect(answer.status).toBe(status);
-    expect(answer.live === null).toBe(status === "scheduled" || status === "open");
+    expect(answer.live === null).toBe(!state || state.phase === "before");
     // The same words at home, as long as the match is the one shown there.
     if (options.now >= T && status !== "final") expect(await world.home()).toMatchObject({ status, match: { id: "2027-1" } });
   });
@@ -82,7 +93,7 @@ describe("the score of a match", () => {
     const play = { side: "home", kind: "goal", from: { quarter: 1, clock: 5 }, to: { quarter: 1, clock: 5 }, receivedAt: T };
     const answer = await world.match();
     expect(Object.keys(answer)).toEqual(["statusCode", "serverNow", "isLiveEnabled", "status", "match", "players", "isFull", "live"]);
-    expect(answer.live).toEqual({ rev: 8, state, closed: { q1_win: {} }, sourceAt: T + HOUR, plays: [{ n: 1, ...play }, { n: 2, ...play }] });
+    expect(answer.live).toEqual({ rev: 8, state, closed: { q1_win: {} }, sourceAt: T + HOUR, heardAt: T + HOUR, plays: [{ n: 1, ...play }, { n: 2, ...play }] });
   });
 
   test("is given when the switch is off", async () => {
@@ -225,7 +236,7 @@ describe("a made-up match", () => {
     const during = await world.read({ view: "season" });
     expect(during).toMatchObject({ status: "live", match: { id: matchId, score: { phase: expect.stringMatching(/playing|break/) } }, upcoming: [{ id: "2027-1" }] });
     const { live } = await view(world);
-    expect(Object.keys(live)).toEqual(["rev", "state", "closed", "sourceAt", "plays"]);
+    expect(Object.keys(live)).toEqual(["rev", "state", "closed", "sourceAt", "heardAt", "plays"]);
     expect(live.plays.length).toBe(["home", "away"].reduce((sum, side) => sum + live.state.totals[side].goal + live.state.totals[side].behind, 0));
     await world.run(NOW + 13 * MINUTE);
     expect(await view(world)).toMatchObject({ status: "final", live: { state: { totals: expected, isConfirmed: true } } });

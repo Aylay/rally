@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { canonicalNickname, checkNickname, createFootballMatch } from "../../../../../packages/engine/src/index.ts";
 import { isValid } from "../connections.mjs";
-import { HOUR_MS, MADE_UP_SEASON, isMatchId } from "../matches.mjs";
+import { FOLLOWED_MS, HOUR_MS, MADE_UP_SEASON, isMatchId } from "../matches.mjs";
 import { createSender } from "../sender.mjs";
 import { parseJoin, parsePick, parseSync } from "./messages.mjs";
 import { picksOf, readPick, refusalOf } from "./referee.mjs";
@@ -27,7 +27,7 @@ const originOf = (headers) => Object.entries(headers ?? {}).find(([name]) => nam
 /** The match before anything is written of it. */
 function untouched() {
   const { plays, ...state } = createFootballMatch();
-  return { rev: 0, state, closed: {}, plays, sourceAt: null };
+  return { rev: 0, state, closed: {}, plays };
 }
 
 /**
@@ -59,6 +59,7 @@ export function createRoom({ store, now, wait, config }) {
       const match = await store.getMatch(matchId);
       if (match?.follow !== "followed") return [404, "unknown-match"];
       if (match.startAt - at > HOUR_MS) return [404, "too-early"];
+      if (at - match.startAt >= FOLLOWED_MS) return [404, "too-late"]; // even if nobody has seen its end
       if ((await store.getLive(matchId))?.endedAt) return [404, "ended"];
       // Two simultaneous connections can both pass: a small overrun is accepted.
       if ((await store.listConnections(matchId, at)).length >= config.maxConnections) return [503, "full"];
@@ -134,7 +135,9 @@ export function createRoom({ store, now, wait, config }) {
       if (!playerId) return reject("not_joined");
       const { question, reason } = readPick(pick);
       if (!question) return reject(reason);
-      const refusal = reason ?? refusalOf(question, await store.getLive(matchId), at);
+      if (reason) return reject(reason, await store.getPlayer(matchId, playerId));
+      const [live, match] = await Promise.all([store.getLive(matchId), store.getMatch(matchId)]);
+      const refusal = refusalOf(question, live, match?.startAt, at);
       if (refusal) return reject(refusal, await store.getPlayer(matchId, playerId));
       const { ok, current } = await store.writePick(matchId, playerId, questionId, choice);
       if (!ok) return reject("rate_limited", current);
@@ -148,8 +151,10 @@ export function createRoom({ store, now, wait, config }) {
       if (!isValid(connection, at)) return refuse("unknown-connection");
       const { matchId } = connection;
       const [played, players] = await Promise.all([store.getPlayed(matchId), store.countPlayers(matchId)]);
-      const { rev, state, closed, plays, sourceAt = null } = played ?? untouched();
-      return deliver(matchId, [connectionId], { type: "match", rev, state, closed, plays, sourceAt, players, serverNow: now() });
+      const { rev, state, closed, plays, sourceAt = null, heardAt = null } = played ?? untouched();
+      return deliver(matchId, [connectionId], {
+        type: "match", rev, state, closed, plays, sourceAt, heardAt, players, serverNow: now(),
+      });
     }
 
     // The place of the player stays.

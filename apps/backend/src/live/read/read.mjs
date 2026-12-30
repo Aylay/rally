@@ -27,12 +27,14 @@ const publish = ({ season, id, slug, home, away, venue, roundName, startAt, loca
 });
 
 /** Where a match is. `state`: the one that its listener wrote, undefined at first. */
-function statusOf({ follow, startAt }, { state, sourceAt } = {}, now) {
+function statusOf({ follow, startAt }, { state, sourceAt, heardAt } = {}, now) {
   if (follow !== "followed") return "scheduled";
   if (state?.isConfirmed) return "final";
-  if (!state || state.phase === "before") return startAt - now > HOUR_MS ? "scheduled" : "open";
-  if (state.phase === "full") return "checking";
-  return isOnHold(state, sourceAt, now) ? "hold" : "live";
+  const phase = state?.phase ?? "before";
+  if (phase === "full") return "checking";
+  if (isOnHold({ phase, startAt, sourceAt, heardAt }, now)) return "hold";
+  if (phase === "before") return startAt - now > HOUR_MS ? "scheduled" : "open";
+  return "live";
 }
 
 const hasBegun = (played) => played?.state !== undefined && played.state.phase !== "before";

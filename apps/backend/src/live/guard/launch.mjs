@@ -1,12 +1,11 @@
 // When the guard starts a listener. A Lambda lives 15 minutes at most: a new listener is started every
 // 12 minutes, and as soon as the lease of the previous one has run out.
-import { HOUR_MS, MAX_OPENS, byStart, matchIdOf } from "../matches.mjs";
+import { FOLLOWED_MS, MAX_OPENS, byStart, matchIdOf } from "../matches.mjs";
 import { codeOf } from "../source.mjs";
 
 const MINUTE_MS = 60_000;
 const MAX_WATCHED = 10;
-const EARLY_MS = 10 * MINUTE_MS;   // a match is listened to from this long before its start
-const FOLLOWED_MS = 5 * HOUR_MS;   // and until this long after it, at most
+const EARLY_MS = 10 * MINUTE_MS;   // a match is listened to from this long before its start, and for FOLLOWED_MS after it
 const RELAY_MS = 12 * MINUTE_MS;
 const LAUNCH_GAP_MS = 90_000;      // the time given to a listener to take the lease
 

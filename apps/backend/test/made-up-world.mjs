@@ -123,6 +123,7 @@ export function createMadeUpWorld({ seed = "world", now = NOW, isPreview = true,
       eventsUrl: (id) => `https://source.test/events/${id}`, quarterCloseLeadMs, draw: world.draw ?? (() => between(0, 999)),
     })(launch).then(() => {
       process.isDone = true;
+      process.stoppedAt = world.now;
       expect(process.timers).toBe(0);
     });
     return process;

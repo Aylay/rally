@@ -10,7 +10,7 @@ const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
 const point = (n, kind = "goal") => ({ n, side: "home", kind, from: { quarter: 1, clock: n }, to: { quarter: 1, clock: n }, receivedAt: NOW });
 const draft = (clock, plays = []) => ({
-  fields: { state: JSON.stringify({ phase: "playing", quarter: 1, clock }), closed: '{"q1_win":{}}', sourceAt: NOW, clockAt: NOW, phase: "playing" }, plays,
+  fields: { state: JSON.stringify({ phase: "playing", quarter: 1, clock }), closed: '{"q1_win":{}}', sourceAt: NOW, heardAt: NOW, clockAt: NOW, phase: "playing" }, plays,
 });
 
 /** The room as a listener has it, which starts from the revision 5. Each message takes `sendMs`. */
@@ -42,7 +42,7 @@ describe("what is sent", () => {
     for (const page of inside) {
       expect(page.received).toEqual([{
         type: "live", from: 5, rev: 6, state: { phase: "playing", quarter: 1, clock: 10 }, closed: { q1_win: {} },
-        changed: [{ n: 1, play: point(1) }, { n: 2, play: null }], sourceAt: NOW, serverNow: expect.any(Number),
+        changed: [{ n: 1, play: point(1) }, { n: 2, play: null }], sourceAt: NOW, heardAt: NOW, serverNow: expect.any(Number),
       }]);
     }
     expect([other.received, room.count]).toEqual([[], { sent: 2, failed: 0 }]);

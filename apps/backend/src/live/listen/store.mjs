@@ -4,7 +4,7 @@ import { attempt, number, read, readAll, text } from "../../ws/store.mjs";
 import { MAX_OPENS, keyOf, liveKey, matchKey, readPlays } from "../matches.mjs";
 
 const TYPES = {
-  state: text, closed: text, rev: number, phase: text, sourceAt: number, clockAt: number, phaseAt: number,
+  state: text, closed: text, rev: number, phase: text, sourceAt: number, heardAt: number, clockAt: number, phaseAt: number,
   runUntil: number, endedAt: number,
 };
 const namesOf = (...expressions) => Object.fromEntries([...expressions.join(" ").matchAll(/#(\w+)/g)].map(([name, field]) => [name, field]));
