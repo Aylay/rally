@@ -1,23 +1,42 @@
 // The guard of the calendar, without AWS. Started every minute, it first looks after the listeners of the
-// matches being played, then only calls the source when a reading is due.
-import { checkContact, fetchGames } from "../source.mjs";
+// matches being played, then only calls the source when a reading is due. On the preview, it also starts and
+// looks after the made-up matches.
+import { MADE_UP_SEASON } from "../matches.mjs";
+import { checkContact, codeOf, fetchGames } from "../source.mjs";
 import { createLauncher, listWatched } from "./launch.mjs";
 import { nextReadAt, planSeason, readGame } from "./schedule.mjs";
+import { createStart } from "./start.mjs";
 import { createGuardStore, hasChanged } from "./store.mjs";
 
 const RETRY_MS = [10, 20, 40, 60].map((minutes) => minutes * 60_000); // after 1, 2, 3, then 4 failures or more
 
 const log = (reason, fields) => console.log(JSON.stringify({ route: "live-guard", reason, ...fields }));
 
-export function createGuard({ isLiveEnabled, send, table, season, readContact, fetch, now, wait, newId, startListener, calendarUrl, calendarLimitMs }) {
+export function createGuard({ isPreview = false, isLiveEnabled, send, table, season, readContact, fetch, now, wait, newId, startListener, calendarUrl, calendarLimitMs }) {
   const store = createGuardStore({ send, table, season, now, wait });
   const launchDue = createLauncher({ store, season, now, newId, startListener, log });
 
-  return async function guard() {
+  const madeUp = { season: MADE_UP_SEASON, store: createGuardStore({ send, table, season: MADE_UP_SEASON, now, wait }) };
+  const launchMadeUp = createLauncher({ ...madeUp, now, newId, startListener, log });
+  const start = createStart({ isPreview, isLiveEnabled, ...madeUp, launchDue: launchMadeUp, now, log });
+
+  /** A failure is logged, never thrown: the calendar does not depend on the made-up matches. */
+  async function watchMadeUp() {
+    try {
+      await launchMadeUp((await madeUp.store.getAgenda())?.watch);
+    } catch (error) {
+      log("made-up-failed", { error: codeOf(error) });
+    }
+  }
+
+  /** `event`: the command `{ script, … }` starts a made-up match. Anything else is the call of every minute. */
+  return async function guard(event) {
+    if (typeof event === "object" && event !== null && Object.hasOwn(event, "script")) return start(event);
     if (!isLiveEnabled) return;
     const at = now();
     const agenda = await store.getAgenda();
     await launchDue(agenda?.watch);
+    if (isPreview) await watchMadeUp();
     if (agenda && at < agenda.dueAt) return;
 
     // The failure is written first: a guard that loses the race, or stops on the way, has nothing else to write.

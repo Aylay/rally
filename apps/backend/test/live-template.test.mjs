@@ -29,6 +29,8 @@ const table = (name, [hash, hashType], [range, rangeType], others) => ({
 const tableRight = (resource, ...actions) => allow(resource, ...actions.map((action) => `dynamodb:${action}`));
 const matchesRight = (...actions) => tableRight("MatchesTable", ...actions);
 
+const IS_PREVIEW = { "Fn::If": ["IsPreview", "true", "false"] };
+
 describe("live template", () => {
   // Everything is listed: another table, public URL, event or right would fail here.
   test("has three functions and five tables, with their configuration and their rights", () => {
@@ -45,9 +47,11 @@ describe("live template", () => {
           Environment: { Variables: {
             CONTACT_PARAMETER: "/rally/source-contact", SEASON: "2027", MATCHES_TABLE: { Ref: "MatchesTable" }, PLAYS_TABLE: { Ref: "PlaysTable" },
             LIVE_ENABLED: { Ref: "LiveEnabled" }, QUARTER_CLOSE_LEAD_MS: { Ref: "QuarterCloseLeadMs" },
+            IS_PREVIEW, RECORDINGS_TABLE: { Ref: "RecordingsTable" }, RECORDINGS_EXPIRE_AT: "1822521600",
           } },
           Policies: [{ Statement: [
-            matchesRight("GetItem", "UpdateItem"), tableRight("PlaysTable", "Query", "PutItem", "DeleteItem"), CONTACT_RIGHT,
+            matchesRight("GetItem", "UpdateItem"), tableRight("PlaysTable", "Query", "PutItem", "DeleteItem"),
+            tableRight("RecordingsTable", "PutItem", "Query"), CONTACT_RIGHT,
           ] }],
         },
       },
@@ -62,12 +66,12 @@ describe("live template", () => {
           FunctionName: { "Fn::Sub": "rally-live-guard${Suffix}" },
           CodeUri: "../dist/live/guard/",
           Handler: "index.handler",
-          MemorySize: 128,
+          MemorySize: 256,
           Timeout: 60,
           EventInvokeConfig: NO_RETRY,
           Environment: { Variables: {
             MATCHES_TABLE: { Ref: "MatchesTable" }, CONTACT_PARAMETER: "/rally/source-contact", SEASON: "2027", LIVE_ENABLED: { Ref: "LiveEnabled" },
-            LISTEN_FUNCTION: { Ref: "ListenFunction" },
+            LISTEN_FUNCTION: { Ref: "ListenFunction" }, IS_PREVIEW,
           } },
           Policies: [{ Statement: [
             matchesRight("GetItem", "Query", "PutItem", "UpdateItem"), CONTACT_RIGHT, allow("ListenFunction", "lambda:InvokeFunction"),
@@ -94,8 +98,10 @@ describe("live template", () => {
           MemorySize: 128,
           Timeout: 10,
           ReservedConcurrentExecutions: 10,
-          Environment: { Variables: { MATCHES_TABLE: { Ref: "MatchesTable" }, SEASON: "2027", LIVE_ENABLED: { Ref: "LiveEnabled" } } },
-          Policies: [{ Statement: [matchesRight("GetItem", "Query")] }],
+          Environment: { Variables: {
+            MATCHES_TABLE: { Ref: "MatchesTable" }, PLAYS_TABLE: { Ref: "PlaysTable" }, SEASON: "2027", LIVE_ENABLED: { Ref: "LiveEnabled" }, IS_PREVIEW,
+          } },
+          Policies: [{ Statement: [matchesRight("GetItem", "Query"), tableRight("PlaysTable", "Query")] }],
           FunctionUrlConfig: { AuthType: "NONE", Cors: { AllowOrigins: { Ref: "AllowedOrigins" }, AllowMethods: ["GET"] } },
         },
       },
@@ -110,7 +116,7 @@ describe("live template", () => {
   test("only the guard can start a Lambda, and only the listener", () => {
     const rights = Object.entries(template.Resources).flatMap(([name, { Properties: { Policies = [] } }]) =>
       Policies.flatMap(({ Statement }) => Statement).flatMap(({ Action, Resource }) => Action.map((action) => ({ name, action, Resource }))));
-    expect(rights.length).toBe(14);
+    expect(rights.length).toBe(17);
     for (const { action } of rights) expect(action).toMatch(/^(dynamodb|ssm|lambda):[A-Za-z]+$/);
     expect(rights.filter(({ action }) => action.startsWith("lambda:"))).toEqual([
       { name: "GuardFunction", action: "lambda:InvokeFunction", Resource: { "Fn::GetAtt": "ListenFunction.Arn" } },
@@ -127,6 +133,14 @@ describe("live template", () => {
       },
       QuarterCloseLeadMs: { Type: "Number", Default: 0, MinValue: 0, Description: expect.any(String) },
     });
+  });
+
+  test("is a preview when it has a suffix: true for the preview stack, false for production", () => {
+    expect(template.Conditions).toEqual({ IsPreview: { "Fn::Not": [{ "Fn::Equals": [{ Ref: "Suffix" }, ""] }] } });
+    expect(template.Parameters.Suffix.Default).toBe("");
+    expect(section("default")).not.toContain("Suffix");
+    expect(section("preview")).toContain('"Suffix=-preview"');
+    expect(Number(template.Resources.ListenFunction.Properties.Environment.Variables.RECORDINGS_EXPIRE_AT) * 1000).toBe(Date.parse("2027-10-03T00:00:00Z"));
   });
 
   test("names the functions with and without the suffix", () => {

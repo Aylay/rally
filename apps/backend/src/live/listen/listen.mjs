@@ -1,8 +1,12 @@
 // Listens to a match for 14 minutes at most, without AWS. Only the listener that holds the lease writes the match.
 // The next one, started by the guard, opens its own connection first, then takes the lease: nothing is missed.
-import { readSourceMessage } from "../../../../../packages/engine/src/index.ts";
+import { checkState, parseScript } from "../made-up.mjs";
+import { MADE_UP_SEASON, isMatchId } from "../matches.mjs";
 import { checkContact, codeOf } from "../source.mjs";
 import { createConnection } from "./connection.mjs";
+import { createMadeUpSource } from "./made-up-source.mjs";
+import { LABEL_LENGTH, MAX_LABELS, applyReceived, readReceived } from "./received.mjs";
+import { createRecorder } from "./recorder.mjs";
 import { createListenStore } from "./store.mjs";
 import { createTracker } from "./tracker.mjs";
 
@@ -16,43 +20,44 @@ const WRITE_EVERY_MS = 15_000;
 const RETRY_MS = 1_000;
 const TICK_MS = 1_000;
 const BLOCK_MS = 10 * MINUTE_MS;
-const LABEL_LENGTH = 40;
-const MAX_LABELS = 50;
+const NO_CONTACT = "made-up"; // what a made-up match has instead: nobody is called
 
 const isText = (value, format) => typeof value === "string" && format.test(value);
 /** Whether an event is a launch by the guard. */
-export const isLaunch = (event) => isText(event?.matchId, /^\d{4}-\d+$/) && isText(event.launchId, /^[\w-]{1,64}$/)
+export const isLaunch = (event) => isMatchId(event?.matchId) && isText(event.launchId, /^[\w-]{1,64}$/)
   && Number.isFinite(event.startAt);
-
-function parse(data) {
-  try {
-    return JSON.parse(data);
-  } catch {
-    return undefined;
-  }
-}
 
 /**
  * `now()` gives the time in ms. `wait(ms, signal)` resolves after `ms`, or as soon as `signal` is aborted.
- * `eventsUrl(id)` gives the address of the stream of a match.
+ * `eventsUrl(id)` gives the address of the stream of a match. The options after `quarterCloseLeadMs` are those of
+ * the preview, where the messages are recorded and a match can be made up. `draw()` gives a number from 0 to 999.
  */
 export function createListen({
   isLiveEnabled, send, matchesTable, playsTable, readContact, fetch, now, wait, newId, eventsUrl, quarterCloseLeadMs,
+  isPreview = false, recordingsTable, recordingsExpireAt, draw,
 }) {
   return async function listen({ matchId, launchId, startAt }) {
     const log = (reason, fields) => console.log(JSON.stringify({ route: "live-listen", reason, matchId, ...fields }));
     const count = { messages: 0, writes: 0, opens: 0 };
     if (!isLiveEnabled) return log("stopped", { why: "off", ...count });
 
+    const [season, id] = matchId.split("-");
+    const isMadeUp = Number(season) === MADE_UP_SEASON;
+    if (isMadeUp && !isPreview) return log("stopped", { why: "not-preview", ...count });
+
     const store = createListenStore({ send, matchesTable, playsTable, matchId });
-    const id = matchId.split("-")[1];
     const runId = newId();
     const startedAt = now();
     let rev;
     let contact;
+    let script;      // of a made-up match
     let tracker;     // once the lease is taken and the match is read
     let waiting = []; // the messages received before that
     const labels = new Set();
+    const recorder = isPreview ? createRecorder({
+      send, table: recordingsTable, matchId, listener: runId, expiresAt: recordingsExpireAt, now, wait, draw,
+      log: (fields) => log("recording-failed", fields),
+    }) : undefined;
 
     // ----- Stopping -----
     let why; // the first reason found
@@ -88,32 +93,32 @@ export function createListen({
     }
 
     // ----- Messages -----
+    /** Whether the contact is in a message, even written with escaped characters. */
+    const hasContact = ({ event, data }) => [event, data, data.replace(/\\u([\da-f]{4})/gi, (_, code) => String.fromCharCode(parseInt(code, 16)))]
+      .some((text) => text.includes(contact));
+
     /** The label is written down to learn the words of the source. It comes from outside: the contact must not be in it. */
-    function noteLabel(value, message) {
-      const label = typeof value === "string" ? value.trim() : "";
-      if (label === "" || message?.label?.kind === "clock" || labels.has(label) || labels.size >= MAX_LABELS) return;
+    function noteLabel(label) {
+      if (label === "" || labels.has(label) || labels.size >= MAX_LABELS) return;
       labels.add(label);
       if (!label.includes(contact)) log("label", { label: label.slice(0, LABEL_LENGTH) });
     }
 
-    function readMessage({ event, data: raw }, receivedAt) {
+    function readMessage(received, receivedAt) {
       count.messages += 1;
-      const data = parse(raw);
-      if (typeof data !== "object" || data === null) return [];
-      const gameId = event === "game" ? data.id : data.gameid;
-      if (gameId !== undefined && String(gameId) !== id) return [];
-      const message = readSourceMessage(event, data);
-      noteLabel(data.timestr, message);
-      return [{ message, receivedAt }];
+      const read = readReceived(received, id);
+      if (!read) return [];
+      noteLabel(read.label);
+      return [{ message: read.message, receivedAt }];
     }
 
-    function applyMessages({ connection, messages }) {
-      for (const { receivedAt } of messages) tracker.hear(receivedAt);
-      for (const note of tracker.receive(connection, messages.filter(({ message }) => message))) log("note", { note });
+    function applyMessages(batch) {
+      for (const note of applyReceived(tracker, batch)) log("note", { note });
     }
 
     function onMessages(received) {
       const receivedAt = now();
+      recorder?.add(count.opens, receivedAt, received.filter((message) => !hasContact(message)));
       const batch = { connection: count.opens, messages: received.flatMap((message) => readMessage(message, receivedAt)) };
       if (tracker) {
         applyMessages(batch);
@@ -189,6 +194,23 @@ export function createListen({
       }
     }
 
+    /** Finds who to say we are, or the script of a made-up match. Gives the reason why it cannot go on, if any. */
+    async function prepare(live) {
+      if (isMadeUp) {
+        script = parseScript(live.script);
+        contact = NO_CONTACT;
+        return script ? undefined : "script-invalid";
+      }
+      try {
+        let reason;
+        ({ contact, reason } = await checkContact(readContact));
+        return reason;
+      } catch (error) {
+        log("contact-failed", { error: codeOf(error) });
+        return "contact-failed";
+      }
+    }
+
     async function run() {
       const claimed = await insist(() => store.claim(launchId, runId));
       if (!claimed) return;
@@ -196,20 +218,15 @@ export function createListen({
       const isRelay = claimed.live.runUntil > now();
       log("listening", { isRelay });
 
-      let reason;
-      try {
-        ({ contact, reason } = await checkContact(readContact));
-      } catch (error) {
-        log("contact-failed", { error: codeOf(error) });
-        reason = "contact-failed";
-      }
+      const reason = await prepare(claimed.live);
       if (reason) return stop(reason);
       if (signal.aborted) return;
 
       const opening = Promise.withResolvers();
       let isOpened = false;
       const keepOpen = createConnection({
-        fetch, url: eventsUrl(id), contact, now, wait, signal, onMessages,
+        fetch: script ? createMadeUpSource({ id: Number(id), startAt, script, now, wait }) : fetch,
+        url: eventsUrl(id), contact, now, wait, signal, onMessages,
         onOpen() {
           isOpened = true;
           opening.resolve();
@@ -242,14 +259,19 @@ export function createListen({
           await wait(OVERLAP_MS, signal);
         }
         const takenAt = now();
-        const taken = await insist(() => store.take(runId, now(), now() + LEASE_MS));
+        let leaseAt;
+        const taken = await insist(() => {
+          leaseAt = now();
+          return store.take(runId, leaseAt, leaseAt + LEASE_MS);
+        });
         if (!taken) return;
         if (!taken.ok) return stop("replaced");
+        recorder?.start(leaseAt);
         const { live, plays } = await insist(store.load) ?? {};
         if (!live || signal.aborted) return;
 
         rev = live.rev ?? 0;
-        tracker = createTracker({ live, plays, startAt, takenAt, quarterCloseLeadMs });
+        tracker = createTracker({ live, plays, startAt, takenAt, quarterCloseLeadMs, speed: script?.speed });
         waiting.forEach(applyMessages);
         waiting = [];
         await keepWriting();
@@ -257,8 +279,12 @@ export function createListen({
       await connecting;
     }
 
+    const recording = recorder?.run(signal); // apart: the last write of the match does not wait for it
     await Promise.all([guarded(run), guarded(watchTime)]);
     if (tracker && why !== "replaced" && why !== "failed") await writeLast();
+    if (script && why === "ended") log("script-checked", checkState(tracker.state, script));
+    await recording;
+    await recorder?.finish(startedAt + LAST_WRITE_MS);
     log("stopped", { why, ...count });
   };
 }

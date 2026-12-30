@@ -33,7 +33,7 @@ describe("the season", () => {
     const world = await published({ games, now: T - 2 * DAY });
     const match = {
       id: "2027-1", slug: "2027-03-20-sydney-v-geelong", home: "Sydney", away: "Geelong", venue: "S.C.G.", roundName: "Round 1",
-      startAt: T, localTime: "2027-03-20T16:00", follow: "followed",
+      startAt: T, localTime: "2027-03-20T16:00", follow: "followed", score: null,
     };
     const state = { statusCode: 200, serverNow: T - 2 * DAY, isLiveEnabled: true, status: "next", match };
     expect(await world.home()).toEqual(state);
@@ -55,9 +55,9 @@ describe("the season", () => {
     }
     expect(steps).toEqual([
       ["open", 1, [2, 3]],
-      ["next", 3, [2]],       // 1 has started, and the skipped match is still to come
-      ["next", 3, [4, 5, 6]], // the last match of the round is the next one: the rest is the next round
-      ["next", 4, [5, 6]],
+      ["open", 1, [2, 3]],    // 1 has started
+      ["open", 1, [3]],
+      ["open", 3, [4, 5, 6]], // 1 started 5 hours ago, and 3 has started
       ["next", 6, []],
     ]);
   });
@@ -75,7 +75,9 @@ describe("the status", () => {
     { label: "more than one hour before", now: T - HOUR - 1, status: "next" },
     { label: "one hour before", now: T - HOUR, status: "open" },
     { label: "just before", now: T - 1, status: "open" },
-    { label: "at the start", now: T, status: "none" },
+    { label: "at the start", now: T, status: "open" },
+    { label: "just before 5 hours after the start", now: T + 5 * HOUR - 1, status: "open" },
+    { label: "5 hours after the start", now: T + 5 * HOUR, status: "none" },
   ])("$label: $status", async ({ now, status }) => {
     const world = await published({ games: [entry(1, T)], now: T - 2 * HOUR });
     world.now = now;
@@ -91,6 +93,7 @@ describe("the status", () => {
 
   test("a skipped match alone is not the next one", async () => {
     const world = await published({ games: [entry(1, T), entry(2, T + HOUR)], now: T });
+    world.items.set("2027 live#1", { season: { N: "2027" }, sk: { S: "live#1" }, rev: { N: "1" }, state: { S: '{"phase":"full","isConfirmed":true}' }, closed: { S: "{}" } });
     expect(await world.season()).toMatchObject({ status: "none", match: null, upcoming: [{ id: "2027-2", follow: "skipped" }] });
   });
 
@@ -157,7 +160,7 @@ describe("a match", () => {
     const world = await published({ games, now: T - DAY });
     const answer = await world.ask({ view: "match", slug });
     expect(answer).toEqual({
-      statusCode: 200, serverNow: T - DAY, isLiveEnabled: true,
+      statusCode: 200, serverNow: T - DAY, isLiveEnabled: true, status: "scheduled", live: null,
       match: {
         id: "2027-2", slug, home: "Carlton", away: "Essendon", venue: "S.C.G.", roundName: "Round 1",
         startAt: T + HOUR, localTime: "2027-03-20T17:00", follow: "skipped", overlaps: { home: "Sydney", away: "Geelong" },

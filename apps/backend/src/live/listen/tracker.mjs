@@ -3,6 +3,7 @@
 import {
   applyMessage, closeQuestions, createFootballMatch, estimateTime, openGap, reachedTime,
 } from "../../../../../packages/engine/src/index.ts";
+import { isSameTotal } from "../made-up.mjs";
 
 const MINUTE_MS = 60_000;
 const MAX_PLAYS = 99; // written at once: a transaction has 100 items at most, and the match is one of them
@@ -10,11 +11,11 @@ const LAST_WORD_MS = 2 * MINUTE_MS;     // after the confirmation: the time of a
 const UNCONFIRMED_MS = 10 * MINUTE_MS;  // after the end of a match that the source does not confirm
 const BREAKS_MS = { 1: 6 * MINUTE_MS, 2: 20 * MINUTE_MS, 3: 6 * MINUTE_MS }; // expected length, by quarter that ends
 
-const isSameTotal = (a, b) => typeof a === "object" && a !== null
-  && ["home", "away"].every((side) => a[side].goal === b[side].goal && a[side].behind === b[side].behind);
-
-/** `live` and `plays`: the match as it was written, by this listener's predecessor. `takenAt`: when the lease was taken. */
-export function createTracker({ live, plays, startAt, takenAt, quarterCloseLeadMs }) {
+/**
+ * `live` and `plays`: the match as it was written, by this listener's predecessor. `takenAt`: when the lease was taken.
+ * `speed`: of the time of the match, for a made-up one. The other delays are always in real time.
+ */
+export function createTracker({ live, plays, startAt, takenAt, quarterCloseLeadMs, speed = 1 }) {
   let state = live.state ? { ...JSON.parse(live.state), plays } : createFootballMatch();
   let closed = live.closed ? JSON.parse(live.closed) : {};
   let { sourceAt, clockAt, phaseAt } = live;
@@ -54,7 +55,7 @@ export function createTracker({ live, plays, startAt, takenAt, quarterCloseLeadM
   function nextStart() {
     if (state.phase === "before") return { quarter: 1, at: startAt };
     if (state.phase !== "break" || !BREAKS_MS[state.quarter]) return undefined;
-    return { quarter: state.quarter + 1, at: phaseAt + BREAKS_MS[state.quarter] };
+    return { quarter: state.quarter + 1, at: phaseAt + BREAKS_MS[state.quarter] / speed };
   }
 
   return {
@@ -82,7 +83,7 @@ export function createTracker({ live, plays, startAt, takenAt, quarterCloseLeadM
 
     /** Closes what the time alone closes, without any message. */
     closeByTime(now) {
-      if (state.phase === "playing") close(estimateTime(state, Math.max(0, now - clockAt)), state.totals);
+      if (state.phase === "playing") close(estimateTime(state, Math.max(0, now - clockAt) * speed), state.totals);
       const next = quarterCloseLeadMs > 0 ? nextStart() : undefined;
       if (next && now >= next.at - quarterCloseLeadMs) close({ quarter: next.quarter, clock: 0 }, state.totals);
     },

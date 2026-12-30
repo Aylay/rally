@@ -1,7 +1,7 @@
 // The DynamoDB requests of a listener. `send(operation, input)` performs them, so that they can be tested without AWS.
 // The state of the match and the lease are one item: a single condition tells whether a listener may still write.
 import { attempt, number, read, readAll, text } from "../../ws/store.mjs";
-import { MAX_OPENS, keyOf, liveKey } from "../matches.mjs";
+import { MAX_OPENS, keyOf, liveKey, matchKey, readPlays } from "../matches.mjs";
 
 const TYPES = {
   state: text, closed: text, rev: number, phase: text, sourceAt: number, clockAt: number, phaseAt: number,
@@ -9,9 +9,7 @@ const TYPES = {
 };
 const namesOf = (...expressions) => Object.fromEntries([...expressions.join(" ").matchAll(/#(\w+)/g)].map(([name, field]) => [name, field]));
 
-const toPlay = ({ n, side, kind, from, to, receivedAt }) => ({ n, side, kind, from: JSON.parse(from), to: JSON.parse(to), receivedAt });
-
-export function createListenStore({ send, matchesTable, playsTable, matchId }) {
+export function createListenStore({ send, matchesTable, playsTable, recordingsTable, matchId }) {
   const [season, id] = matchId.split("-");
   const Key = keyOf(season, liveKey(id));
   const playKey = (n) => ({ matchId: text(matchId), n: number(n) });
@@ -48,12 +46,19 @@ export function createListenStore({ send, matchesTable, playsTable, matchId }) {
     /** The match as it is written: the live item and its plays, in the order of their numbers. */
     async load() {
       const { Item } = await send("GetItem", { TableName: matchesTable, Key, ConsistentRead: true });
-      const plays = await readAll(send, "Query", {
-        TableName: playsTable, KeyConditionExpression: "matchId = :matchId",
-        ExpressionAttributeValues: { ":matchId": text(matchId) }, ConsistentRead: true,
-      });
-      return { live: read(Item), plays: plays.map(toPlay) };
+      return { live: read(Item), plays: await readPlays(send, playsTable, matchId) };
     },
+
+    /** The match as it is in the calendar. */
+    async loadMatch() {
+      const { Item } = await send("GetItem", { TableName: matchesTable, Key: keyOf(season, matchKey(id)) });
+      return read(Item);
+    },
+
+    /** What the listeners of the match have recorded, in the order of the numbers. */
+    loadRecording: () => readAll(send, "Query", {
+      TableName: recordingsTable, KeyConditionExpression: "runId = :runId", ExpressionAttributeValues: { ":runId": text(matchId) },
+    }),
 
     /** Counts an opening before it is made. Gives the reason why it is not allowed, if any. */
     async bookOpening(now) {

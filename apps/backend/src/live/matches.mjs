@@ -4,9 +4,11 @@ import { number, readAll, text } from "../ws/store.mjs";
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 24 * HOUR_MS;
 export const AGENDA = "agenda";
+export const MADE_UP_SEASON = 2000; // of the made-up matches, on the preview only
 export const MAX_OPENS = 120; // connections to the source for one match, all listeners together
 
 export const matchIdOf = (season, id) => `${season}-${id}`;
+export const isMatchId = (value) => typeof value === "string" && /^\d{4}-\d+$/.test(value);
 export const matchKey = (id) => `match#${id}`;
 export const liveKey = (id) => `live#${id}`; // the match as it is listened to, and the lease of its listener
 export const slugKey = (slug) => `slug#${slug}`;
@@ -27,4 +29,15 @@ export async function readSeason(send, table, season, options) {
     ...options,
   });
   return { agenda: items.find(({ sk }) => sk === AGENDA), matches: items.filter(isMatch).map(toMatch) };
+}
+
+const toPlay = ({ n, side, kind, from, to, receivedAt }) => ({ n, side, kind, from: JSON.parse(from), to: JSON.parse(to), receivedAt });
+
+/** The scoring plays of a match, in the order of their numbers. */
+export async function readPlays(send, table, matchId) {
+  const items = await readAll(send, "Query", {
+    TableName: table, KeyConditionExpression: "matchId = :matchId",
+    ExpressionAttributeValues: { ":matchId": text(matchId) }, ConsistentRead: true,
+  });
+  return items.map(toPlay);
 }
