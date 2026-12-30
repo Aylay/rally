@@ -139,7 +139,7 @@ describe("the end", () => {
 });
 
 describe("in a whole match", () => {
-  const isSave = ({ operation, input, by }) => by === "listen" && (input.TransactItems?.[0].Update ?? input).ExpressionAttributeValues?.[":rev"] !== undefined;
+  const isSave = ({ operation, input, by }) => by === "listen" && input.TableName !== "L" && (input.TransactItems?.[0].Update ?? input).ExpressionAttributeValues?.[":rev"] !== undefined;
 
   /** A made-up match at speed 20, with pages from the start. */
   async function play(prepare) {

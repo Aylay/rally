@@ -1,7 +1,8 @@
 // The room of a match without AWS: rally-live-ws, its tables, its connections and pages that follow the rule of the
 // messages. On top of made-up-world.mjs, which has the guard, the listeners, the public address and the clock.
 import { afterEach, beforeEach, expect, vi } from "vitest";
-import { createFootballMatch } from "../../../packages/engine/src/index.ts";
+import { createFootballMatch, withPresent } from "../../../packages/engine/src/index.ts";
+import { answersIn } from "../src/live/made-up.mjs";
 import { createRoom } from "../src/live/ws/room.mjs";
 import { createStore } from "../src/live/ws/store.mjs";
 import { read } from "../src/ws/store.mjs";
@@ -18,25 +19,47 @@ const { plays: noPlay, ...UNTOUCHED } = createFootballMatch();
 
 /**
  * A page of a visitor. It follows the rule of the messages: a revision that it already has is ignored, one that
- * follows is applied, anything else asks for the whole match.
+ * follows is applied, anything else asks for the whole match. The leaderboard with the highest revision is kept, and
+ * whoever joins after it gets a row. With `isPatient`, the page asks again for what does not come: an answer, or the
+ * leaderboard that follows a new result.
  */
 function createPage(world, matchId, { name, token } = {}) {
-  const page = { matchId, name, token, rev: undefined, state: undefined, plays: new Map(), closed: undefined, received: [], lives: 0, gaps: 0, isOpen: false, id: undefined };
+  const page = { matchId, name, token, rev: undefined, state: undefined, plays: new Map(), closed: undefined, received: [], lives: 0, gaps: 0, isOpen: false, id: undefined, standings: undefined, isPatient: false };
+  const answersNow = () => JSON.stringify(answersIn({ ...page.state, plays: [...page.plays.values()].sort((a, b) => a.n - b.n) }));
+  /** Asks for the match every 10 seconds until `isMet()`, for 2 minutes. */
+  const expectSoon = (isMet, tries = 12) => {
+    if (!page.isPatient || tries === 0) return;
+    const { id } = page;
+    world.at(world.now + 10_000, () => {
+      if (!page.isOpen || page.id !== id || isMet()) return;
+      Promise.resolve(page.send({ action: "sync" })).catch((error) => { world.failure = error; });
+      expectSoon(isMet, tries - 1);
+    });
+  };
   page.receive = (message) => {
     page.received.push(message);
-    if (message.type === "live") {
+    if (message.type === "standings") {
+      if (!(message.rev < page.standings?.rev)) page.standings = { rev: message.rev, rows: message.rows };
+    } else if (message.type === "player_joined") {
+      const { rows, rev } = page.standings ?? {};
+      if (rows && !rows.some(({ name, isBot }) => !isBot && name === message.name)) {
+        page.standings = { rev, rows: withPresent(rows, [message.name]).map(({ id, ...row }) => ({ correct: 0, total: rows[0].total, ...row })) };
+      }
+    } else if (message.type === "live") {
       page.lives += 1;
       if (page.rev !== undefined && message.rev <= page.rev) return;
       if (page.rev === undefined || message.from > page.rev) {
         if (page.rev !== undefined) page.gaps += 1; // otherwise, its first match is still on its way
-        page.send({ action: "sync" });
+        page.sync();
         return;
       }
+      const [rev, before] = [page.rev, page.isPatient && answersNow()];
       for (const { n, play } of message.changed) {
         if (play) page.plays.set(n, play);
         else page.plays.delete(n);
       }
       Object.assign(page, { rev: message.rev, state: message.state, closed: message.closed });
+      if (page.isPatient && answersNow() !== before) expectSoon(() => page.standings?.rev > rev);
     } else if (message.type === "match" && !(message.rev <= page.rev)) {
       Object.assign(page, { rev: message.rev, state: message.state, closed: message.closed, plays: new Map(message.plays.map((play) => [play.n, play])) });
     }
@@ -58,7 +81,12 @@ function createPage(world, matchId, { name, token } = {}) {
   page.send = (message) => (page.isOpen ? world.handle({ route: message.action, connectionId: page.id, body: JSON.stringify(message) }) : undefined);
   page.join = (fields) => page.send({ action: "join", v: 1, name, token, ...fields });
   page.pick = (questionId, choice) => page.send({ action: "pick", questionId, choice });
-  page.sync = () => page.send({ action: "sync" });
+  page.sync = () => {
+    const from = page.received.length;
+    const has = (type) => page.received.slice(from).some((message) => message.type === type);
+    expectSoon(() => has("match") && has("standings"));
+    return page.send({ action: "sync" });
+  };
   page.of = (type) => page.received.filter((message) => message.type === type);
   page.last = () => page.received.at(-1);
   return page;
@@ -168,7 +196,7 @@ export function createRoomWorld({ config, ...options } = {}) {
 const REASONS = [
   "origin", "off", "malformed", "not-preview", "unknown-match", "too-early", "too-late", "ended", "full", "length", "charset", "reserved", "unknown-connection",
   "already-joined", "taken", "match-full", "changing", "send-failed", "failed", "not_joined", "unknown_question", "unknown_choice", "locked",
-  "not_open", "on_hold", "rate_limited",
+  "not_open", "on_hold", "rate_limited", "expired", "standings-failed",
 ];
 
 /** Keeps the logs of a test. After each test, those of the room only have known fields with known values. */

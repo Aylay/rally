@@ -34,6 +34,26 @@ describe("the command", () => {
     expect([...world.items.keys()].every((key) => key.startsWith("2000 "))).toBe(true);
   });
 
+  test("with `late`, the score has one more goal at the first check, 2 minutes after the end; the last one comes after 4", async () => {
+    const world = createMadeUpWorld();
+    const { expected, expectedLate } = await world.play({ script: 1, speed: 20, late: true });
+    expect(expectedLate).toEqual({ ...expected, home: { ...expected.home, goal: expected.home.goal + 1 } });
+    const live = () => world.item(2000, `live#${ID}`);
+    expect(JSON.parse(live().state).totals).toEqual(expected);
+    world.isStopped = false;
+    world.startGuards();
+    const { endedAt } = live();
+    await world.run(endedAt + 6 * MINUTE, () => live().checkedAt !== undefined);
+    const { checkedAt } = live();
+    expect(JSON.parse(live().state).totals).toEqual(expectedLate);
+    await world.run(endedAt + 6 * MINUTE);
+    expect(JSON.parse(live().state).totals).toEqual(expectedLate);
+    const checks = [checkedAt, live().frozenAt].map((at) => Math.floor((at - endedAt) / MINUTE));
+    expect([checks[0] >= 2 && checks[0] <= 3, checks[1] >= 4 && checks[1] <= 5]).toEqual([true, true]);
+    expect(world.outside).toEqual([]);
+    world.isStopped = true;
+  });
+
   test("a match that starts later is launched by the guard, 10 minutes before", async () => {
     const world = createMadeUpWorld();
     world.freezeCalendar();

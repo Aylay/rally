@@ -2,7 +2,7 @@
 import { describe, expect, test } from "vitest";
 import { template } from "./live-stack.mjs";
 import { HOUR, MATCH, ORIGIN, OTHER_MATCH, createRoomWorld, toItem, uuid, watchRoomLogs } from "./live-room-world.mjs";
-import { NOW } from "./made-up-world.mjs";
+import { NOW, SLUG } from "./made-up-world.mjs";
 
 const { reasons } = watchRoomLogs();
 const SECOND = 1_000;
@@ -155,7 +155,7 @@ describe("the messages", () => {
       return body.replace("é", `é${"a".repeat(size - Buffer.byteLength(body))}`);
     };
     expect(await raw(world, page, "sync", sized("sync", 513))).toEqual([0, 0]);
-    expect((await raw(world, page, "sync", sized("sync", 512)))[0]).toBe(1);
+    expect((await raw(world, page, "sync", sized("sync", 512)))[0]).toBe(2); // the match and its leaderboard
   });
 
   test("a connection that is unknown or has expired is ignored", async () => {
@@ -460,7 +460,8 @@ describe("sync", () => {
     const world = openRoom();
     const page = await world.enter(MATCH);
     await world.finish(page.sync());
-    expect(page.last()).toEqual({
+    expect(page.received.map(({ type }) => type)).toEqual(["match", "standings"]);
+    expect(page.received[0]).toEqual({
       type: "match", rev: 0, closed: {}, plays: [], sourceAt: null, heardAt: null, players: 0, serverNow: expect.any(Number),
       state: {
         phase: "before", quarter: 0, clock: 0, lengths: [null, null, null, null], totals: { home: { goal: 0, behind: 0 }, away: { goal: 0, behind: 0 } },
@@ -481,8 +482,9 @@ describe("sync", () => {
       return 100;
     };
     await world.finish(page.sync());
-    const { rev, state, plays, players } = page.last();
-    expect([rev, state.clock, plays.map(({ n }) => n), players, count]).toEqual([9, 70, [1, 2], 1, 2]);
+    const { rev, state, plays, players } = page.of("match").at(-1);
+    expect([rev, state.clock, plays.map(({ n }) => n), players]).toEqual([9, 70, [1, 2], 1]);
+    expect(count).toBe(3); // the third reading is for the leaderboard
     expect(state).not.toHaveProperty("plays");
   });
 });
@@ -585,10 +587,12 @@ describe("the public address", () => {
 test("the functions have the rights that they use, and rally-live-ws uses all of its own", async () => {
   const world = createRoomWorld();
   world.freezeCalendar();
-  const { matchId } = await world.finish(world.guard({ script: 1, speed: 20, delay: 0 }));
+  const { matchId } = await world.finish(world.guard({ script: 1, speed: 20, delay: 0, late: true }));
   const pages = [await world.enter(matchId, ANNA), await world.enter(matchId, ANNA)];
   await world.all(...pages.map((page) => page.pick("match", "home")));
   await world.all(pages[0].sync(), world.read({ view: "home" }));
+  pages.push(await world.enter(matchId, { name: "Ben", token: uuid(9) })); // whom the leaderboard does not have yet
+  await world.all(pages[2].sync(), world.read({ view: "match", slug: SLUG }));
   pages[1].leave({ isSilent: true });
   await world.finish(pages[0].leave());
   await world.run(world.now + 20 * MINUTE, () => world.listeners.every(({ isDone }) => isDone));
@@ -604,4 +608,12 @@ test("the functions have the rights that they use, and rally-live-ws uses all of
   expect([...usedBy("listen")].filter((right) => !givenTo("ListenFunction").has(right))).toEqual([]);
   expect([...usedBy("listen")]).toContain("LiveConnectionsTable DeleteItem");
   expect([...usedBy("read")].filter((right) => !givenTo("ReadFunction").has(right))).toEqual([]);
+  expect([...usedBy("read")]).toContain("LivePlayersTable GetItem");
+  // The guard reads the score again, and finds another one.
+  world.startGuards();
+  await world.run(world.now + 10 * MINUTE);
+  world.isStopped = true;
+  expect(world.item(2000, `live#${matchId.slice(5)}`).frozenAt).toBeDefined();
+  expect([...usedBy("guard")].filter((right) => !givenTo("GuardFunction").has(right))).toEqual([]);
+  for (const right of ["PlaysTable PutItem", "LivePlayersTable Query", "LivePlayersTable PutItem"]) expect([...usedBy("guard")]).toContain(right);
 });

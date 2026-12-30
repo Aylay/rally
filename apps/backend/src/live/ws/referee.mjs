@@ -27,7 +27,3 @@ export function refusalOf(question, live, startAt, at) {
   const { sourceAt, heardAt } = live ?? {};
   return isOnHold({ phase: state.phase, startAt, sourceAt, heardAt }, at) ? "on_hold" : undefined;
 }
-
-/** `{ questionId: choice }`, from the item of a player. */
-export const picksOf = (player) =>
-  Object.fromEntries(FOOTBALL_QUESTIONS.filter(({ id }) => player[id] !== undefined).map(({ id }) => [id, player[id]]));

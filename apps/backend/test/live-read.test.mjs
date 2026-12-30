@@ -21,6 +21,7 @@ async function published({ games, now, ...options }) {
   };
   return Object.assign(world, { handle, ask, home: () => ask({ view: "home" }), season: () => ask({ view: "season" }) });
 }
+const NO_PAST = { past: [], totals: { matches: 0, joined: 0, picks: 0, correct: 0 } };
 const ids = (matches) => matches.map(({ id }) => Number(id.split("-")[1]));
 
 describe("the season", () => {
@@ -38,7 +39,7 @@ describe("the season", () => {
     const state = { statusCode: 200, serverNow: T - 2 * DAY, isLiveEnabled: true, status: "next", match };
     expect(await world.home()).toEqual(state);
     const { upcoming, ...others } = await world.season();
-    expect(others).toEqual(state);
+    expect(others).toEqual({ ...state, ...NO_PAST });
     expect(ids(upcoming)).toEqual([2, 3]);
     expect(upcoming[0]).toMatchObject({ follow: "skipped", overlaps: { home: "Sydney", away: "Geelong" } });
     expect(upcoming[1]).not.toHaveProperty("overlaps");
@@ -112,15 +113,18 @@ describe("the status", () => {
   test("down when the calendar was never read, even after a failure", async () => {
     const world = createCalendar();
     const ask = async () => JSON.parse((await world.createReader()({ method: "GET", query: { view: "season" } })).body);
-    expect(await ask()).toEqual({ serverNow: world.now, isLiveEnabled: true, ...DOWN });
+    expect(await ask()).toEqual({ serverNow: world.now, isLiveEnabled: true, ...DOWN, ...NO_PAST });
     world.answer = () => new Response("", { status: 500 });
     await world.guard();
     expect(await ask()).toMatchObject(DOWN);
   });
 
-  test("down when the switch is off, without reading the table", async () => {
+  test("down when the switch is off: only the past is read", async () => {
     const world = await published({ games: [entry(1, T)], now: T - DAY, isLiveEnabled: false });
-    expect(await world.season()).toEqual({ statusCode: 200, serverNow: T - DAY, isLiveEnabled: false, ...DOWN });
+    expect(await world.season()).toEqual({ statusCode: 200, serverNow: T - DAY, isLiveEnabled: false, ...DOWN, ...NO_PAST });
+    expect(world.requests.map(({ operation, sk }) => sk ?? operation)).toEqual(["agenda", "Query"]);
+    world.requests.length = 0;
+    expect(await world.home()).toMatchObject({ status: "down", match: null });
     expect(world.requests).toEqual([]);
   });
 });
@@ -132,18 +136,18 @@ describe("what is kept in memory", () => {
     expect((await world.home()).status).toBe("next");
     world.now = at + 59_000;
     expect(await world.season()).toMatchObject({ status: "open", serverNow: at + 59_000 });
-    const calendar = ["T", "Query"];
+    const calendar = [["T", "GetItem"], ["T", "Query"]]; // the agenda, then the matches alone
     const room = [["L", "GetItem"], ["C", "Query"]]; // read once the match opens, then kept
-    expect(world.requests.map(({ table, operation }) => [table, operation])).toEqual([calendar, ...room]);
+    expect(world.requests.map(({ table, operation }) => [table, operation])).toEqual([...calendar, ...room]);
     world.now = at + 61_000;
     await world.home();
-    expect(world.requests.map(({ table, operation }) => [table, operation])).toEqual([calendar, ...room, calendar]);
+    expect(world.requests.map(({ table, operation }) => [table, operation])).toEqual([...calendar, ...room, ...calendar]);
   });
 
   test("`serverNow` is taken after the request to the table", async () => {
     const world = await published({ games: [entry(1, T)], now: T - DAY });
     world.latency = 300;
-    expect((await world.home()).serverNow).toBe(T - DAY + 300);
+    expect((await world.home()).serverNow).toBe(T - DAY + 600); // two requests
   });
 
   test("a failure of the table is thrown, and never kept", async () => {
@@ -163,7 +167,7 @@ describe("a match", () => {
     const world = await published({ games, now: T - DAY });
     const answer = await world.ask({ view: "match", slug });
     expect(answer).toEqual({
-      statusCode: 200, serverNow: T - DAY, isLiveEnabled: true, status: "scheduled", players: 0, isFull: false, live: null,
+      statusCode: 200, serverNow: T - DAY, isLiveEnabled: true, status: "scheduled", players: 0, isFull: false, live: null, standings: null, result: null,
       match: {
         id: "2027-2", slug, home: "Carlton", away: "Essendon", venue: "S.C.G.", roundName: "Round 1",
         startAt: T + HOUR, localTime: "2027-03-20T17:00", follow: "skipped", overlaps: { home: "Sydney", away: "Geelong" },

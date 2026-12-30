@@ -95,12 +95,12 @@ export function createTracker({ live, plays, startAt, takenAt, quarterCloseLeadM
       return state.phase === "full" ? Math.max(phaseAt + UNCONFIRMED_MS, takenAt + LAST_WORD_MS) : Infinity;
     },
 
-    /** What to write now. `plays`: every play changed since the last write that succeeded. */
+    /** What to write now. `plays`: every play changed since the last write that succeeded. `state` and `closed`: as objects. */
     draft() {
       const { plays: _, ...rest } = state;
       return {
         fields: { state: JSON.stringify(rest), closed: JSON.stringify(closed), phase: state.phase, sourceAt, clockAt, phaseAt },
-        plays: [...unsaved], version,
+        plays: [...unsaved], version, state, closed,
       };
     },
 

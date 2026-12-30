@@ -36,6 +36,13 @@ Parameters:
     Description: >-
       How long before the expected start of a quarter its first predictions close, in milliseconds.
       0 closes them when the source says that the quarter has started.
+  PlayersKeptUntil:
+    Type: Number
+    Default: 1822521600              # 3 October 2027 at 00:00 UTC, after the end of the season
+    MinValue: 0
+    Description: >-
+      When the players of the matches, their nicknames, their picks and the leaderboards are deleted, in seconds.
+      From this second, they are no longer read either. The counts of each match are kept.
 
 Conditions:
   IsPreview: !Not [!Equals [!Ref Suffix, ""]]   # made-up matches and recordings: never in production
@@ -70,6 +77,8 @@ Resources:
           IS_PREVIEW: !If [IsPreview, "true", "false"]
           RECORDINGS_TABLE: !Ref RecordingsTable
           RECORDINGS_EXPIRE_AT: "1822521600"         # in seconds: after the end of the season
+          PLAYERS_TABLE: !Ref LivePlayersTable
+          PLAYERS_EXPIRE_AT: !Ref PlayersKeptUntil
           CONNECTIONS_TABLE: !Ref LiveConnectionsTable
           # `prod` is written out, so as not to depend on the stage
           ROOM_ENDPOINT: !Sub "https://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
@@ -91,6 +100,12 @@ Resources:
                 - dynamodb:PutItem
                 - dynamodb:Query
               Resource: !GetAtt RecordingsTable.Arn
+            - Effect: Allow          # the leaderboard, from the players and their picks
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:PutItem
+              Resource: !GetAtt LivePlayersTable.Arn
             - Effect: Allow          # the room of the match, without the connections that are gone
               Action:
                 - dynamodb:Query
@@ -198,6 +213,9 @@ Resources:
           SEASON: "2027"
           LIVE_ENABLED: !Ref LiveEnabled
           LISTEN_FUNCTION: !Ref ListenFunction
+          PLAYS_TABLE: !Ref PlaysTable
+          PLAYERS_TABLE: !Ref LivePlayersTable
+          PLAYERS_EXPIRE_AT: !Ref PlayersKeptUntil
           IS_PREVIEW: !If [IsPreview, "true", "false"]
       Policies:
         - Statement:
@@ -208,6 +226,17 @@ Resources:
                 - dynamodb:PutItem
                 - dynamodb:UpdateItem
               Resource: !GetAtt MatchesTable.Arn
+            - Effect: Allow          # the scoring plays, when the score changes after the end
+              Action:
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt PlaysTable.Arn
+            - Effect: Allow          # the players and their picks, to count them, and the leaderboard
+              Action:
+                - dynamodb:Query
+                - dynamodb:PutItem
+              Resource: !GetAtt LivePlayersTable.Arn
             - Effect: Allow          # the contact address that the source asks for
               Action:
                 - ssm:GetParameter
@@ -258,7 +287,7 @@ Resources:
               Action:
                 - dynamodb:Query
               Resource: !GetAtt PlaysTable.Arn
-            - Effect: Allow            # the number of players
+            - Effect: Allow            # the number of players and the leaderboard
               Action:
                 - dynamodb:GetItem
               Resource: !GetAtt LivePlayersTable.Arn
@@ -287,7 +316,7 @@ Resources:
           MATCHES_TABLE: !Ref MatchesTable
           PLAYS_TABLE: !Ref PlaysTable
           PLAYERS_TABLE: !Ref LivePlayersTable
-          PLAYERS_EXPIRE_AT: "1822521600"            # in seconds: after the end of the season
+          PLAYERS_EXPIRE_AT: !Ref PlayersKeptUntil
           CONNECTIONS_TABLE: !Ref LiveConnectionsTable
           ALLOWED_ORIGINS: !Join [",", !Ref AllowedOrigins]
           MAX_CONNECTIONS: !Ref MaxConnections
@@ -306,6 +335,7 @@ Resources:
             - Effect: Allow          # the players, their nicknames and their picks
               Action:
                 - dynamodb:GetItem
+                - dynamodb:Query
                 - dynamodb:PutItem
                 - dynamodb:UpdateItem
               Resource: !GetAtt LivePlayersTable.Arn

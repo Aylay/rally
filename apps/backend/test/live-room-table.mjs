@@ -15,11 +15,16 @@ function meets(condition, item, field, values) {
   const isMet = (term) => {
     const [, name, attribute] = /^(attribute_not_exists|attribute_exists)\((#\w+)\)$/.exec(term) ?? [];
     if (name) return (item?.[field(attribute)] !== undefined) === (name === "attribute_exists");
-    const [, left, right] = /^(#\w+) < (:\w+)$/.exec(term) ?? [];
+    const [, left, sign, right] = /^(#\w+) (<|<=|=|>) (:\w+)$/.exec(term) ?? [];
     if (!left) throw new Error(`unknown condition: ${term}`);
     const known = item?.[field(left)];
-    return known !== undefined && valueOf(known) < valueOf(values[right]);
+    if (known === undefined) return false;
+    const [a, b] = [valueOf(known), valueOf(values[right])];
+    return { "<": a < b, "<=": a <= b, "=": a === b, ">": a > b }[sign];
   };
+  // Parentheses, only around a whole group: `a OR b OR (c AND d)`.
+  const [, before, group] = /^([^(]*(?:\(#\w+\)[^(]*)*)\(([^()]+ AND [^()]+)\)$/.exec(condition) ?? [];
+  if (group) return meets(before.replace(/ OR $/, ""), item, field, values) || meets(group, item, field, values);
   expect(condition.includes(" AND ") && condition.includes(" OR ")).toBe(false);
   return condition.includes(" OR ") ? condition.split(" OR ").some(isMet) : condition.split(" AND ").every(isMet);
 }
@@ -82,9 +87,15 @@ export function createRoomTables() {
   function perform(operation, input) {
     const table = tables[input.TableName];
     if (operation === "GetItem") {
-      expect(input.ConsistentRead).toBe(true);
+      if (input.Key.sk.S !== "standings") expect(input.ConsistentRead).toBe(true);
       used.add(`${input.TableName} GetItem`);
       return { Item: structuredClone(table.get(idOf(input.TableName, input.Key))) };
+    }
+    if (operation === "Query" && input.TableName === "L") {
+      expect([input.KeyConditionExpression, input.ConsistentRead]).toEqual(["matchId = :matchId AND begins_with(sk, :players)", true]);
+      used.add("L Query");
+      const { ":matchId": matchId, ":players": start } = input.ExpressionAttributeValues;
+      return { Items: structuredClone([...table.values()].filter((item) => item.matchId.S === matchId.S && item.sk.S.startsWith(start.S))) };
     }
     if (operation === "Query") {
       expect([input.TableName, input.KeyConditionExpression, Object.keys(input.ExpressionAttributeValues)]).toEqual(["C", "pk = :match", [":match"]]);

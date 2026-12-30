@@ -3,7 +3,7 @@
 import { randomInt } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  DeleteItemCommand, DynamoDBClient, GetItemCommand, QueryCommand, TransactWriteItemsCommand, UpdateItemCommand,
+  DeleteItemCommand, DynamoDBClient, GetItemCommand, PutItemCommand, QueryCommand, TransactWriteItemsCommand, UpdateItemCommand,
 } from "@aws-sdk/client-dynamodb";
 import { ApiGatewayManagementApiClient, PostToConnectionCommand } from "@aws-sdk/client-apigatewaymanagementapi";
 import { createRoom } from "./room.mjs";
@@ -12,8 +12,8 @@ import { createStore } from "./store.mjs";
 const env = process.env;
 const ddb = new DynamoDBClient({});
 const COMMANDS = {
-  DeleteItem: DeleteItemCommand, GetItem: GetItemCommand, Query: QueryCommand, TransactWriteItems: TransactWriteItemsCommand,
-  UpdateItem: UpdateItemCommand,
+  DeleteItem: DeleteItemCommand, GetItem: GetItemCommand, PutItem: PutItemCommand, Query: QueryCommand,
+  TransactWriteItems: TransactWriteItemsCommand, UpdateItem: UpdateItemCommand,
 };
 const wait = (ms, signal) => sleep(ms, undefined, { signal }).catch(() => {}); // aborted: the wait is over
 

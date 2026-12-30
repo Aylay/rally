@@ -29,14 +29,15 @@ export async function readLive(send, matchesTable, matchId) {
 
 /**
  * The score and its plays, which must go together: both are read again if the match was written in the meantime.
- * Undefined until a listener has written it. Without `needsPlays(live)`, the plays are not read.
+ * Undefined until a listener has written it. Without `needsPlays(live)`, the plays are not read. `isAbandoned`: the
+ * source never gave its end.
  */
 export async function readPlayed({ send, matchesTable, playsTable, matchId, needsPlays = () => true }) {
   const getLive = async () => {
     const live = await readLive(send, matchesTable, matchId);
     if (!live?.state) return undefined;
-    const { rev, state, closed, sourceAt, heardAt } = live;
-    return { rev, state: JSON.parse(state), closed: JSON.parse(closed), sourceAt, heardAt };
+    const { rev, state, closed, sourceAt, heardAt, abandonedAt } = live;
+    return { rev, state: JSON.parse(state), closed: JSON.parse(closed), sourceAt, heardAt, isAbandoned: abandonedAt !== undefined };
   };
   let live = await getLive();
   if (!live || !needsPlays(live)) return live;
