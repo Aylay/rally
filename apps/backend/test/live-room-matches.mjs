@@ -40,9 +40,9 @@ function truthOf({ script, speed, corrections = 0 }, startAt) {
   const said = (quarter) => (quarter < 1 ? -Infinity : first[quarter - 1].at);
   const windows = new Map(FOOTBALL_QUESTIONS.map(({ id, kind, quarter, from }) => {
     if (id === "match") return [id, { opensAt: -Infinity, closesAt: said(4), toldAt: said(4) }];
-    if (kind !== "window") return [id, { opensAt: said(quarter - 1), closesAt: said(quarter), toldAt: said(quarter) }];
+    if (kind !== "window") return [id, { opensAt: said(quarter - 1), opening: { quarter: quarter - 1, clock: 0 }, closesAt: said(quarter), toldAt: said(quarter) }];
     const [opensAt, closesAt] = from === 600 ? [said(quarter), reaches(quarter, 480)] : [reaches(quarter, 480), reaches(quarter, 1_080)];
-    return [id, { opensAt, closesAt, toldAt: said(quarter), isByTime: true }];
+    return [id, { opensAt, opening: { quarter, clock: from === 600 ? 0 : 480 }, closesAt, toldAt: said(quarter), isByTime: true }];
   }));
   return { messages, windows, startAt, endsAt: messages.at(-1).at };
 }
@@ -72,16 +72,18 @@ const lastSignAt = (time, { messages }, hearing) => Math.max(...hearing.filter((
 const WRITTEN_MS = 600; // from a message to the table, with the reading that follows a lease
 
 /**
- * Why a pick should not have been accepted, or undefined. `late`: it was over in the script, but nobody had heard so.
+ * Why a pick should not have been accepted, or undefined. `early`: it came just before its question opened, but the
+ * match that the room has read for it, `seen`, already had the opening. Nothing else excuses an early pick. `late`: it was over in the script, but nobody had heard so.
  * `unwritten`: a listener had heard so, and was writing it. The first word of a connection is the last one of the source, which may be 15 seconds old in the match.
  */
-function judge({ at, questionId }, truth, hearing, speed) {
+function judge({ at, questionId, seen }, truth, hearing, speed) {
   const { messages, windows, startAt } = truth;
-  const { opensAt, closesAt, toldAt, isByTime } = windows.get(questionId);
+  const { opensAt, opening, closesAt, toldAt, isByTime } = windows.get(questionId);
   const silentMs = at - lastSignAt(at, truth, hearing);
   if (at > startAt && silentMs > DEAF_MS + 1) return { fault: `${questionId} was accepted ${silentMs} ms after the last sign of the source` };
   if (at - closesAt > DEAF_MS + 1) return { fault: `${questionId} was accepted ${Math.round(at - closesAt)} ms after its end` };
-  if (at < opensAt - 1) return { fault: `${questionId} was not open yet` };
+  const isEarly = at < opensAt - 1;
+  if (isEarly && !(seen && compareTimes(seen, opening) >= 0)) return { fault: `${questionId} was not open yet` };
   const heardAt = (time) => Math.min(...hearing.filter(({ until }) => until > time).map(({ from }) => Math.max(from, time)));
   const last = messages.findLast((message) => message.at <= at && hearing.some(({ openedAt, from, until }) => (message.at >= openedAt || at >= from) && message.at < until && from <= at));
   if (last?.time) {
@@ -91,7 +93,7 @@ function judge({ at, questionId }, truth, hearing, speed) {
     }));
     if (at - lastHeardAt > HOLD_MS) return { fault: `${questionId} was accepted ${at - lastHeardAt} ms after the last word` };
   }
-  if (at < closesAt + (isByTime ? 2 : 0)) return {};
+  if (at < closesAt + (isByTime ? 2 : 0)) return isEarly ? { early: opensAt - at } : {};
   const isSteady = hearing.some(({ from, until }) => from <= toldAt - 1_000 && until > closesAt + 1_000);
   if (isSteady && at <= closesAt + (isByTime ? 2 : WRITTEN_MS)) return { unwritten: at - closesAt };
   const limit = Math.max(closesAt + (hearing.some(({ openedAt }) => openedAt > toldAt && openedAt <= at) ? 15_000 / speed : 0), heardAt(toldAt)) + WRITTEN_MS;
@@ -256,7 +258,7 @@ export function testGroup(group) {
   const { logged } = watchRoomLogs();
   test(`${group}, ${MATCHES} made-up matches with a room: every page has the match, and no pick comes out of its time`, async () => {
     const wrong = [];
-    const seen = { accepted: 0, unwritten: 0, latePicks: 0, latestMs: 0, verdicts: 0, refused: 0, onHold: 0, lives: 0, gaps: 0, connected: 0, relays: 0, dead: 0, killed: 0, betweenWriteAndSend: 0, failed: 0, standings: 0, noResult: 0, whole: 0, late: 0, noResultLate: 0 };
+    const seen = { accepted: 0, early: 0, earliestMs: 0, unwritten: 0, latePicks: 0, latestMs: 0, verdicts: 0, refused: 0, onHold: 0, lives: 0, gaps: 0, connected: 0, relays: 0, dead: 0, killed: 0, betweenWriteAndSend: 0, failed: 0, standings: 0, noResult: 0, whole: 0, late: 0, noResultLate: 0 };
     for (let i = 0; i < MATCHES; i++) {
       const before = logged().length;
       const { world, matchId, command, expected, expectedLate, atTheEnd, truth, pages, armed, speed, hearing } = await play(group, i);
@@ -288,8 +290,10 @@ export function testGroup(group) {
 
       // The picks.
       for (const pick of world.picks) {
-        const { fault, late, unwritten } = judge(pick, truth, hearing, speed);
+        const { fault, early, late, unwritten } = judge(pick, truth, hearing, speed);
         if (fault) tell(fault);
+        if (early !== undefined) seen.early += 1;
+        seen.earliestMs = Math.max(seen.earliestMs, Math.round(early ?? 0));
         if (unwritten !== undefined) seen.unwritten += 1;
         if (late !== undefined) seen.latePicks += 1;
         seen.latestMs = Math.max(seen.latestMs, Math.round(late ?? unwritten ?? 0));

@@ -103,7 +103,7 @@ export function createRoomWorld({ config, ...options } = {}) {
     sockets: new Map(), // connection → page
     pages: [],
     events: [],         // { route, connectionId, at, statusCode }
-    picks: [],          // { at, matchId, playerId, questionId, choice }: the choices written, with the time of their event
+    picks: [],          // { at, matchId, playerId, questionId, choice, seen }: the choices written, with the time of their event and the state of the match that the room has read for them
     posts: [],          // { by, connectionId, message, at }
     onPost: undefined,
     connectionsOf: (matchId) => [...world.room.connections.values()].map(read).filter(({ pk }) => pk === `match#${matchId}`).map(({ sk }) => sk),
@@ -134,14 +134,16 @@ export function createRoomWorld({ config, ...options } = {}) {
     const process = world.createProcess("ws");
     const at = world.now;
     const send = world.sendFor(process);
+    let seen; // the state of the match, as the table gave it to the room
     const handle = createRoom({
       store: createStore({
         async send(operation, input) {
           const answer = await send(operation, input);
+          if (operation === "GetItem" && input.TableName === "M" && input.Key.sk.S.startsWith("live#")) seen = answer.Item?.state && JSON.parse(answer.Item.state.S);
           if (operation === "UpdateItem" && input.TableName === "L") {
             world.picks.push({
               at, matchId: input.Key.matchId.S, playerId: input.Key.sk.S.slice("player#".length),
-              questionId: input.ExpressionAttributeNames["#question"], choice: input.ExpressionAttributeValues[":choice"].S,
+              questionId: input.ExpressionAttributeNames["#question"], choice: input.ExpressionAttributeValues[":choice"].S, seen,
             });
           }
           return answer;
