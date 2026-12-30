@@ -81,7 +81,7 @@ describe("the score of a match", () => {
     const { plays, ...state } = { ...createFootballMatch(), phase: "playing", quarter: 2, clock: 61, totals: TOTALS };
     const play = { side: "home", kind: "goal", from: { quarter: 1, clock: 5 }, to: { quarter: 1, clock: 5 }, receivedAt: T };
     const answer = await world.match();
-    expect(Object.keys(answer)).toEqual(["statusCode", "serverNow", "isLiveEnabled", "status", "match", "live"]);
+    expect(Object.keys(answer)).toEqual(["statusCode", "serverNow", "isLiveEnabled", "status", "match", "players", "isFull", "live"]);
     expect(answer.live).toEqual({ rev: 8, state, closed: { q1_win: {} }, sourceAt: T + HOUR, plays: [{ n: 1, ...play }, { n: 2, ...play }] });
   });
 
@@ -97,8 +97,8 @@ describe("the score of a match", () => {
     world.write(1, { rev: 1 });
     world.addPlay(1, 1);
     let count = 0;
-    world.before = (operation) => {
-      if (operation !== "Query" || ++count > 2) return;
+    world.before = (operation, { TableName }) => {
+      if (operation !== "Query" || TableName !== "P" || ++count > 2) return;
       Promise.resolve().then(() => { world.write(1, { rev: 1 + count, clock: 100 + count }); world.addPlay(1, 1 + count); }); // just after the plays are read
     };
     const { live } = await world.match();
@@ -139,17 +139,18 @@ describe("what is kept of a match", () => {
     const world = await published({ now: T - MINUTE });
     await world.match();
     await world.match();
-    expect(world.requests.length).toBe(6);
+    expect(world.requests.length).toBe(8); // three for the match each time, and two for its room, which is kept
     world.now = T + 3 * HOUR;
     world.write(1, { phase: "full", isConfirmed: true });
     await world.match();
-    const count = world.requests.length;
+    const countOfMatch = () => world.requests.filter(({ table }) => table === "T" || table === "P").length; // its room is read more often
+    const count = countOfMatch();
     world.now += 59 * SECOND;
     await world.match();
-    expect(world.requests.length).toBe(count);
+    expect(countOfMatch()).toBe(count);
     world.now += SECOND;
     await world.match();
-    expect(world.requests.length).toBeGreaterThan(count);
+    expect(countOfMatch()).toBeGreaterThan(count);
   });
 
   test("twenty matches at most: the oldest leaves first", async () => {
@@ -163,7 +164,7 @@ describe("what is kept of a match", () => {
       await world.ask({ view: "match", slug: slugs[i] });
       return world.requests.length - before;
     };
-    expect([await countOf(1), await countOf(20), await countOf(0)]).toEqual([0, 0, 5]);
+    expect([await countOf(1), await countOf(20), await countOf(0)]).toEqual([0, 0, 7]); // the room leaves with its match
   });
 });
 

@@ -1,6 +1,7 @@
-// RallyMatches and RallyPlays in memory. Interprets the few DynamoDB expressions of the live scores, and
+// RallyMatches and RallyPlays in memory, beside the tables of the room. Interprets the few DynamoDB expressions of the live scores, and
 // throws on anything else. Like DynamoDB, it refuses a name or a value that is unknown or not used.
 import { expect } from "vitest";
+import { createRoomTables } from "./live-room-table.mjs";
 
 const failure = (name, fields) => Object.assign(new Error(name), { name }, fields);
 const compare = {
@@ -118,5 +119,8 @@ export function createTable() {
       return {};
     },
   };
-  return { items, plays, perform: (operation, input) => operations[operation](input) };
+  const room = createRoomTables();
+  /** Starts a request, and gives the function that ends it. */
+  const begin = (operation, input) => (room.isOurs(operation, input) ? room.begin(operation, input) : () => operations[operation](input));
+  return { items, plays, room, begin, perform: (operation, input) => begin(operation, input)() };
 }

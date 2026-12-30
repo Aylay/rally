@@ -12,5 +12,5 @@ function listOf(tag, key) {
 
 export const template = parse(read("live/template.yaml"), {
   customTags: [intrinsic("!Ref", "Ref"), intrinsic("!Sub", "Fn::Sub"), intrinsic("!GetAtt", "Fn::GetAtt"),
-    listOf("!Equals", "Fn::Equals"), listOf("!Not", "Fn::Not"), listOf("!If", "Fn::If")],
+    listOf("!Equals", "Fn::Equals"), listOf("!Not", "Fn::Not"), listOf("!If", "Fn::If"), listOf("!Join", "Fn::Join")],
 });

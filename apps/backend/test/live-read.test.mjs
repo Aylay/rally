@@ -33,7 +33,7 @@ describe("the season", () => {
     const world = await published({ games, now: T - 2 * DAY });
     const match = {
       id: "2027-1", slug: "2027-03-20-sydney-v-geelong", home: "Sydney", away: "Geelong", venue: "S.C.G.", roundName: "Round 1",
-      startAt: T, localTime: "2027-03-20T16:00", follow: "followed", score: null,
+      startAt: T, localTime: "2027-03-20T16:00", follow: "followed", score: null, players: 0,
     };
     const state = { statusCode: 200, serverNow: T - 2 * DAY, isLiveEnabled: true, status: "next", match };
     expect(await world.home()).toEqual(state);
@@ -131,10 +131,12 @@ describe("what is kept in memory", () => {
     expect((await world.home()).status).toBe("next");
     world.now = at + 59_000;
     expect(await world.season()).toMatchObject({ status: "open", serverNow: at + 59_000 });
-    expect(world.requests.map(({ operation }) => operation)).toEqual(["Query"]);
+    const calendar = ["T", "Query"];
+    const room = [["L", "GetItem"], ["C", "Query"]]; // read once the match opens, then kept
+    expect(world.requests.map(({ table, operation }) => [table, operation])).toEqual([calendar, ...room]);
     world.now = at + 61_000;
     await world.home();
-    expect(world.requests.map(({ operation }) => operation)).toEqual(["Query", "Query"]);
+    expect(world.requests.map(({ table, operation }) => [table, operation])).toEqual([calendar, ...room, calendar]);
   });
 
   test("`serverNow` is taken after the request to the table", async () => {
@@ -160,7 +162,7 @@ describe("a match", () => {
     const world = await published({ games, now: T - DAY });
     const answer = await world.ask({ view: "match", slug });
     expect(answer).toEqual({
-      statusCode: 200, serverNow: T - DAY, isLiveEnabled: true, status: "scheduled", live: null,
+      statusCode: 200, serverNow: T - DAY, isLiveEnabled: true, status: "scheduled", players: 0, isFull: false, live: null,
       match: {
         id: "2027-2", slug, home: "Carlton", away: "Essendon", venue: "S.C.G.", roundName: "Round 1",
         startAt: T + HOUR, localTime: "2027-03-20T17:00", follow: "skipped", overlaps: { home: "Sydney", away: "Geelong" },

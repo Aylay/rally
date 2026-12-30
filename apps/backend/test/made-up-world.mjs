@@ -9,15 +9,17 @@ import { createRead } from "../src/live/read/read.mjs";
 import { read } from "../src/ws/store.mjs";
 import { createTable } from "./live-table.mjs";
 import { MINUTE, SEASON, utc } from "./live-world.mjs";
+import { createHeap } from "./listen-world.mjs";
+import { ROOM_TABLES } from "./live-room-table.mjs";
 
 export const NOW = utc("2027-01-10T10:00:00");
 export const EXPIRE_AT = 1_822_521_600;
 export const SLUG = "2000-01-01-test-home-v-test-away";
 const NEVER = new Promise(() => {});
 
-/** The three tables, by name. The recordings are here, the others in live-table.mjs. */
+/** The tables, by name. The recordings are here, the others in live-table.mjs. */
 function createTables() {
-  const { items, plays, perform } = createTable();
+  const { items, plays, room, begin } = createTable();
   const recordings = new Map(); // `runId n` → item
   const others = {
     PutItem({ Item, ConditionExpression, ExpressionAttributeNames, ExpressionAttributeValues }) {
@@ -35,12 +37,12 @@ function createTables() {
     },
   };
   return {
-    items, plays, recordings,
-    perform(operation, input) {
-      if (input.TableName === "R") return others[operation](input);
+    items, plays, recordings, room,
+    begin(operation, input) {
+      if (input.TableName === "R") return () => others[operation](input);
       const isPlays = operation === "Query" && input.KeyConditionExpression.startsWith("matchId");
-      if (operation !== "TransactWriteItems") expect(input.TableName).toBe(isPlays ? "P" : "M");
-      return perform(operation, input);
+      if (operation !== "TransactWriteItems" && !ROOM_TABLES.includes(input.TableName)) expect(input.TableName).toBe(isPlays ? "P" : "M");
+      return begin(operation, input);
     },
   };
 }
@@ -48,20 +50,20 @@ function createTables() {
 export function createMadeUpWorld({ seed = "world", now = NOW, isPreview = true, isLiveEnabled = true, quarterCloseLeadMs = 0, latency } = {}) {
   const rng = makeRng(`${seed}:made-up`);
   const between = (min, max) => min + Math.floor(rng() * (max - min + 1));
-  const { items, plays, recordings, perform } = createTables();
+  const { items, plays, recordings, room, begin } = createTables();
   const world = {
-    now, items, plays, recordings, rng, between,
+    now, items, plays, recordings, room, rng, between,
     listeners: [],        // { launch, isDead, isDone, timers }
     launches: [],
     requests: [],         // { operation, input, by, at }: `by` is "guard", "listen", "read" or "replay"
     outside: [],          // the calls to the source or to the contact: there must be none
-    onRequest: undefined, // (operation, input, process) → "fail", "killed", or how long it takes in ms
+    onRequest: undefined, // (operation, input, process) → "fail", "throttled", "killed", or how long it takes in ms
     fetch: undefined,     // of a real match
+    post: undefined,      // (input, signal, process): a message to a connection of the room
   };
 
-  const timers = new Set();
-  let order = 0;
-  const at = (time, action) => { timers.add({ time, order: order++, action }); };
+  const timers = createHeap();
+  const at = (time, action) => { timers.push({ time, action }); };
   const sleep = (ms) => new Promise((resolve) => { at(world.now + ms, resolve); });
   const settle = async () => { for (let i = 0; i < 60; i++) await null; };
 
@@ -84,12 +86,16 @@ export function createMadeUpWorld({ seed = "world", now = NOW, isPreview = true,
     world.requests.push({ operation, input, by: process.by, at: world.now });
     const outcome = world.onRequest?.(operation, input, process);
     if (outcome === "killed") process.isDead = true;
+    const end = outcome === "fail" || outcome === "throttled" ? undefined : begin(operation, input);
     const total = typeof outcome === "number" ? outcome : latency?.() ?? between(5, 100);
     await sleep(total / 2);
     let answer, error;
     try {
       if (outcome === "fail") throw Object.assign(new Error("x"), { name: "InternalServerError" });
-      answer = perform(operation, input);
+      if (outcome === "throttled") {
+        throw Object.assign(new Error("x"), { name: "TransactionCanceledException", CancellationReasons: input.TransactItems.map(() => ({ Code: "ThrottlingError" })) });
+      }
+      answer = end();
     } catch (e) {
       error = e;
     }
@@ -112,6 +118,7 @@ export function createMadeUpWorld({ seed = "world", now = NOW, isPreview = true,
     world.listeners.push(process);
     process.promise = createListen({
       isPreview, isLiveEnabled, send: sendFor(process), matchesTable: "M", playsTable: "P", recordingsTable: "R", recordingsExpireAt: EXPIRE_AT,
+      connectionsTable: "C", post: (input, signal) => world.post(input, signal, process),
       readContact: outside("contact"), fetch: outside("fetch"), now: () => world.now, wait: waitFor(process), newId: () => `run-${++ids}`,
       eventsUrl: (id) => `https://source.test/events/${id}`, quarterCloseLeadMs, draw: world.draw ?? (() => between(0, 999)),
     })(launch).then(() => {
@@ -133,7 +140,7 @@ export function createMadeUpWorld({ seed = "world", now = NOW, isPreview = true,
       calendarUrl: "https://source.test/calendar", calendarLimitMs: 15_000,
     })(event);
   };
-  const reader = createRead({ send: sendFor(createProcess("read")), now: () => world.now, table: "M", playsTable: "P", season: SEASON, isLiveEnabled, isPreview });
+  const reader = createRead({ send: sendFor(createProcess("read")), now: () => world.now, table: "M", playsTable: "P", playersTable: "L", connectionsTable: "C", maxConnections: 50, season: SEASON, isLiveEnabled, isPreview });
   world.read = async (query) => {
     const { statusCode, body } = await world.finish(reader({ method: "GET", query }));
     return { statusCode, ...JSON.parse(body) };
@@ -147,10 +154,8 @@ export function createMadeUpWorld({ seed = "world", now = NOW, isPreview = true,
     for (;;) {
       await settle();
       if (isOver()) return;
-      let next;
-      for (const timer of timers) if (!next || timer.time < next.time || (timer.time === next.time && timer.order < next.order)) next = timer;
-      if (!next || next.time > time) break;
-      timers.delete(next);
+      if (!timers.next || timers.next.time > time) break;
+      const next = timers.pop();
       world.now = Math.max(world.now, next.time);
       next.action();
     }
@@ -179,6 +184,7 @@ export function createMadeUpWorld({ seed = "world", now = NOW, isPreview = true,
     })();
   };
   world.at = at;
+  Object.assign(world, { createProcess, sendFor, waitFor });
   world.item = (season, sk) => read(items.get(`${season} ${sk}`));
   world.stateOf = (matchId) => {
     const [season, id] = matchId.split("-");

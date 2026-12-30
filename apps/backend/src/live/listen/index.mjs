@@ -5,8 +5,9 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  DynamoDBClient, GetItemCommand, PutItemCommand, QueryCommand, TransactWriteItemsCommand, UpdateItemCommand,
+  DeleteItemCommand, DynamoDBClient, GetItemCommand, PutItemCommand, QueryCommand, TransactWriteItemsCommand, UpdateItemCommand,
 } from "@aws-sdk/client-dynamodb";
+import { ApiGatewayManagementApiClient, PostToConnectionCommand } from "@aws-sdk/client-apigatewaymanagementapi";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import { within } from "../source.mjs";
 import { createListen, isLaunch } from "./listen.mjs";
@@ -21,9 +22,10 @@ const env = process.env;
 // refused when the first answer was lost, as if the lease had been taken by another one.
 const ddb = new DynamoDBClient({ maxAttempts: 1 });
 const ssm = new SSMClient({});
+const api = new ApiGatewayManagementApiClient({ endpoint: env.ROOM_ENDPOINT });
 const COMMANDS = {
-  GetItem: GetItemCommand, PutItem: PutItemCommand, Query: QueryCommand, TransactWriteItems: TransactWriteItemsCommand,
-  UpdateItem: UpdateItemCommand,
+  DeleteItem: DeleteItemCommand, GetItem: GetItemCommand, PutItem: PutItemCommand, Query: QueryCommand,
+  TransactWriteItems: TransactWriteItemsCommand, UpdateItem: UpdateItemCommand,
 };
 const readContact = async (abortSignal) =>
   (await ssm.send(new GetParameterCommand({ Name: env.CONTACT_PARAMETER }), { abortSignal })).Parameter?.Value;
@@ -54,6 +56,8 @@ const listen = createListen({
   ...stack,
   isLiveEnabled: env.LIVE_ENABLED === "true", // missing: off
   readContact: () => within(AWS_LIMIT_MS, readContact),
+  connectionsTable: env.CONNECTIONS_TABLE,
+  post: (input, abortSignal) => api.send(new PostToConnectionCommand(input), { abortSignal }),
   fetch,
   now: Date.now,
   wait: (ms, signal) => sleep(ms, undefined, { signal }).catch(() => {}), // aborted: the wait is over

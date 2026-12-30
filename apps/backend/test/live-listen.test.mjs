@@ -587,7 +587,7 @@ describe("the end", () => {
     clock(world, 1, 10);
     await world.run(START + 15 * MINUTE);
     expect(logged().at(-1)).toEqual({
-      route: "live-listen", reason: "stopped", matchId: "2027-40308", why: "time", messages: 2, writes: world.writes.length, opens: 1,
+      route: "live-listen", reason: "stopped", matchId: "2027-40308", why: "time", messages: 2, writes: world.writes.length, opens: 1, sent: 0, failed: 0,
     });
   });
 });

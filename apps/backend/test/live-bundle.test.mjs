@@ -48,9 +48,10 @@ const script = (events) => importWithoutSdk
 const env = { CONTACT_PARAMETER: "/rally/source-contact", SEASON: "2027" };
 
 describe.each([
-  { name: "listen", sdk: ["@aws-sdk/client-dynamodb", "@aws-sdk/client-ssm"] },
+  { name: "listen", sdk: ["@aws-sdk/client-apigatewaymanagementapi", "@aws-sdk/client-dynamodb", "@aws-sdk/client-ssm"] },
   { name: "guard", sdk: ["@aws-sdk/client-dynamodb", "@aws-sdk/client-lambda", "@aws-sdk/client-ssm"] },
   { name: "read", sdk: ["@aws-sdk/client-dynamodb"] },
+  { name: "ws", sdk: ["@aws-sdk/client-apigatewaymanagementapi", "@aws-sdk/client-dynamodb"] },
 ])("live $name bundle", ({ name, sdk }) => {
   test("is a single module, with its package.json", () => {
     expect(readdirSync(folder(name)).sort()).toEqual(["index.mjs", "package.json"]);
@@ -102,7 +103,7 @@ describe("live listen bundle", () => {
   test.each(["false", "TRUE", "1", "", undefined])("does not listen when LIVE_ENABLED is %j", (value) => {
     const lines = run("listen", script(JSON.stringify([LAUNCH])), { ...env, ...(value !== undefined && { LIVE_ENABLED: value }) });
     expect(lines).toEqual([
-      { log: { route: "live-listen", reason: "stopped", matchId: "2027-40308", why: "off", messages: 0, writes: 0, opens: 0 } }, {},
+      { log: { route: "live-listen", reason: "stopped", matchId: "2027-40308", why: "off", messages: 0, writes: 0, opens: 0, sent: 0, failed: 0 } }, {},
     ]);
   });
 
@@ -227,6 +228,74 @@ describe("live read, connected", () => {
 
   test.each(OFF)("is down when LIVE_ENABLED is %j", (value) => {
     expect(ask(value, "GET", { view: "home" })).toMatchObject({ requests: [], body: { isLiveEnabled: false, status: "down", match: null } });
+  });
+});
+
+describe("live ws, connected", () => {
+  // Prints the requests and the answers of several events, with the address that the messages are sent to.
+  const script = (events, items = {}) => importWithoutSdk
+    .replace('" {}"', '" extends globalThis.Fake {}"')
+    .replace(/const \{ handler[\s\S]*$/, `
+      const print = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+      console.log = (line) => print({ log: JSON.parse(line) });
+      const items = ${JSON.stringify(items)};
+      globalThis.Fake = class {
+        constructor(input) { this.input = input; if (input?.endpoint) print({ endpoint: input.endpoint }); }
+        async send({ constructor, input }, options) {
+          if (constructor.name === "PostToConnectionCommand") return print({ to: input.ConnectionId, isLimited: options.abortSignal instanceof AbortSignal, ...JSON.parse(input.Data) });
+          const tables = input.TransactItems?.map((item) => Object.values(item)[0].TableName) ?? [input.TableName];
+          print([constructor.name, ...tables, input.Key?.sk.S ?? null]);
+          return constructor.name === "QueryCommand" ? { Items: [] } : { Item: items[input.Key?.sk.S] };
+        }
+      };
+      const { handler } = await import(bundle);
+      for (const event of ${JSON.stringify(events)}) print({ answer: await handler(event) });
+    `);
+  const event = (routeKey, others) => ({ requestContext: { routeKey, connectionId: "c", domainName: "d.test", stage: "prod" }, ...others });
+  const enter = (match = "2027-7") => event("$connect", { headers: { Origin: "https://a.test" }, queryStringParameters: { match } });
+  const env = {
+    MATCHES_TABLE: "M", PLAYS_TABLE: "P", PLAYERS_TABLE: "L", CONNECTIONS_TABLE: "C", PLAYERS_EXPIRE_AT: "1822521600",
+    ALLOWED_ORIGINS: "https://b.test,https://a.test", MAX_CONNECTIONS: "50", LIVE_ENABLED: "true", IS_PREVIEW: "false",
+  };
+  const match = { follow: { S: "followed" }, startAt: { N: String(Date.now()) } };
+  const without = (name) => Object.fromEntries(Object.entries(env).filter(([key]) => key !== name));
+  const statusOf = (lines) => lines.at(-1).answer.statusCode;
+
+  test("connects, joins, picks and asks for the match, on the API of the event", () => {
+    const connection = { matchId: { S: "2027-7" }, expiresAt: { N: "9e9" }, playerId: { S: "p" }, name: { S: "Anna" } };
+    const lines = run("ws", script([
+      enter(), event("sync", { body: '{"action":"sync"}' }), event("pick", { body: '{"action":"pick","questionId":"q1_win","choice":"home"}' }),
+    ], { "match#7": match, match: connection }), env);
+    expect(lines).toEqual([
+      { endpoint: "https://d.test/prod" },
+      ["GetItemCommand", "M", "match#7"], ["GetItemCommand", "M", "live#7"], ["QueryCommand", "C", null], ["TransactWriteItemsCommand", "C", "C", null],
+      { answer: { statusCode: 200 } },
+      ["GetItemCommand", "C", "match"], ["GetItemCommand", "M", "live#7"], ["GetItemCommand", "L", "count"],
+      { to: "c", isLimited: true, type: "match", rev: 0, state: expect.any(Object), closed: {}, plays: [], sourceAt: null, players: 0, serverNow: expect.any(Number) },
+      { answer: { statusCode: 200 } },
+      ["GetItemCommand", "C", "match"], ["GetItemCommand", "M", "live#7"], ["UpdateItemCommand", "L", "player#p"],
+      { to: "c", isLimited: true, type: "pick_ok", questionId: "q1_win", choice: "home" },
+      { answer: { statusCode: 200 } },
+    ]);
+  });
+
+  test("a missing variable closes the room", () => {
+    const connect = (variables, match_ = "2027-7") => statusOf(run("ws", script([enter(match_)], { "match#7": match }), variables));
+    expect(connect(without("ALLOWED_ORIGINS"))).toBe(403);
+    expect(connect(without("MAX_CONNECTIONS"))).toBe(503);
+    for (const value of OFF) expect(connect({ ...without("LIVE_ENABLED"), ...(value !== undefined && { LIVE_ENABLED: value }) })).toBe(503);
+  });
+
+  test("a made-up match is refused in production, without a request", () => {
+    for (const value of OFF) {
+      const variables = { ...without("IS_PREVIEW"), ...(value !== undefined && { IS_PREVIEW: value }) };
+      const lines = run("ws", script([enter("2000-7")], { "match#7": match }), variables);
+      expect(lines).toEqual([
+        { endpoint: "https://d.test/prod" }, // the client, which sends nothing by itself
+        { log: { route: "live-ws", event: "$connect", reason: "not-preview" } }, { answer: { statusCode: 404 } },
+      ]);
+    }
+    expect(statusOf(run("ws", script([enter("2000-7")], { "match#7": match }), { ...env, IS_PREVIEW: "true" }))).toBe(200);
   });
 });
 
