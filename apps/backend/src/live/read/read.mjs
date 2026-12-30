@@ -1,16 +1,16 @@
 // The calendar of the football season and the score of its matches, as they are published.
 // No AWS here: `send(operation, input)` performs the requests, and `now()` gives the time in ms.
 import { read } from "../../ws/store.mjs";
+import { countPlayers, listConnections } from "../connections.mjs";
 import {
-  AGENDA, DAY_MS, HOUR_MS, MADE_UP_SEASON, byStart, keyOf, liveKey, matchIdOf, matchKey, readPlays, readSeason, slugKey, toMatch,
+  AGENDA, DAY_MS, HOUR_MS, MADE_UP_SEASON, byStart, keyOf, matchIdOf, matchKey, readSeason, slugKey, toMatch,
 } from "../matches.mjs";
+import { isOnHold, readPlayed } from "../played.mjs";
 
 const CACHE_MS = 60_000;          // for the calendar and a confirmed match
-const LIVE_CACHE_MS = 15_000;     // for a match being played
-const MAX_CACHED = 20;            // matches
-const MAX_TRIES = 3;
+const LIVE_CACHE_MS = 15_000;     // for a match being played, and for every room
+const MAX_CACHED = 20;            // matches, and rooms
 const PLAYED_MS = 5 * HOUR_MS;    // a match is shown first until this long after its start, at most
-const SILENCE_MS = 120_000;       // without a word of the source, the score is on hold
 const SLUG = /^\d{4}-\d{2}-\d{2}(-[a-z0-9]+)+-v(-[a-z0-9]+)+$/;
 const SLUG_LENGTH = 200;
 
@@ -27,20 +27,25 @@ const publish = ({ season, id, slug, home, away, venue, roundName, startAt, loca
 });
 
 /** Where a match is. `state`: the one that its listener wrote, undefined at first. */
-function statusOf({ follow, startAt }, { state, sourceAt } = {}, now) {
+function statusOf({ follow, startAt }, { state, sourceAt, heardAt } = {}, now) {
   if (follow !== "followed") return "scheduled";
   if (state?.isConfirmed) return "final";
-  if (!state || state.phase === "before") return startAt - now > HOUR_MS ? "scheduled" : "open";
-  if (state.phase === "full") return "checking";
-  return state.phase === "playing" && now - sourceAt > SILENCE_MS ? "hold" : "live";
+  const phase = state?.phase ?? "before";
+  if (phase === "full") return "checking";
+  if (isOnHold({ phase, startAt, sourceAt, heardAt }, now)) return "hold";
+  if (phase === "before") return startAt - now > HOUR_MS ? "scheduled" : "open";
+  return "live";
 }
 
 const hasBegun = (played) => played?.state !== undefined && played.state.phase !== "before";
 const scoreOf = ({ state: { phase, quarter, clock, totals } }) => ({ phase, quarter, clock, totals });
 
-export function createRead({ send, now, table, playsTable, season, isLiveEnabled, isPreview = false }) {
+export function createRead({
+  send, now, table, playsTable, playersTable, connectionsTable, maxConnections, season, isLiveEnabled, isPreview = false,
+}) {
   let cached; // { calendar, until }, for this instance
   const kept = new Map(); // public identifier → { match, played, until }, from the oldest to the newest
+  const rooms = new Map(); // public identifier → { players, isFull, until }, in the same order
 
   async function getCalendar() {
     const at = now();
@@ -69,24 +74,6 @@ export function createRead({ send, now, table, playsTable, season, isLiveEnabled
     return last && await getMatch(matchIdOf(MADE_UP_SEASON, last.id));
   }
 
-  /** The score and its plays, which must go together: both are read again if the match was written in the meantime. */
-  async function readPlayed(match) {
-    const matchId = matchIdOf(match.season, match.id);
-    const getLive = async () => {
-      const live = await getItem(match.season, liveKey(match.id), { ConsistentRead: true });
-      return live?.state && { rev: live.rev, state: JSON.parse(live.state), closed: JSON.parse(live.closed), sourceAt: live.sourceAt };
-    };
-    let live = await getLive();
-    if (!hasBegun(live)) return live;
-    for (let i = 0; i < MAX_TRIES; i++) {
-      const plays = await readPlays(send, playsTable, matchId);
-      const before = live;
-      live = await getLive();
-      if (live.rev === before.rev) return { ...live, plays };
-    }
-    throw new Error("match-changing");
-  }
-
   /** What is known of a match, or undefined. Kept in memory once the match has started. */
   async function getPlayed(match) {
     if (match.follow !== "followed") return undefined;
@@ -94,7 +81,7 @@ export function createRead({ send, now, table, playsTable, season, isLiveEnabled
     const known = kept.get(matchId);
     if (known && now() < known.until) return known.played;
     const at = now();
-    const played = await readPlayed(match);
+    const played = await readPlayed({ send, matchesTable: table, playsTable, matchId, needsPlays: hasBegun });
     kept.delete(matchId);
     if (match.startAt <= at || hasBegun(played)) {
       // An address leads to one match: a made-up match takes the one of the previous match.
@@ -103,6 +90,33 @@ export function createRead({ send, now, table, playsTable, season, isLiveEnabled
       if (kept.size > MAX_CACHED) kept.delete(kept.keys().next().value);
     }
     return played;
+  }
+
+  /** `{ players, isFull }` as last read, if it can still be used. Nobody can be in a room that has never opened. */
+  function knownRoom({ id, follow, startAt }) {
+    if (follow !== "followed" || startAt - now() > HOUR_MS) return { players: 0, isFull: maxConnections <= 0 };
+    const known = rooms.get(id);
+    return known && now() < known.until ? known : undefined;
+  }
+
+  async function readRoom({ id }) {
+    const at = now();
+    const [players, connections] = await Promise.all([
+      countPlayers(send, playersTable, id), listConnections(send, connectionsTable, id, at),
+    ]);
+    rooms.delete(id);
+    rooms.set(id, { players, isFull: connections.length >= maxConnections, until: at + LIVE_CACHE_MS });
+    if (rooms.size > MAX_CACHED) rooms.delete(rooms.keys().next().value);
+  }
+
+  /** What `describe()` gives, with the room of its match. The time passes during a reading: it is then described again. */
+  async function withRoom(describeNow) {
+    for (;;) {
+      const state = describeNow();
+      const room = state.match && knownRoom(state.match);
+      if (room || !state.match) return { state, room };
+      await readRoom(state.match);
+    }
   }
 
   /** The followed match being played, with what is known of it, or undefined. A confirmed one leaves its place. */
@@ -143,9 +157,11 @@ export function createRead({ send, now, table, playsTable, season, isLiveEnabled
   async function answerSeason(isWhole) {
     const calendar = isLiveEnabled ? await getCalendar() : { matches: [] };
     const current = await getCurrent(calendar);
-    const serverNow = now();
-    const { upcoming, ...state } = describe(calendar, current, serverNow);
-    return respond(200, { serverNow, isLiveEnabled, ...state, ...(isWhole && { upcoming }) });
+    const { state: { upcoming, match, ...state }, room } = await withRoom(() => {
+      const serverNow = now();
+      return { serverNow, isLiveEnabled, ...describe(calendar, current, serverNow) };
+    });
+    return respond(200, { ...state, match: match && { ...match, players: room.players }, ...(isWhole && { upcoming }) });
   }
 
   /** The match at an address, or undefined. */
@@ -164,10 +180,11 @@ export function createRead({ send, now, table, playsTable, season, isLiveEnabled
     if (!match) return respond(404, { error: "unknown-match" });
     const other = match.overlaps && await getMatch(match.overlaps);
     const played = await getPlayed(match);
-    const serverNow = now();
-    return respond(200, {
-      serverNow, isLiveEnabled, status: statusOf(match, played, serverNow), match: publish(match, other), live: hasBegun(played) ? played : null,
+    const { state, room: { players, isFull } } = await withRoom(() => {
+      const serverNow = now();
+      return { serverNow, isLiveEnabled, status: statusOf(match, played, serverNow), match: publish(match, other) };
     });
+    return respond(200, { ...state, players, isFull, live: hasBegun(played) ? played : null });
   }
 
   return async function handle({ method, query }) {

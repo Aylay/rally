@@ -1,9 +1,10 @@
 // The match as a listener knows it: the state of the engine, the closed questions, and what is not written yet.
 // Pure: the time is always given. The rules of the match are in the engine.
 import {
-  applyMessage, closeQuestions, createFootballMatch, estimateTime, openGap, reachedTime,
+  applyMessage, closeQuestions, createFootballMatch, openGap, reachedTime,
 } from "../../../../../packages/engine/src/index.ts";
 import { isSameTotal } from "../made-up.mjs";
+import { momentAt } from "../played.mjs";
 
 const MINUTE_MS = 60_000;
 const MAX_PLAYS = 99; // written at once: a transaction has 100 items at most, and the match is one of them
@@ -83,7 +84,7 @@ export function createTracker({ live, plays, startAt, takenAt, quarterCloseLeadM
 
     /** Closes what the time alone closes, without any message. */
     closeByTime(now) {
-      if (state.phase === "playing") close(estimateTime(state, Math.max(0, now - clockAt) * speed), state.totals);
+      if (state.phase === "playing") close(momentAt(state, clockAt, now, speed), state.totals);
       const next = quarterCloseLeadMs > 0 ? nextStart() : undefined;
       if (next && now >= next.at - quarterCloseLeadMs) close({ quarter: next.quarter, clock: 0 }, state.totals);
     },

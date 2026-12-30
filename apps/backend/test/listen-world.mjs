@@ -17,7 +17,7 @@ const encoder = new TextEncoder();
 const aborted = () => new DOMException("aborted", "AbortError");
 
 /** Timers in order of time, then of creation. */
-function createHeap() {
+export function createHeap() {
   const heap = [];
   const isBefore = (a, b) => a.time < b.time || (a.time === b.time && a.order < b.order);
   let order = 0;
@@ -56,7 +56,7 @@ export function createListenWorld({
 } = {}) {
   const rng = makeRng(`${seed}:world`);
   const between = (min, max) => min + Math.floor(rng() * (max - min + 1));
-  const { items, plays, perform } = createTable();
+  const { items, plays, room, perform } = createTable();
 
   // ----- Clock -----
   const timers = createHeap();
@@ -70,7 +70,7 @@ export function createListenWorld({
   const settle = async () => { for (let i = 0; i < 60; i++) await null; };
 
   const world = {
-    now, items, plays, games, rng, between,
+    now, items, plays, room, games, rng, between,
     listeners: [],            // every listener started: { launch, isDead, isDone, timers, connections }
     launches: [],             // { at, launch }: the calls made by the guard
     opened: [],               // { at, listener }: the calls to the source
@@ -80,6 +80,7 @@ export function createListenWorld({
     maxConnections: 0,
     copies: () => 1,          // how many times a launch is delivered
     onRequest: undefined,     // (operation, input, listener) → "fail", "lost", "late", "killed" or "killed-lost"
+    post: async () => { throw new Error("nobody is in the room"); },
     onOpen: undefined,        // (listener) → a status, "unreachable" or "silent"
   };
   const item = (sk) => read(items.get(`${SEASON} ${sk}`));
@@ -250,8 +251,8 @@ export function createListenWorld({
     const listener = createProcess(launch);
     world.listeners.push(listener);
     listener.promise = createListen({
-      isLiveEnabled, send: sendFor(listener), matchesTable: "M", playsTable: "P", readContact,
-      fetch: fetchFor(listener), now: () => world.now, wait: waitFor(listener), newId: () => `run-${++ids}`,
+      isLiveEnabled, send: sendFor(listener), matchesTable: "M", playsTable: "P", connectionsTable: "C", readContact,
+      fetch: fetchFor(listener), post: (input, signal) => world.post(input, signal), now: () => world.now, wait: waitFor(listener), newId: () => `run-${++ids}`,
       eventsUrl: (id) => `https://source.test/events/${id}`, quarterCloseLeadMs,
     })(launch).then(() => {
       listener.isDone = true;

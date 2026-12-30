@@ -24,11 +24,11 @@ export function entry(id, startAt, { round = 1, home = `Home ${id}`, away = `Awa
 }
 
 export function createCalendar({ now = utc("2027-03-01T00:00:00"), games = [], isLiveEnabled = true, readContact = async () => CONTACT } = {}) {
-  const { items, plays, perform } = createTable();
+  const { items, plays, room, perform } = createTable();
   const world = {
-    now, games, items, plays,
+    now, games, items, plays, room,
     calls: [],           // the requests to the source
-    requests: [],        // { operation, sk, at }: the requests to the table
+    requests: [],        // { operation, sk, table, at }: the requests to the table
     latency: 0,          // the duration of a request to the table, in ms
     before: undefined,   // called before each request to the table: it can fail
     answer: undefined,   // replaces the answer of the source
@@ -37,7 +37,7 @@ export function createCalendar({ now = utc("2027-03-01T00:00:00"), games = [], i
   let launchCount = 0;
   const request = async (operation, input) => {
     await world.before?.(operation, input);
-    world.requests.push({ operation, sk: (input.Key ?? input.Item)?.sk.S, at: world.now });
+    world.requests.push({ operation, sk: (input.Key ?? input.Item)?.sk.S, table: input.TableName, at: world.now });
     world.now += world.latency;
     return perform(operation, input);
   };
@@ -54,7 +54,7 @@ export function createCalendar({ now = utc("2027-03-01T00:00:00"), games = [], i
     ...options,
   });
   const createReader = (options) => createRead({
-    send: request, now: () => world.now, table: "T", playsTable: "P", season: SEASON, isLiveEnabled, ...options,
+    send: request, now: () => world.now, table: "T", playsTable: "P", playersTable: "L", connectionsTable: "C", maxConnections: 50, season: SEASON, isLiveEnabled, ...options,
   });
   const item = (sk) => read(items.get(`${SEASON} ${sk}`));
   return Object.assign(world, {

@@ -2,7 +2,8 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
   Rally live — keeps the calendar of the football season, read from the public source of the live scores,
-  publishes it, and listens to the followed matches. The preview stack can also play a made-up match.
+  publishes it, listens to the followed matches, and holds the room of each match over WebSocket. The preview stack
+  can also play a made-up match.
   This stack is separate from the basketball backend, and shares nothing with it.
 
 # One template, two stacks, like ../template.yaml. The preview stack takes its parameters from the
@@ -17,12 +18,17 @@ Parameters:
   AllowedOrigins:
     Type: CommaDelimitedList
     Default: "https://rally.lucas-attali.me"
-    Description: Origins whose pages may read the calendar.
+    Description: Origins whose pages may read the calendar and connect to the WebSocket API.
+  MaxConnections:
+    Type: Number
+    Default: 50
+    MinValue: 0
+    Description: Connections accepted at the same time in the room of a match. 0 closes the rooms.
   LiveEnabled:
     Type: String
     Default: "false"
     AllowedValues: ["true", "false"]
-    Description: Whether the calendar is read and the matches are listened to. When off, only a probe calls the source.
+    Description: Whether the calendar is read and the matches are listened to, and the rooms open. When off, only a probe calls the source.
   QuarterCloseLeadMs:
     Type: Number
     Default: 0
@@ -64,6 +70,9 @@ Resources:
           IS_PREVIEW: !If [IsPreview, "true", "false"]
           RECORDINGS_TABLE: !Ref RecordingsTable
           RECORDINGS_EXPIRE_AT: "1822521600"         # in seconds: after the end of the season
+          CONNECTIONS_TABLE: !Ref LiveConnectionsTable
+          # `prod` is written out, so as not to depend on the stage
+          ROOM_ENDPOINT: !Sub "https://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
       Policies:
         - Statement:
             - Effect: Allow          # the match and the lease of its listener
@@ -82,13 +91,21 @@ Resources:
                 - dynamodb:PutItem
                 - dynamodb:Query
               Resource: !GetAtt RecordingsTable.Arn
+            - Effect: Allow          # the room of the match, without the connections that are gone
+              Action:
+                - dynamodb:Query
+                - dynamodb:DeleteItem
+              Resource: !GetAtt LiveConnectionsTable.Arn
+            - Effect: Allow          # sends the score to the room
+              Action:
+                - execute-api:ManageConnections
+              Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/prod/POST/@connections/*"
             - Effect: Allow          # the contact address that the source asks for
               Action:
                 - ssm:GetParameter
               Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/rally/source-contact"
 
-  # --- Tables. LivePlayersTable and LiveConnectionsTable are not used yet. MatchesTable and PlaysTable are kept
-  # for good, even without the stack. ---
+  # --- Tables. MatchesTable and PlaysTable are kept for good, even without the stack. ---
 
   MatchesTable:                     # the calendar, the agenda of the guard, and the matches listened to
     Type: AWS::DynamoDB::Table
@@ -210,7 +227,7 @@ Resources:
               MaximumRetryAttempts: 0
               MaximumEventAgeInSeconds: 60
 
-  # Public GET endpoint: publishes the calendar and the scores. Read-only.
+  # Public GET endpoint: publishes the calendar, the scores and the number of players. Read-only.
   ReadFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -224,11 +241,14 @@ Resources:
         Variables:
           MATCHES_TABLE: !Ref MatchesTable
           PLAYS_TABLE: !Ref PlaysTable
+          PLAYERS_TABLE: !Ref LivePlayersTable
+          CONNECTIONS_TABLE: !Ref LiveConnectionsTable
+          MAX_CONNECTIONS: !Ref MaxConnections
           SEASON: "2027"
           LIVE_ENABLED: !Ref LiveEnabled
           IS_PREVIEW: !If [IsPreview, "true", "false"]
       Policies:
-        - Statement:                   # least privilege: this Lambda only reads the calendar and the scores
+        - Statement:                   # least privilege: this Lambda only reads
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
@@ -238,11 +258,122 @@ Resources:
               Action:
                 - dynamodb:Query
               Resource: !GetAtt PlaysTable.Arn
+            - Effect: Allow            # the number of players
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt LivePlayersTable.Arn
+            - Effect: Allow            # whether the room is full
+              Action:
+                - dynamodb:Query
+              Resource: !GetAtt LiveConnectionsTable.Arn
       FunctionUrlConfig:
         AuthType: NONE                 # public endpoint (non-sensitive data, read-only)
         Cors:
           AllowOrigins: !Ref AllowedOrigins
           AllowMethods: ["GET"]
+
+  # --- WebSocket: the room of a match, its players and their picks ---
+
+  WsFunction:                        # ONE Lambda for every route ($connect / join / pick / sync / $disconnect)
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "rally-live-ws${Suffix}"
+      CodeUri: ../dist/live/ws/      # built from src/live/ws/ by `pnpm backend:build`
+      Handler: index.handler
+      MemorySize: 256
+      Timeout: 10
+      Environment:
+        Variables:
+          MATCHES_TABLE: !Ref MatchesTable
+          PLAYS_TABLE: !Ref PlaysTable
+          PLAYERS_TABLE: !Ref LivePlayersTable
+          PLAYERS_EXPIRE_AT: "1822521600"            # in seconds: after the end of the season
+          CONNECTIONS_TABLE: !Ref LiveConnectionsTable
+          ALLOWED_ORIGINS: !Join [",", !Ref AllowedOrigins]
+          MAX_CONNECTIONS: !Ref MaxConnections
+          LIVE_ENABLED: !Ref LiveEnabled
+          IS_PREVIEW: !If [IsPreview, "true", "false"]
+      Policies:
+        - Statement:
+            - Effect: Allow          # the match, and where it is
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt MatchesTable.Arn
+            - Effect: Allow          # its scoring plays
+              Action:
+                - dynamodb:Query
+              Resource: !GetAtt PlaysTable.Arn
+            - Effect: Allow          # the players, their nicknames and their picks
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt LivePlayersTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt LiveConnectionsTable.Arn
+            - Effect: Allow          # sends messages; `prod` is written out, a !Ref would be circular
+              Action:
+                - execute-api:ManageConnections
+              Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/prod/POST/@connections/*"
+
+  # SAM has no shorthand for WebSocket → the ApiGatewayV2 API is written by hand.
+  WebSocketApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub "rally-live-ws${Suffix}"
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: "$request.body.action"   # the client sends {"action":"join", ...}
+
+  WsIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref WebSocketApi
+      IntegrationType: AWS_PROXY
+      IntegrationMethod: POST
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WsFunction.Arn}/invocations"
+
+  ConnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref WebSocketApi, RouteKey: "$connect", Target: !Sub "integrations/${WsIntegration}" }
+  DisconnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref WebSocketApi, RouteKey: "$disconnect", Target: !Sub "integrations/${WsIntegration}" }
+  JoinRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref WebSocketApi, RouteKey: "join", Target: !Sub "integrations/${WsIntegration}" }
+  PickRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref WebSocketApi, RouteKey: "pick", Target: !Sub "integrations/${WsIntegration}" }
+  SyncRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref WebSocketApi, RouteKey: "sync", Target: !Sub "integrations/${WsIntegration}" }
+
+  WsStage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: [ConnectRoute, JoinRoute, PickRoute, SyncRoute]   # a route must exist before its settings
+    Properties:
+      ApiId: !Ref WebSocketApi
+      StageName: prod
+      AutoDeploy: true
+      RouteSettings:                 # requests per second, then burst, for the whole API
+        $connect: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 20 }
+        join: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 20 }
+        pick: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 }
+        sync: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 50 }
+
+  WsInvokePermission:                # allows API Gateway to invoke the Lambda
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WsFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/*/*"
 
 Outputs:
   ListenFunctionName:
@@ -250,3 +381,6 @@ Outputs:
   ReadUrl:
     Description: Public URL of the calendar
     Value: !GetAtt ReadFunctionUrl.FunctionUrl
+  WebSocketUrl:
+    Description: WSS URL of the rooms
+    Value: !Sub "wss://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/${WsStage}"

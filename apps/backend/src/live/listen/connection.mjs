@@ -8,7 +8,7 @@ const SILENCE_MS = 30_000; // the source sends something every 10 seconds, even 
 const STEADY_MS = 60_000;  // a connection that has lasted this long was a good one
 const DELAYS_MS = [2, 4, 8, 15, 30, 60].map((seconds) => seconds * 1000);
 
-export function createConnection({ fetch, url, contact, now, wait, signal, onOpen, onMessages }) {
+export function createConnection({ fetch, url, contact, now, wait, signal, onOpen, onHeard, onMessages }) {
   /** Opens one connection and reads it until it is lost. Never throws, except what `onOpen` and `onMessages` throw. */
   async function read() {
     const closing = new AbortController();
@@ -16,6 +16,11 @@ export function createConnection({ fetch, url, contact, now, wait, signal, onOpe
     signal.addEventListener("abort", close, { once: true });
     const result = { status: null, heldMs: 0 };
     let heardAt = now();
+    /** Any byte counts, even a line that is not a message. */
+    function hear() {
+      heardAt = now();
+      onHeard(heardAt);
+    }
     let limitMs = ANSWER_LIMIT_MS;
 
     async function watchSilence() {
@@ -45,15 +50,15 @@ export function createConnection({ fetch, url, contact, now, wait, signal, onOpe
         result.status = status;
         if (status !== 200 || !body || closing.signal.aborted) return;
         const openedAt = now();
-        heardAt = openedAt;
         limitMs = SILENCE_MS;
+        hear();
         own(onOpen);
         let messages = [];
         const split = createSplitter((message) => messages.push(message));
         try {
           for await (const chunk of body) {
             if (closing.signal.aborted) break;
-            heardAt = now();
+            hear();
             split(chunk);
             if (messages.length > 0) own(() => onMessages(messages));
             messages = [];

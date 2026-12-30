@@ -8,10 +8,10 @@ import { createSplitter } from "../src/live/sse.mjs";
 
 const CONTACT = "listen@example.test";
 const SPEED = 100;
-let server, url, calls, answer, stopping, lost, received, booked, openCount;
+let server, url, calls, answer, stopping, lost, received, heard, booked, openCount;
 
 beforeEach(async () => {
-  [calls, lost, received, booked, openCount] = [[], [], [], 0, 0];
+  [calls, lost, received, heard, booked, openCount] = [[], [], [], [], 0, 0];
   stopping = new AbortController();
   server = createServer((request, response) => {
     calls.push({ url: request.url, agent: request.headers["user-agent"] });
@@ -31,6 +31,7 @@ const keepOpen = (reasonAfter = Infinity) => createConnection({
   fetch, url, contact: CONTACT, now: () => Date.now() * SPEED, signal: stopping.signal,
   wait: (ms, signal) => sleep(ms / SPEED, undefined, { signal }).catch(() => {}),
   onOpen() { openCount += 1; },
+  onHeard(at) { heard.push(at); },
   onMessages(messages) { received.push(...messages); },
 })({
   book: async () => (++booked > reasonAfter ? "enough" : undefined),
@@ -46,6 +47,28 @@ test("sends the contact, and gives the messages as they come", async () => {
   expect(openCount).toBe(1);
   stopping.abort();
   expect(await running).toEqual({});
+});
+
+test("tells each sign of the source: its answer, then every chunk, even a comment alone or half a line", async () => {
+  let send;
+  answer = (response) => { start(response); send = (text) => response.write(text); };
+  const running = keepOpen();
+  await vi.waitFor(() => expect([openCount, heard.length]).toEqual([1, 1]));
+  for (const [i, text] of [": \n", ":", " x\n\n", "data: 1\n\n"].entries()) {
+    send(text);
+    await vi.waitFor(() => expect(heard.length).toBe(i + 2));
+  }
+  expect(received.length).toBe(1);
+  expect(heard.toSorted((a, b) => a - b)).toEqual(heard);
+  stopping.abort();
+  await running;
+});
+
+test("a refusal is not a sign of the source", async () => {
+  answer = (response) => { response.writeHead(500); response.end("x"); };
+  const running = keepOpen(1);
+  await running;
+  expect([lost.length, heard]).toEqual([1, []]);
 });
 
 test("the source sees the connection close when the listener stops", async () => {
@@ -93,7 +116,8 @@ test("a defect of the reader is not taken for a failure of the source", async ()
   answer = (response) => { start(response); response.write("data: a\n\n"); };
   const defect = new Error("defect");
   await expect(createConnection({
-    fetch, url, contact: CONTACT, now: Date.now, signal: stopping.signal, onOpen() {}, onMessages() { throw defect; },
+    fetch, url, contact: CONTACT, now: Date.now, signal: stopping.signal, onOpen() {}, onHeard() {},
+    onMessages() { throw defect; },
     wait: (ms, signal) => sleep(ms, undefined, { signal }).catch(() => {}),
   })({ book: async () => undefined, onLost() {} })).rejects.toBe(defect);
 });

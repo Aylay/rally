@@ -7,6 +7,7 @@ import { createConnection } from "./connection.mjs";
 import { createMadeUpSource } from "./made-up-source.mjs";
 import { LABEL_LENGTH, MAX_LABELS, applyReceived, readReceived } from "./received.mjs";
 import { createRecorder } from "./recorder.mjs";
+import { createRoom } from "./room.mjs";
 import { createListenStore } from "./store.mjs";
 import { createTracker } from "./tracker.mjs";
 
@@ -29,21 +30,24 @@ export const isLaunch = (event) => isMatchId(event?.matchId) && isText(event.lau
 
 /**
  * `now()` gives the time in ms. `wait(ms, signal)` resolves after `ms`, or as soon as `signal` is aborted.
- * `eventsUrl(id)` gives the address of the stream of a match. The options after `quarterCloseLeadMs` are those of
- * the preview, where the messages are recorded and a match can be made up. `draw()` gives a number from 0 to 999.
+ * `eventsUrl(id)` gives the address of the stream of a match. `post(input, signal)` sends a message to a connection of
+ * the room. The options after `quarterCloseLeadMs` are those of the preview, where the messages are recorded and a
+ * match can be made up. `draw()` gives a number from 0 to 999.
  */
 export function createListen({
-  isLiveEnabled, send, matchesTable, playsTable, readContact, fetch, now, wait, newId, eventsUrl, quarterCloseLeadMs,
-  isPreview = false, recordingsTable, recordingsExpireAt, draw,
+  isLiveEnabled, send, matchesTable, playsTable, connectionsTable, readContact, fetch, post, now, wait, newId, eventsUrl,
+  quarterCloseLeadMs, isPreview = false, recordingsTable, recordingsExpireAt, draw,
 }) {
   return async function listen({ matchId, launchId, startAt }) {
     const log = (reason, fields) => console.log(JSON.stringify({ route: "live-listen", reason, matchId, ...fields }));
     const count = { messages: 0, writes: 0, opens: 0 };
-    if (!isLiveEnabled) return log("stopped", { why: "off", ...count });
+    const room = createRoom({ send, table: connectionsTable, matchId, post, now, wait, log });
+    const logStopped = (reason) => log("stopped", { why: reason, ...count, ...room.count });
+    if (!isLiveEnabled) return logStopped("off");
 
     const [season, id] = matchId.split("-");
     const isMadeUp = Number(season) === MADE_UP_SEASON;
-    if (isMadeUp && !isPreview) return log("stopped", { why: "not-preview", ...count });
+    if (isMadeUp && !isPreview) return logStopped("not-preview");
 
     const store = createListenStore({ send, matchesTable, playsTable, matchId });
     const runId = newId();
@@ -52,6 +56,7 @@ export function createListen({
     let contact;
     let script;      // of a made-up match
     let tracker;     // once the lease is taken and the match is read
+    let heardAt;     // the last sign of the source: written with the match, it never causes a write
     let waiting = []; // the messages received before that
     const labels = new Set();
     const recorder = isPreview ? createRecorder({
@@ -132,7 +137,8 @@ export function createListen({
     let renewAt = 0;
     /** One try. True once written, false when the lease is lost, undefined when it is not known. */
     async function write(fields) {
-      const draft = tracker.draft();
+      const { version, plays, fields: known } = tracker.draft();
+      const draft = { version, plays, fields: { ...known, heardAt } };
       const at = now();
       rev += 1;
       try {
@@ -142,9 +148,11 @@ export function createListen({
         if (!isWritten) {
           why = "replaced"; // whatever the reason was: nothing else may be written
           stop(why);
+          room.close();
           return false;
         }
         tracker.saved(draft);
+        room.written(rev, draft); // not awaited
         count.writes += 1;
         renewAt = at + WRITE_EVERY_MS;
         return true;
@@ -227,6 +235,7 @@ export function createListen({
       const keepOpen = createConnection({
         fetch: script ? createMadeUpSource({ id: Number(id), startAt, script, now, wait }) : fetch,
         url: eventsUrl(id), contact, now, wait, signal, onMessages,
+        onHeard(at) { heardAt = at; },
         onOpen() {
           isOpened = true;
           opening.resolve();
@@ -271,6 +280,8 @@ export function createListen({
         if (!live || signal.aborted) return;
 
         rev = live.rev ?? 0;
+        room.open(rev);
+        heardAt = Math.max(heardAt ?? 0, live.heardAt ?? 0) || undefined;
         tracker = createTracker({ live, plays, startAt, takenAt, quarterCloseLeadMs, speed: script?.speed });
         waiting.forEach(applyMessages);
         waiting = [];
@@ -282,9 +293,10 @@ export function createListen({
     const recording = recorder?.run(signal); // apart: the last write of the match does not wait for it
     await Promise.all([guarded(run), guarded(watchTime)]);
     if (tracker && why !== "replaced" && why !== "failed") await writeLast();
+    await room.finish(startedAt + LAST_WRITE_MS);
     if (script && why === "ended") log("script-checked", checkState(tracker.state, script));
     await recording;
     await recorder?.finish(startedAt + LAST_WRITE_MS);
-    log("stopped", { why, ...count });
+    logStopped(why);
   };
 }

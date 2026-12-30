@@ -7,7 +7,7 @@ import { build } from "esbuild";
 const at = (path) => fileURLToPath(new URL(`../${path}`, import.meta.url));
 
 await rm(at("dist"), { recursive: true, force: true });
-for (const name of ["ws", "stats", "ingest", "feed", "live/listen", "live/guard", "live/read"]) {
+for (const name of ["ws", "stats", "ingest", "feed", "live/listen", "live/guard", "live/read", "live/ws"]) {
   await build({
     absWorkingDir: at("."),
     entryPoints: [at(`src/${name}/index.mjs`)],

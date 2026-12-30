@@ -3,6 +3,7 @@ import { number, readAll, text } from "../ws/store.mjs";
 
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 24 * HOUR_MS;
+export const FOLLOWED_MS = 5 * HOUR_MS; // a match is listened to, and its room is open, until this long after its start
 export const AGENDA = "agenda";
 export const MADE_UP_SEASON = 2000; // of the made-up matches, on the preview only
 export const MAX_OPENS = 120; // connections to the source for one match, all listeners together

@@ -33,7 +33,7 @@ describe("the season", () => {
     const world = await published({ games, now: T - 2 * DAY });
     const match = {
       id: "2027-1", slug: "2027-03-20-sydney-v-geelong", home: "Sydney", away: "Geelong", venue: "S.C.G.", roundName: "Round 1",
-      startAt: T, localTime: "2027-03-20T16:00", follow: "followed", score: null,
+      startAt: T, localTime: "2027-03-20T16:00", follow: "followed", score: null, players: 0,
     };
     const state = { statusCode: 200, serverNow: T - 2 * DAY, isLiveEnabled: true, status: "next", match };
     expect(await world.home()).toEqual(state);
@@ -56,7 +56,7 @@ describe("the season", () => {
     expect(steps).toEqual([
       ["open", 1, [2, 3]],
       ["open", 1, [2, 3]],    // 1 has started
-      ["open", 1, [3]],
+      ["hold", 1, [3]],       // and nobody hears it
       ["open", 3, [4, 5, 6]], // 1 started 5 hours ago, and 3 has started
       ["next", 6, []],
     ]);
@@ -76,7 +76,8 @@ describe("the status", () => {
     { label: "one hour before", now: T - HOUR, status: "open" },
     { label: "just before", now: T - 1, status: "open" },
     { label: "at the start", now: T, status: "open" },
-    { label: "just before 5 hours after the start", now: T + 5 * HOUR - 1, status: "open" },
+    { label: "one millisecond after it, and nobody listens", now: T + 1, status: "hold" },
+    { label: "just before 5 hours after the start", now: T + 5 * HOUR - 1, status: "hold" },
     { label: "5 hours after the start", now: T + 5 * HOUR, status: "none" },
   ])("$label: $status", async ({ now, status }) => {
     const world = await published({ games: [entry(1, T)], now: T - 2 * HOUR });
@@ -131,10 +132,12 @@ describe("what is kept in memory", () => {
     expect((await world.home()).status).toBe("next");
     world.now = at + 59_000;
     expect(await world.season()).toMatchObject({ status: "open", serverNow: at + 59_000 });
-    expect(world.requests.map(({ operation }) => operation)).toEqual(["Query"]);
+    const calendar = ["T", "Query"];
+    const room = [["L", "GetItem"], ["C", "Query"]]; // read once the match opens, then kept
+    expect(world.requests.map(({ table, operation }) => [table, operation])).toEqual([calendar, ...room]);
     world.now = at + 61_000;
     await world.home();
-    expect(world.requests.map(({ operation }) => operation)).toEqual(["Query", "Query"]);
+    expect(world.requests.map(({ table, operation }) => [table, operation])).toEqual([calendar, ...room, calendar]);
   });
 
   test("`serverNow` is taken after the request to the table", async () => {
@@ -160,7 +163,7 @@ describe("a match", () => {
     const world = await published({ games, now: T - DAY });
     const answer = await world.ask({ view: "match", slug });
     expect(answer).toEqual({
-      statusCode: 200, serverNow: T - DAY, isLiveEnabled: true, status: "scheduled", live: null,
+      statusCode: 200, serverNow: T - DAY, isLiveEnabled: true, status: "scheduled", players: 0, isFull: false, live: null,
       match: {
         id: "2027-2", slug, home: "Carlton", away: "Essendon", venue: "S.C.G.", roundName: "Round 1",
         startAt: T + HOUR, localTime: "2027-03-20T17:00", follow: "skipped", overlaps: { home: "Sydney", away: "Geelong" },
