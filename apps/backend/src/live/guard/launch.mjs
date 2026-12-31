@@ -14,6 +14,16 @@ export const listWatched = (matches, now) => matches
   .filter(({ follow, startAt }) => follow === "followed" && startAt > now - FOLLOWED_MS)
   .sort(byStart).slice(0, MAX_WATCHED).map(({ id, startAt }) => ({ id, startAt }));
 
+/**
+ * The matches that have left this list and are not frozen yet: their score is still to be read again. `before`: both
+ * lists as they were. `done`: the identifiers of those with nothing left to do.
+ */
+export function listSettling(matches, before, watched, done, now) {
+  const [listed, isWatched] = [before, watched].map((entries) => new Set(entries.map(({ id }) => id)));
+  return matches.filter(({ id, follow, startAt }) => listed.has(id) && !isWatched.has(id) && !done.has(id) && follow === "followed" && startAt <= now)
+    .sort(byStart).map(({ id, startAt }) => ({ id, startAt }));
+}
+
 /** Why a listener must be started now, or undefined. `live`: the live item of the match, undefined at first. */
 export function causeOf(live, now) {
   const { runId, runUntil = 0, runSince, launchedAt, blockedUntil = 0, opens = 0, endedAt } = live ?? {};
@@ -25,10 +35,12 @@ export function causeOf(live, now) {
 }
 
 export function createLauncher({ store, season, now, newId, startListener, log }) {
-  async function launch({ id, startAt }) {
+  /** `lives` receives the live item, which tells the rest of the guard where the match is. */
+  async function launch({ id, startAt }, lives) {
     const matchId = matchIdOf(season, id);
     try {
       const live = await store.getLive(id);
+      lives.set(id, live);
       const launchedAt = now();
       const cause = causeOf(live, launchedAt);
       if (!cause) return;
@@ -41,10 +53,12 @@ export function createLauncher({ store, season, now, newId, startListener, log }
     }
   }
 
-  /** A failure is logged, never thrown. `watch`: the list written in the agenda, missing until the calendar is read. */
-  return async function launchDue(watch = "[]") {
+  /** A failure is logged, never thrown. `watch`: the list written in the agenda. Gives the live items that were read. */
+  return async function launchDue(watch) {
     const at = now();
     const isDue = ({ startAt }) => startAt <= at + EARLY_MS && startAt > at - FOLLOWED_MS;
-    await Promise.all(JSON.parse(watch).filter(isDue).map(launch)); // one failure does not stop the others
+    const lives = new Map();
+    await Promise.all(watch.filter(isDue).map((entry) => launch(entry, lives))); // one failure does not stop the others
+    return lives;
   };
 }

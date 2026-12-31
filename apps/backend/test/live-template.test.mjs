@@ -58,12 +58,12 @@ describe("live template", () => {
             CONTACT_PARAMETER: "/rally/source-contact", SEASON: "2027", MATCHES_TABLE: { Ref: "MatchesTable" }, PLAYS_TABLE: { Ref: "PlaysTable" },
             LIVE_ENABLED: { Ref: "LiveEnabled" }, QUARTER_CLOSE_LEAD_MS: { Ref: "QuarterCloseLeadMs" },
             IS_PREVIEW, RECORDINGS_TABLE: { Ref: "RecordingsTable" }, RECORDINGS_EXPIRE_AT: "1822521600",
-            CONNECTIONS_TABLE: { Ref: "LiveConnectionsTable" },
+            PLAYERS_TABLE: { Ref: "LivePlayersTable" }, PLAYERS_EXPIRE_AT: { Ref: "PlayersKeptUntil" }, CONNECTIONS_TABLE: { Ref: "LiveConnectionsTable" },
             ROOM_ENDPOINT: { "Fn::Sub": "https://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/prod" },
           } },
           Policies: [{ Statement: [
             matchesRight("GetItem", "UpdateItem"), tableRight("PlaysTable", "Query", "PutItem", "DeleteItem"),
-            tableRight("RecordingsTable", "PutItem", "Query"),
+            tableRight("RecordingsTable", "PutItem", "Query"), tableRight("LivePlayersTable", "GetItem", "Query", "PutItem"),
             tableRight("LiveConnectionsTable", "Query", "DeleteItem"), SEND_RIGHT, CONTACT_RIGHT,
           ] }],
         },
@@ -84,10 +84,12 @@ describe("live template", () => {
           EventInvokeConfig: NO_RETRY,
           Environment: { Variables: {
             MATCHES_TABLE: { Ref: "MatchesTable" }, CONTACT_PARAMETER: "/rally/source-contact", SEASON: "2027", LIVE_ENABLED: { Ref: "LiveEnabled" },
-            LISTEN_FUNCTION: { Ref: "ListenFunction" }, IS_PREVIEW,
+            LISTEN_FUNCTION: { Ref: "ListenFunction" }, IS_PREVIEW, PLAYS_TABLE: { Ref: "PlaysTable" }, PLAYERS_TABLE: { Ref: "LivePlayersTable" },
+            PLAYERS_EXPIRE_AT: { Ref: "PlayersKeptUntil" },
           } },
           Policies: [{ Statement: [
-            matchesRight("GetItem", "Query", "PutItem", "UpdateItem"), CONTACT_RIGHT, allow("ListenFunction", "lambda:InvokeFunction"),
+            matchesRight("GetItem", "Query", "PutItem", "UpdateItem"), tableRight("PlaysTable", "Query", "PutItem", "DeleteItem"),
+            tableRight("LivePlayersTable", "Query", "PutItem"), CONTACT_RIGHT, allow("ListenFunction", "lambda:InvokeFunction"),
           ] }],
           Events: {
             EveryMinute: {
@@ -132,12 +134,12 @@ describe("live template", () => {
           Timeout: 10,
           Environment: { Variables: {
             MATCHES_TABLE: { Ref: "MatchesTable" }, PLAYS_TABLE: { Ref: "PlaysTable" }, PLAYERS_TABLE: { Ref: "LivePlayersTable" },
-            PLAYERS_EXPIRE_AT: "1822521600", CONNECTIONS_TABLE: { Ref: "LiveConnectionsTable" },
+            PLAYERS_EXPIRE_AT: { Ref: "PlayersKeptUntil" }, CONNECTIONS_TABLE: { Ref: "LiveConnectionsTable" },
             ALLOWED_ORIGINS: { "Fn::Join": [",", { Ref: "AllowedOrigins" }] }, MAX_CONNECTIONS: { Ref: "MaxConnections" },
             LIVE_ENABLED: { Ref: "LiveEnabled" }, IS_PREVIEW,
           } },
           Policies: [{ Statement: [
-            matchesRight("GetItem"), tableRight("PlaysTable", "Query"), tableRight("LivePlayersTable", "GetItem", "PutItem", "UpdateItem"),
+            matchesRight("GetItem"), tableRight("PlaysTable", "Query"), tableRight("LivePlayersTable", "GetItem", "Query", "PutItem", "UpdateItem"),
             tableRight("LiveConnectionsTable", "GetItem", "Query", "PutItem", "UpdateItem", "DeleteItem"), SEND_RIGHT,
           ] }],
         },
@@ -188,7 +190,7 @@ describe("live template", () => {
   test("only the guard can start a Lambda, and only the listener", () => {
     const rights = Object.entries(template.Resources).flatMap(([name, { Properties: { Policies = [] } }]) =>
       Policies.flatMap(({ Statement }) => Statement).flatMap(({ Action, Resource }) => Action.map((action) => ({ name, action, Resource }))));
-    expect(rights.length).toBe(33);
+    expect(rights.length).toBe(42);
     for (const { action } of rights) expect(action).toMatch(/^(dynamodb|ssm|lambda|execute-api):[A-Za-z]+$/);
     expect(rights.filter(({ action }) => action.startsWith("lambda:"))).toEqual([
       { name: "GuardFunction", action: "lambda:InvokeFunction", Resource: { "Fn::GetAtt": "ListenFunction.Arn" } },
@@ -205,6 +207,7 @@ describe("live template", () => {
         Description: "Whether the calendar is read and the matches are listened to, and the rooms open. When off, only a probe calls the source.",
       },
       QuarterCloseLeadMs: { Type: "Number", Default: 0, MinValue: 0, Description: expect.any(String) },
+      PlayersKeptUntil: { Type: "Number", Default: 1822521600, MinValue: 0, Description: expect.any(String) },
     });
   });
 
@@ -213,8 +216,10 @@ describe("live template", () => {
     expect(template.Parameters.Suffix.Default).toBe("");
     expect(section("default")).not.toContain("Suffix");
     expect(section("preview")).toContain('"Suffix=-preview"');
-    const { ListenFunction, WsFunction } = template.Resources;
-    for (const expireAt of [ListenFunction.Properties.Environment.Variables.RECORDINGS_EXPIRE_AT, WsFunction.Properties.Environment.Variables.PLAYERS_EXPIRE_AT]) {
+    const { ListenFunction } = template.Resources;
+    // Neither stack gives another date.
+    expect(samconfig).not.toContain("PlayersKeptUntil");
+    for (const expireAt of [ListenFunction.Properties.Environment.Variables.RECORDINGS_EXPIRE_AT, template.Parameters.PlayersKeptUntil.Default]) {
       expect(Number(expireAt) * 1000).toBe(Date.parse("2027-10-03T00:00:00Z"));
     }
   });

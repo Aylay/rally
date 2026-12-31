@@ -84,7 +84,7 @@ describe("the agenda", () => {
     const steps = [];
     for (let i = 1; i <= 5; i++) {
       await world.readAgain();
-      expect(world.agenda()).toEqual({ season: 2027, sk: "agenda", failures: i, dueAt: expect.any(Number) });
+      expect(world.agenda()).toEqual({ season: 2027, sk: "agenda", failures: i, dueAt: expect.any(Number), blockedUntil: world.now + 10 * MINUTE });
       steps.push((world.agenda().dueAt - world.now) / MINUTE);
     }
     expect(steps).toEqual([10, 20, 40, 60, 60]);
@@ -155,9 +155,10 @@ describe("what is written", () => {
     }
   });
 
-  test("a frozen match is not written again when the source moves it, then no longer gives it", async () => {
+  test("a match that has started is not written again when the source moves it, then no longer gives it", async () => {
     const world = createCalendar({ games: [entry(1, T)], now: T - 2 * HOUR });
     await world.guard();
+    world.items.set("2027 live#1", { season: { N: "2027" }, sk: { S: "live#1" }, phase: { S: "playing" } });
     const before = calendarOf(world);
     world.now = T - HOUR;
     await world.readAgain([entry(1, T + DAY)]);

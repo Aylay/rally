@@ -5,7 +5,7 @@ import { createGuard } from "../src/live/guard/guard.mjs";
 import { createListen } from "../src/live/listen/listen.mjs";
 import { read } from "../src/ws/store.mjs";
 import { createTable } from "./live-table.mjs";
-import { CONTACT, MINUTE, SEASON, entry, utc } from "./live-world.mjs";
+import { CONTACT, EXPIRE_AT, MINUTE, SEASON, entry, gameUrl, utc } from "./live-world.mjs";
 
 export const ID = 40308;
 export const MATCH_ID = `${SEASON}-${ID}`;
@@ -173,7 +173,7 @@ export function createListenWorld({
   function performFor(listener, operation, input) {
     const update = operation === "TransactWriteItems" ? input.TransactItems[0].Update : input;
     const values = update.ExpressionAttributeValues;
-    const isSave = values?.[":rev"] !== undefined;
+    const isSave = values?.[":rev"] !== undefined && values[":runId"] !== undefined;
     const before = isSave && item(`live#${ID}`);
     const write = isSave && { at: world.now, runId: values[":runId"].S, rev: Number(values[":rev"].N), listener };
     let answer;
@@ -251,7 +251,7 @@ export function createListenWorld({
     const listener = createProcess(launch);
     world.listeners.push(listener);
     listener.promise = createListen({
-      isLiveEnabled, send: sendFor(listener), matchesTable: "M", playsTable: "P", connectionsTable: "C", readContact,
+      isLiveEnabled, send: sendFor(listener), matchesTable: "M", playsTable: "P", playersTable: "L", playersExpireAt: EXPIRE_AT, connectionsTable: "C", readContact,
       fetch: fetchFor(listener), post: (input, signal) => world.post(input, signal), now: () => world.now, wait: waitFor(listener), newId: () => `run-${++ids}`,
       eventsUrl: (id) => `https://source.test/events/${id}`, quarterCloseLeadMs,
     })(launch).then(() => {
@@ -269,13 +269,13 @@ export function createListenWorld({
   world.guard = () => {
     const process = createProcess();
     return createGuard({
-      isLiveEnabled, send: sendFor(process), table: "M", season: SEASON, readContact, fetch: fetchFor(process),
+      isLiveEnabled, send: sendFor(process), table: "M", playsTable: "P", playersTable: "L", playersExpireAt: EXPIRE_AT, season: SEASON, readContact, fetch: fetchFor(process),
       now: () => world.now, wait: waitFor(process), newId: () => `launch-${++ids}`,
       startListener: async (launch) => {
         world.launches.push({ at: world.now, launch });
         for (let i = 0; i < world.copies(); i++) at(world.now + between(50, 900) + i * between(0, 3_000), () => { world.listen(launch); });
       },
-      calendarUrl: "https://source.test/calendar", calendarLimitMs: 15_000,
+      calendarUrl: "https://source.test/calendar", gameUrl, calendarLimitMs: 15_000,
     })();
   };
 

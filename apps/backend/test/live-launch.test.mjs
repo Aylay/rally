@@ -12,7 +12,7 @@ const launchesOf = (world) => world.launches.map(({ matchId }) => matchId);
 async function createWatched({ now, live, games = [entry(1, T)] }) {
   const world = createCalendar({ games, now: T - DAY });
   await world.guard();
-  world.items.get("2027 agenda").dueAt = { N: String(T + 10 * DAY) };
+  Object.assign(world.items.get("2027 agenda"), { dueAt: { N: String(T + 10 * DAY) }, readAt: { N: String(now) } });
   world.now = now;
   if (live) {
     world.items.set("2027 live#1", {
@@ -85,7 +85,7 @@ describe("what is known of the match", () => {
     ["a refusal of the source, over", { ...running, runUntil: 0, blockedUntil: T }, "lost"],
     ["119 openings", { ...running, runUntil: 0, opens: 119 }, "lost"],
     ["120 openings", { ...running, runUntil: 0, opens: 120 }, undefined],
-    ["the end", { ...running, runUntil: 0, endedAt: T - HOUR }, undefined],
+    ["the end", { ...running, runUntil: 0, endedAt: T - HOUR, checkedAt: T }, undefined],
   ])("%s", async (label, live, cause) => {
     expect(causeOf(live, T)).toBe(cause);
     const world = await createWatched({ now: T, live });

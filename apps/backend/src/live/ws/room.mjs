@@ -6,12 +6,14 @@ import { canonicalNickname, checkNickname, createFootballMatch } from "../../../
 import { isValid } from "../connections.mjs";
 import { FOLLOWED_MS, HOUR_MS, MADE_UP_SEASON, isMatchId } from "../matches.mjs";
 import { createSender } from "../sender.mjs";
+import { messageOf, picksOf } from "../standings.mjs";
 import { parseJoin, parsePick, parseSync } from "./messages.mjs";
-import { picksOf, readPick, refusalOf } from "./referee.mjs";
+import { readPick, refusalOf } from "./referee.mjs";
 
 const LEASE_MS = 130 * 60_000; // 2 h 10: longer than API Gateway keeps a connection open (2 h)
 const MATCH_ID_LENGTH = 30;
-const MAX_READINGS = 5;        // of a player and a connection that keep changing during a join
+const MAX_READINGS = 5;        // of a player and a connection that keep changing during a join, or of a leaderboard
+const SPREAD_MS = 1_000;       // pages that ask together do not all rank the players: most of them find it done
 
 const reply = (statusCode) => ({ statusCode });
 
@@ -98,21 +100,22 @@ export function createRoom({ store, now, wait, config }) {
         const answer = (message) => deliver(matchId, [connectionId], message);
 
         const playerId = playerIdOf(request.token, matchId, canonical);
-        const player = await store.getPlayer(matchId, playerId);
+        const player = await store.getPlayer(matchId, playerId, now());
         if (player) {
           const isNamed = connection.playerId === playerId || (await store.nameConnection(connectionId, { playerId, name: player.name })).ok;
           if (!isNamed) continue;
           return answer({ type: "joined", name: player.name, picks: picksOf(player) });
         }
 
-        const outcome = await store.addPlayer({ matchId, connectionId, playerId, name, canonical });
+        const outcome = await store.addPlayer({ matchId, connectionId, playerId, name, canonical, now: now() });
         if (outcome === "changed") continue;
+        if (outcome === "expired") return refuse(outcome);
         if (outcome !== "added") {
           refuse(outcome === "full" ? "match-full" : outcome);
           return answer({ type: outcome === "full" ? "match_full" : "name_taken" });
         }
         await answer({ type: "joined", name, picks: {} });
-        const players = await store.countPlayers(matchId);
+        const players = await store.countPlayers(matchId, now());
         return deliver(matchId, await store.listConnections(matchId, at), { type: "player_joined", name, players });
       }
       refuse("changing");
@@ -135,12 +138,13 @@ export function createRoom({ store, now, wait, config }) {
       if (!playerId) return reject("not_joined");
       const { question, reason } = readPick(pick);
       if (!question) return reject(reason);
-      if (reason) return reject(reason, await store.getPlayer(matchId, playerId));
+      if (reason) return reject(reason, await store.getPlayer(matchId, playerId, now()));
       const [live, match] = await Promise.all([store.getLive(matchId), store.getMatch(matchId)]);
-      const refusal = refusalOf(question, live, match?.startAt, at);
-      if (refusal) return reject(refusal, await store.getPlayer(matchId, playerId));
-      const { ok, current } = await store.writePick(matchId, playerId, questionId, choice);
-      if (!ok) return reject("rate_limited", current);
+      // A match put off closes its room, even to the pages that are still there.
+      const refusal = match?.startAt - at > HOUR_MS ? "not_open" : refusalOf(question, live, match?.startAt, at);
+      if (refusal) return reject(refusal, await store.getPlayer(matchId, playerId, now()));
+      const { ok, current } = await store.writePick(matchId, playerId, questionId, choice, now());
+      if (!ok) return isValid(current, now()) ? reject("rate_limited", current) : reject("not_joined");
       return answer({ type: "pick_ok", questionId, choice });
     }
 
@@ -150,11 +154,41 @@ export function createRoom({ store, now, wait, config }) {
       const connection = await store.getConnection(connectionId);
       if (!isValid(connection, at)) return refuse("unknown-connection");
       const { matchId } = connection;
-      const [played, players] = await Promise.all([store.getPlayed(matchId), store.countPlayers(matchId)]);
+      const [played, players] = await Promise.all([store.getPlayed(matchId), store.countPlayers(matchId, now())]);
       const { rev, state, closed, plays, sourceAt = null, heardAt = null } = played ?? untouched();
-      return deliver(matchId, [connectionId], {
+      await deliver(matchId, [connectionId], {
         type: "match", rev, state, closed, plays, sourceAt, heardAt, players, serverNow: now(),
       });
+      try {
+        await giveStandings(matchId, players);
+      } catch (error) {
+        log(route, "standings-failed", { error: error?.name }); // the page has the match all the same
+      }
+    }
+
+    /** Sends the recorded leaderboard. It is made again when a player is missing, since reading them all costs a lot. */
+    async function giveStandings(matchId, players) {
+      let count = players;
+      let hasWaited = false; // since the last leaderboard sent
+      for (let i = 0; i < MAX_READINGS; i++) {
+        let standings = await store.getStandings(matchId, now);
+        if (standings?.players !== count) {
+          if (!hasWaited) {
+            hasWaited = true;
+            await wait(store.draw(SPREAD_MS));
+            count = await store.countPlayers(matchId, now());
+            continue;
+          }
+          const { rev, state, closed, plays } = await store.getPlayed(matchId) ?? untouched();
+          standings = await store.rankPlayers(matchId, { rev, state: { ...state, plays }, closed }, now);
+        }
+        const message = messageOf(standings, now());
+        if (message) await deliver(matchId, [connectionId], message);
+        // Whoever joined in the meantime was announced before this message, which does not have them.
+        count = await store.countPlayers(matchId, now());
+        if (count === standings.players) return;
+        hasWaited = false;
+      }
     }
 
     // The place of the player stays.

@@ -216,7 +216,7 @@ describe("live read, connected", () => {
 
   test("answers from the table", () => {
     expect(ask("true", "GET", { view: "home" })).toEqual({
-      requests: [["QueryCommand", "M", null, null]], statusCode: 200,
+      requests: [["GetItemCommand", "M", "agenda", null], ["QueryCommand", "M", null, null]], statusCode: 200,
       body: { serverNow: expect.any(Number), isLiveEnabled: true, status: "none", match: null },
     });
     expect(ask("true", "GET", { view: "match", slug: "2027-03-17-a-v-b" })).toMatchObject({
@@ -272,6 +272,11 @@ describe("live ws, connected", () => {
       { answer: { statusCode: 200 } },
       ["GetItemCommand", "C", "match"], ["GetItemCommand", "M", "live#7"], ["GetItemCommand", "L", "count"],
       { to: "c", isLimited: true, type: "match", rev: 0, state: expect.any(Object), closed: {}, plays: [], sourceAt: null, heardAt: null, players: 0, serverNow: expect.any(Number) },
+      // No leaderboard: another page may be making it, then it is made and recorded.
+      ["GetItemCommand", "L", "standings"], ["GetItemCommand", "L", "count"], ["GetItemCommand", "L", "standings"],
+      ["GetItemCommand", "M", "live#7"], ["QueryCommand", "L", null], ["PutItemCommand", "L", null],
+      { to: "c", isLimited: true, type: "standings", rev: 0, rows: ["Chalk", "Flip", "Rebel"].map((name) => ({ rank: 1, name, isBot: true, points: 0, correct: 0, total: 0 })) },
+      ["GetItemCommand", "L", "count"],
       { answer: { statusCode: 200 } },
       ["GetItemCommand", "C", "match"], ["GetItemCommand", "M", "live#7"], ["GetItemCommand", "M", "match#7"], ["UpdateItemCommand", "L", "player#p"],
       { to: "c", isLimited: true, type: "pick_ok", questionId: "q1_win", choice: "home" },
@@ -309,7 +314,8 @@ describe("the commands of the preview, connected", () => {
     const lines = run("guard", caught({ script: 1, speed: 10 }), preview);
     const names = lines.filter(Array.isArray).map(([name, table, sk]) => [name, table, sk?.split("#")[0] ?? null]);
     expect(names).toEqual([
-      ["UpdateItemCommand", "M", "live"], ["UpdateItemCommand", "M", "match"], ["PutItemCommand", "M", "slug"], ["UpdateItemCommand", "M", "agenda"],
+      ["UpdateItemCommand", "M", "live"], ["UpdateItemCommand", "M", "match"], ["PutItemCommand", "M", "slug"],
+      ["GetItemCommand", "M", "agenda"], ["UpdateItemCommand", "M", "agenda"],
       ["GetItemCommand", "M", "live"], ["UpdateItemCommand", "M", "live"], ["InvokeCommand", null, null],
     ]);
     expect(lines.at(-1).answer).toEqual({
@@ -339,7 +345,7 @@ describe("the commands of the preview, connected", () => {
   test("the public address only reads the made-up matches on the preview", () => {
     const event = { requestContext: { http: { method: "GET" } }, queryStringParameters: { view: "home" } };
     const requests = (env) => run("read", caught(event), env).filter(Array.isArray).map(([name, , sk]) => [name, sk]);
-    expect(requests(preview)).toEqual([["QueryCommand", null], ["GetItemCommand", "agenda"]]);
-    for (const env of production) expect(requests(env)).toEqual([["QueryCommand", null]]);
+    expect(requests(preview)).toEqual([["GetItemCommand", "agenda"], ["QueryCommand", null], ["GetItemCommand", "agenda"]]);
+    for (const env of production) expect(requests(env)).toEqual([["GetItemCommand", "agenda"], ["QueryCommand", null]]);
   });
 });

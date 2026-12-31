@@ -2,9 +2,11 @@
 // without a stop. Each group has its own test file, so that they run at the same time.
 import { isDeepStrictEqual } from "node:util";
 import { expect, test } from "vitest";
-import { FOOTBALL_QUESTIONS, compareTimes, scriptMatch } from "../../../packages/engine/src/index.ts";
+import { BOTS, FOOTBALL_QUESTIONS, answersOf, compareTimes, footballBotPick, scriptMatch } from "../../../packages/engine/src/index.ts";
 import { read } from "../src/ws/store.mjs";
+import { truthOf as answerOf } from "./live-matches.mjs";
 import { createRoomWorld, uuid, watchRoomLogs } from "./live-room-world.mjs";
+import { SLUG } from "./made-up-world.mjs";
 
 const MATCHES = 15; // in each group
 const SPEEDS = [10, 1, 10, 2, 10, 20, 10, 5, 10, 7, 10, 13, 10, 17, 3];
@@ -38,9 +40,9 @@ function truthOf({ script, speed, corrections = 0 }, startAt) {
   const said = (quarter) => (quarter < 1 ? -Infinity : first[quarter - 1].at);
   const windows = new Map(FOOTBALL_QUESTIONS.map(({ id, kind, quarter, from }) => {
     if (id === "match") return [id, { opensAt: -Infinity, closesAt: said(4), toldAt: said(4) }];
-    if (kind !== "window") return [id, { opensAt: said(quarter - 1), closesAt: said(quarter), toldAt: said(quarter) }];
+    if (kind !== "window") return [id, { opensAt: said(quarter - 1), opening: { quarter: quarter - 1, clock: 0 }, closesAt: said(quarter), toldAt: said(quarter) }];
     const [opensAt, closesAt] = from === 600 ? [said(quarter), reaches(quarter, 480)] : [reaches(quarter, 480), reaches(quarter, 1_080)];
-    return [id, { opensAt, closesAt, toldAt: said(quarter), isByTime: true }];
+    return [id, { opensAt, opening: { quarter, clock: from === 600 ? 0 : 480 }, closesAt, toldAt: said(quarter), isByTime: true }];
   }));
   return { messages, windows, startAt, endsAt: messages.at(-1).at };
 }
@@ -70,16 +72,18 @@ const lastSignAt = (time, { messages }, hearing) => Math.max(...hearing.filter((
 const WRITTEN_MS = 600; // from a message to the table, with the reading that follows a lease
 
 /**
- * Why a pick should not have been accepted, or undefined. `late`: it was over in the script, but nobody had heard so.
+ * Why a pick should not have been accepted, or undefined. `early`: it came just before its question opened, but the
+ * match that the room has read for it, `seen`, already had the opening. Nothing else excuses an early pick. `late`: it was over in the script, but nobody had heard so.
  * `unwritten`: a listener had heard so, and was writing it. The first word of a connection is the last one of the source, which may be 15 seconds old in the match.
  */
-function judge({ at, questionId }, truth, hearing, speed) {
+function judge({ at, questionId, seen }, truth, hearing, speed) {
   const { messages, windows, startAt } = truth;
-  const { opensAt, closesAt, toldAt, isByTime } = windows.get(questionId);
+  const { opensAt, opening, closesAt, toldAt, isByTime } = windows.get(questionId);
   const silentMs = at - lastSignAt(at, truth, hearing);
   if (at > startAt && silentMs > DEAF_MS + 1) return { fault: `${questionId} was accepted ${silentMs} ms after the last sign of the source` };
   if (at - closesAt > DEAF_MS + 1) return { fault: `${questionId} was accepted ${Math.round(at - closesAt)} ms after its end` };
-  if (at < opensAt - 1) return { fault: `${questionId} was not open yet` };
+  const isEarly = at < opensAt - 1;
+  if (isEarly && !(seen && compareTimes(seen, opening) >= 0)) return { fault: `${questionId} was not open yet` };
   const heardAt = (time) => Math.min(...hearing.filter(({ until }) => until > time).map(({ from }) => Math.max(from, time)));
   const last = messages.findLast((message) => message.at <= at && hearing.some(({ openedAt, from, until }) => (message.at >= openedAt || at >= from) && message.at < until && from <= at));
   if (last?.time) {
@@ -89,7 +93,7 @@ function judge({ at, questionId }, truth, hearing, speed) {
     }));
     if (at - lastHeardAt > HOLD_MS) return { fault: `${questionId} was accepted ${at - lastHeardAt} ms after the last word` };
   }
-  if (at < closesAt + (isByTime ? 2 : 0)) return {};
+  if (at < closesAt + (isByTime ? 2 : 0)) return isEarly ? { early: opensAt - at } : {};
   const isSteady = hearing.some(({ from, until }) => from <= toldAt - 1_000 && until > closesAt + 1_000);
   if (isSteady && at <= closesAt + (isByTime ? 2 : WRITTEN_MS)) return { unwritten: at - closesAt };
   const limit = Math.max(closesAt + (hearing.some(({ openedAt }) => openedAt > toldAt && openedAt <= at) ? 15_000 / speed : 0), heardAt(toldAt)) + WRITTEN_MS;
@@ -120,6 +124,7 @@ function visit(world, matchId, i, { startAt, endsAt, windows }) {
   // Two pages have the same player, and one never joins.
   const player = i === PAGES - 1 ? undefined : { name: `Player ${Math.min(i, PAGES - 3)}`, token: uuid(Math.min(i, PAGES - 3)) };
   const page = world.page(matchId, player);
+  page.isPatient = true;
   const { length } = FOOTBALL_QUESTIONS;
   const tell = (promise) => { Promise.resolve(promise).catch((error) => { world.failure = error; }); };
   const pick = () => {
@@ -127,7 +132,7 @@ function visit(world, matchId, i, { startAt, endsAt, windows }) {
     if (page.isOpen) tell(page.pick(question.id, question.options[between(0, question.options.length - 1)]));
   };
   async function enter() {
-    if (world.isStopped || page.isOpen || await page.connect() !== 200) return;
+    if (world.isOver || page.isOpen || await page.connect() !== 200) return;
     const { id } = page;
     world.at(world.now + CONNECTION_MS, () => { // AWS closes it
       if (page.id !== id || !page.isOpen) return;
@@ -160,12 +165,12 @@ function visit(world, matchId, i, { startAt, endsAt, windows }) {
   return page;
 }
 
-async function play(group, i) {
+export async function play(group, i) {
   const { corrections = 0, hasOutage, isKilled, isUnreliable } = GROUPS[group];
   const speed = SPEEDS[i];
   const world = createRoomWorld({ seed: `room:${group}:${i}` });
   const { between, rng } = world;
-  const command = { script: 1 + i + 1_000 * (7 + Object.keys(GROUPS).indexOf(group)), speed, ...(corrections > 0 && { corrections }) };
+  const command = { script: 1 + i + 1_000 * (7 + Object.keys(GROUPS).indexOf(group)), speed, ...(corrections > 0 && { corrections }), ...(i % 3 === 0 && { late: true }) };
   const realSeconds = Math.floor(9_000 / speed);
   if (hasOutage) command.outage = [between(0, Math.min(3_600, realSeconds)), between(60, 400)];
 
@@ -199,42 +204,80 @@ async function play(group, i) {
   watchListeners(world);
 
   world.freezeCalendar();
-  const { matchId, startAt, expected } = await world.finish(world.guard(command));
+  const { matchId, startAt, expected, expectedLate } = await world.finish(world.guard(command));
   const truth = truthOf(command, Date.parse(startAt));
   const pages = Array.from({ length: PAGES }, (_, k) => visit(world, matchId, k, { startAt: Date.parse(startAt), ...truth }));
   world.at(world.now + between(1_000, 20_000), world.startGuards);
   const [season, id] = matchId.split("-");
   const isDone = () => world.item(season, `live#${id}`).endedAt !== undefined && world.listeners.every((listener) => listener.isDone || listener.isDead);
   await world.run(world.now + 7 * 3_600_000, isDone);
+  world.isOver = true;
+  await world.run(world.item(season, `live#${id}`).endedAt + 100_000); // what was lost is asked again
+  const atTheEnd = { live: world.item(season, `live#${id}`), state: world.stateOf(matchId), rows: pages.map(({ isOpen, standings }) => isOpen && standings?.rows) };
+  // The guard reads the score again, twice.
+  await world.run(world.now + 3_600_000, () => world.item(season, `live#${id}`).frozenAt !== undefined);
+  await world.run(world.now + 90_000);
   world.isStopped = true;
   const outage = command.outage && [0, 1].map((k) => Date.parse(startAt) + 1000 * (command.outage[0] + k * command.outage[1]));
-  return { world, matchId, expected, truth, pages, armed, speed, hearing: hearingOf(world, outage) };
+  return { world, matchId, command, expected, expectedLate, atTheEnd, truth, pages, armed, speed, hearing: hearingOf(world, outage) };
 }
+
+// ----- The leaderboard, from the script and the picks accepted -----
+
+/** Every moment where the point that the source adds at the end may have been scored, seen from the questions. */
+const MOMENTS = [1, 2, 3, 4].flatMap((quarter) => [0, 599, 600, 899, 900, 1_199, 1_200, 1_499, 1_500, 2_100].map((clock) => ({ quarter, clock })));
+
+/** The right answers by question. With a late point, only those that are the same whenever it was scored. */
+function answersFrom({ script, corrections = 0 }, isLate) {
+  const { plays } = scriptMatch(String(script), { corrections });
+  return new Map(FOOTBALL_QUESTIONS.map((question) => {
+    if (!isLate) return [question.id, answerOf(question, plays)];
+    const possible = new Set(MOMENTS.map((time) => JSON.stringify(answerOf(question, [...plays, { side: "home", kind: "goal", time }]))));
+    return [question.id, possible.size === 1 ? JSON.parse([...possible][0]) : []];
+  }));
+}
+
+/** The rows, when only `known` questions have a result. `chosen`: `[[playerId questionId, choice]]`. */
+function rowsFrom({ matchId, players, chosen, answers, known, closed }) {
+  const counted = FOOTBALL_QUESTIONS.filter(({ id }) => known.has(id) && answers.get(id).length > 0);
+  const rowOf = (name, isBot, choiceOf) => {
+    const correct = counted.filter((question) => answers.get(question.id).includes(choiceOf(question))).length;
+    return { name, isBot, points: 10 * correct, correct, total: counted.length };
+  };
+  const rows = [
+    ...players.map(({ sk, name }) => rowOf(name, false, ({ id }) => chosen.get(`${sk.slice("player#".length)} ${id}`))),
+    ...BOTS.map((bot) => rowOf(bot.name, true, (question) => closed[question.id] && footballBotPick(matchId, question, bot, closed[question.id]))),
+  ].sort((a, b) => b.points - a.points || (a.name < b.name ? -1 : 1));
+  return rows.map((row) => ({ rank: 1 + rows.filter(({ points }) => points > row.points).length, ...row }));
+}
+
+/** The questions with a result in the match as it is written. */
+const knownIn = (state) => new Map(FOOTBALL_QUESTIONS.map((question) => [question.id, answersOf(question, state)]).filter(([, answers]) => answers?.length > 0));
 
 export function testGroup(group) {
   const { logged } = watchRoomLogs();
   test(`${group}, ${MATCHES} made-up matches with a room: every page has the match, and no pick comes out of its time`, async () => {
     const wrong = [];
-    const seen = { accepted: 0, unwritten: 0, late: 0, latestMs: 0, verdicts: 0, refused: 0, onHold: 0, lives: 0, gaps: 0, connected: 0, relays: 0, dead: 0, killed: 0, betweenWriteAndSend: 0, failed: 0 };
+    const seen = { accepted: 0, early: 0, earliestMs: 0, unwritten: 0, latePicks: 0, latestMs: 0, verdicts: 0, refused: 0, onHold: 0, lives: 0, gaps: 0, connected: 0, relays: 0, dead: 0, killed: 0, betweenWriteAndSend: 0, failed: 0, standings: 0, noResult: 0, whole: 0, late: 0, noResultLate: 0 };
     for (let i = 0; i < MATCHES; i++) {
       const before = logged().length;
-      const { world, matchId, expected, truth, pages, armed, speed, hearing } = await play(group, i);
+      const { world, matchId, command, expected, expectedLate, atTheEnd, truth, pages, armed, speed, hearing } = await play(group, i);
       const tell = (what) => wrong.push(`${group} ${i}, speed ${speed}: ${what}`);
       const lines = logged().slice(before);
       if (world.failure) tell(world.failure.stack);
 
       // The match, as without a room.
       const [season, id] = matchId.split("-");
-      const live = world.item(season, `live#${id}`);
-      const { plays, ...state } = world.stateOf(matchId);
+      const { live } = atTheEnd;
+      const { plays, ...state } = atTheEnd.state;
       if (!live.endedAt) tell("not over");
       if (JSON.stringify(state.totals) !== JSON.stringify(expected)) tell("wrong total");
       const [check, ...others] = lines.filter(({ reason }) => reason === "script-checked");
       if (!isDeadAtTheEnd(world) && (!check?.isRight || check.wrong > 0 || others.length > 0)) tell(`verdict ${JSON.stringify(check)}`);
       seen.verdicts += check?.isRight ? 1 : 0;
       if (group === "calm" && (check?.same !== 21 || plays.some(({ from, to }) => compareTimes(from, to) !== 0))) tell("a moment is not exact");
-      if (lines.some(({ route, reason }) => route !== "live-ws" && ["failed", "room-failed", "recording-failed", "table-failed", "launch-failed"].includes(reason))) tell("a failure was logged");
-      if (lines.some(({ route, reason }) => route === "live-ws" && reason === "failed")) tell("a route has failed");
+      if (lines.some(({ route, reason }) => route !== "live-ws" && ["failed", "room-failed", "recording-failed", "table-failed", "launch-failed", "standings-failed", "settle-failed", "made-up-failed"].includes(reason))) tell("a failure was logged");
+      if (lines.some(({ route, reason }) => route === "live-ws" && ["failed", "standings-failed"].includes(reason))) tell("a route has failed");
       if (world.recordingOf(matchId).length === 0) tell("nothing was recorded");
 
       // What the pages have.
@@ -247,10 +290,12 @@ export function testGroup(group) {
 
       // The picks.
       for (const pick of world.picks) {
-        const { fault, late, unwritten } = judge(pick, truth, hearing, speed);
+        const { fault, early, late, unwritten } = judge(pick, truth, hearing, speed);
         if (fault) tell(fault);
+        if (early !== undefined) seen.early += 1;
+        seen.earliestMs = Math.max(seen.earliestMs, Math.round(early ?? 0));
         if (unwritten !== undefined) seen.unwritten += 1;
-        if (late !== undefined) seen.late += 1;
+        if (late !== undefined) seen.latePicks += 1;
         seen.latestMs = Math.max(seen.latestMs, Math.round(late ?? unwritten ?? 0));
       }
       const chosen = new Map(world.picks.map(({ playerId, questionId, choice }) => [`${playerId} ${questionId}`, choice]));
@@ -259,6 +304,34 @@ export function testGroup(group) {
       if (kept.length !== chosen.size || kept.some(([key, choice]) => chosen.get(key) !== choice)) tell("the picks kept are not those accepted");
       if (world.countOf(matchId) !== world.playersOf(matchId).length || world.namesOf(matchId).length !== world.countOf(matchId)) tell("players and places differ");
       for (const { message } of world.posts) if (/playerId|connectionId|token/.test(JSON.stringify(message))) tell("a message tells too much");
+
+      // The leaderboard: what each page has at the end, then what is kept once the score was read again.
+      const players = world.playersOf(matchId);
+      const checkRows = (label, answers, whole, rows, closed) => {
+        const known = knownIn(whole);
+        for (const [questionId, found] of known) if (!isDeepStrictEqual(found, answers.get(questionId))) tell(`${label}, ${questionId}: ${found} instead of ${answers.get(questionId)}`);
+        const right = rowsFrom({ matchId, players, chosen, answers, known, closed });
+        rows.forEach((given, k) => { if (!isDeepStrictEqual(given, right)) tell(`${label}: the leaderboard ${k} is wrong`); });
+        const missing = [...answers].filter(([questionId, found]) => found.length > 0 && !known.has(questionId)).length;
+        return { right, missing };
+      };
+      const first = checkRows("at the end", answersFrom(command, false), atTheEnd.state, atTheEnd.rows.filter((rows) => rows !== false), JSON.parse(live.closed));
+      const whole = world.stateOf(matchId);
+      const recorded = JSON.parse(read(world.room.players.get(`${matchId} standings`)).rows);
+      const answer = await world.read({ view: "match", slug: SLUG });
+      const last = checkRows("once settled", answersFrom(command, command.late), whole, [recorded, answer.standings], JSON.parse(world.item(season, `live#${id}`).closed));
+      const counts = { players: players.length, picks: chosen.size, correct: last.right.reduce((sum, { isBot, correct }) => sum + (isBot ? 0 : correct), 0) };
+      const result = JSON.parse(world.item(season, `match#${id}`).result);
+      if (!isDeepStrictEqual(result, { ...(command.late ? expectedLate : expected), isAbandoned: false, ...counts })) tell(`the result is ${JSON.stringify(result)}`);
+      if (!isDeepStrictEqual([answer.status, answer.result, answer.players], ["final", counts, players.length])) tell("the public result is wrong");
+      if (JSON.stringify(whole.totals) !== JSON.stringify(command.late ? expectedLate : expected)) tell("wrong total once settled");
+      if (group === "calm" && first.missing + last.missing > 0) tell("an answer that is certain has no result");
+      if (group === "calm" && !command.late && first.right[0].total < 15) tell("too few results");
+      seen.standings += world.posts.filter(({ message }) => message.type === "standings").length;
+      seen.noResult += first.missing;
+      seen.whole += first.missing === 0 ? 1 : 0;
+      seen.late += command.late ? 1 : 0;
+      seen.noResultLate += FOOTBALL_QUESTIONS.length - knownIn(whole).size;
 
       const ofPages = (count) => pages.reduce((sum, page) => sum + count(page), 0);
       seen.accepted += world.picks.length;
@@ -277,8 +350,9 @@ export function testGroup(group) {
     expect(wrong).toEqual([]);
     expect(seen.accepted).toBeGreaterThan(1_000);
     expect(seen.refused).toBeGreaterThan(1_000);
+    expect([seen.late, seen.standings > 500]).toEqual([MATCHES / 3, true]);
     if (group === "calm") expect(seen).toMatchObject({ onHold: 0, failed: 0 });
-    if (group === "calm" || group === "sends") expect([seen.late, seen.latestMs <= WRITTEN_MS]).toEqual([0, true]);
+    if (group === "calm" || group === "sends") expect([seen.latePicks, seen.latestMs <= WRITTEN_MS]).toEqual([0, true]);
     if (group === "killed") expect(Math.min(seen.betweenWriteAndSend, seen.onHold)).toBeGreaterThan(0);
     if (group === "sends") expect(seen.failed).toBeGreaterThan(100);
     if (group === "corrected") expect(seen.onHold).toBeGreaterThan(0);

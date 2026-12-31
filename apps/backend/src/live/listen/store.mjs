@@ -5,7 +5,7 @@ import { MAX_OPENS, keyOf, liveKey, matchKey, readPlays } from "../matches.mjs";
 
 const TYPES = {
   state: text, closed: text, rev: number, phase: text, sourceAt: number, heardAt: number, clockAt: number, phaseAt: number,
-  runUntil: number, endedAt: number,
+  runUntil: number, endedAt: number, standingsRev: number, checkedAt: number, abandonedAt: number, frozenAt: number,
 };
 const namesOf = (...expressions) => Object.fromEntries([...expressions.join(" ").matchAll(/#(\w+)/g)].map(([name, field]) => [name, field]));
 
@@ -79,12 +79,13 @@ export function createListenStore({ send, matchesTable, playsTable, recordingsTa
 
     /**
      * Writes the match and its changed plays, `[n, play | null]`, all or nothing. False when the lease is
-     * lost. `rev` is new for each try: an old write that arrives late is refused.
+     * lost. `rev` is new for each try: an old write that arrives late is refused. `removed`: names of fields.
      */
-    async save({ runId, rev, fields, plays }) {
+    async save({ runId, rev, fields, plays, removed = [] }) {
       const values = Object.entries({ ...fields, rev }).filter(([, value]) => value !== undefined);
       const update = updateOf(
-        `SET ${values.map(([name]) => `#${name} = :${name}`).join(", ")}`,
+        `SET ${values.map(([name]) => `#${name} = :${name}`).join(", ")}`
+          + (removed.length > 0 ? ` REMOVE ${removed.map((name) => `#${name}`).join(", ")}` : ""),
         "#runId = :runId AND (attribute_not_exists(#rev) OR #rev < :rev)",
         { ...Object.fromEntries(values.map(([name, value]) => [`:${name}`, TYPES[name](value)])), ":runId": text(runId) },
       );

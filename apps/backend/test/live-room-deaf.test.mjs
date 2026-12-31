@@ -157,7 +157,7 @@ describe("before the match", () => {
     expect(await view()).toEqual(["hold", null]);
     expect(await world.read({ view: "home" })).toMatchObject({ status: "hold", match: { score: null } });
     await world.finish(page.sync());
-    expect(page.last()).toMatchObject({ type: "match", rev: 0, heardAt: null });
+    expect(page.of("match").at(-1)).toMatchObject({ rev: 0, heardAt: null });
   });
 
   test("it is late, but the source is there: open", async () => {
@@ -166,7 +166,7 @@ describe("before the match", () => {
     expect(await pick("q1_win")).toBe("pick_ok");
     expect((await view())[0]).toBe("open");
     await world.finish(page.sync());
-    expect(world.now - page.last().heardAt).toBeLessThan(27 * SECOND);
+    expect(world.now - page.of("match").at(-1).heardAt).toBeLessThan(27 * SECOND);
     expect(logged().some(({ reason }) => reason === "connection-lost")).toBe(false);
     world.isStopped = true;
   });

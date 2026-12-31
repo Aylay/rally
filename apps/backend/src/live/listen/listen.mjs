@@ -8,6 +8,7 @@ import { createMadeUpSource } from "./made-up-source.mjs";
 import { LABEL_LENGTH, MAX_LABELS, applyReceived, readReceived } from "./received.mjs";
 import { createRecorder } from "./recorder.mjs";
 import { createRoom } from "./room.mjs";
+import { createStandings } from "./standings.mjs";
 import { createListenStore } from "./store.mjs";
 import { createTracker } from "./tracker.mjs";
 
@@ -35,13 +36,16 @@ export const isLaunch = (event) => isMatchId(event?.matchId) && isText(event.lau
  * match can be made up. `draw()` gives a number from 0 to 999.
  */
 export function createListen({
-  isLiveEnabled, send, matchesTable, playsTable, connectionsTable, readContact, fetch, post, now, wait, newId, eventsUrl,
-  quarterCloseLeadMs, isPreview = false, recordingsTable, recordingsExpireAt, draw,
+  isLiveEnabled, send, matchesTable, playsTable, playersTable, playersExpireAt, connectionsTable, readContact, fetch, post, now, wait, newId,
+  eventsUrl, quarterCloseLeadMs, isPreview = false, recordingsTable, recordingsExpireAt, draw,
 }) {
   return async function listen({ matchId, launchId, startAt }) {
     const log = (reason, fields) => console.log(JSON.stringify({ route: "live-listen", reason, matchId, ...fields }));
     const count = { messages: 0, writes: 0, opens: 0 };
-    const room = createRoom({ send, table: connectionsTable, matchId, post, now, wait, log });
+    const room = createRoom({ send, table: connectionsTable, matchId, post, now, wait, log, onGiven: () => standings.given() });
+    const standings = createStandings({
+      send, playersTable, connectionsTable, matchId, expiresAt: playersExpireAt, post, now, wait, log, isGiven: room.isGiven,
+    });
     const logStopped = (reason) => log("stopped", { why: reason, ...count, ...room.count });
     if (!isLiveEnabled) return logStopped("off");
 
@@ -137,8 +141,8 @@ export function createListen({
     let renewAt = 0;
     /** One try. True once written, false when the lease is lost, undefined when it is not known. */
     async function write(fields) {
-      const { version, plays, fields: known } = tracker.draft();
-      const draft = { version, plays, fields: { ...known, heardAt } };
+      const { fields: known, ...others } = tracker.draft();
+      const draft = { ...others, fields: { ...known, heardAt, standingsRev: standings.sentRev } };
       const at = now();
       rev += 1;
       try {
@@ -149,10 +153,12 @@ export function createListen({
           why = "replaced"; // whatever the reason was: nothing else may be written
           stop(why);
           room.close();
+          standings.close();
           return false;
         }
         tracker.saved(draft);
         room.written(rev, draft); // not awaited
+        standings.written(rev, draft); // neither
         count.writes += 1;
         renewAt = at + WRITE_EVERY_MS;
         return true;
@@ -283,6 +289,8 @@ export function createListen({
         room.open(rev);
         heardAt = Math.max(heardAt ?? 0, live.heardAt ?? 0) || undefined;
         tracker = createTracker({ live, plays, startAt, takenAt, quarterCloseLeadMs, speed: script?.speed });
+        const { state, closed } = tracker.draft();
+        standings.open({ rev, state, closed }, live.standingsRev);
         waiting.forEach(applyMessages);
         waiting = [];
         await keepWriting();
@@ -294,6 +302,7 @@ export function createListen({
     await Promise.all([guarded(run), guarded(watchTime)]);
     if (tracker && why !== "replaced" && why !== "failed") await writeLast();
     await room.finish(startedAt + LAST_WRITE_MS);
+    await standings.finish(startedAt + LAST_WRITE_MS);
     if (script && why === "ended") log("script-checked", checkState(tracker.state, script));
     await recording;
     await recorder?.finish(startedAt + LAST_WRITE_MS);

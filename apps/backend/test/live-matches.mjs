@@ -13,7 +13,7 @@ const END = START + 5 * HOUR;
 
 // --- The truth, from the exact points of the script and nothing of the code under test. ---
 
-function truthOf({ kind, quarter, from, until }, plays) {
+export function truthOf({ kind, quarter, from, until }, plays) {
   const counted = plays.filter(({ time }) => (quarter === null || time.quarter === quarter)
     && (from === null || time.clock >= from) && (until === null || time.clock < until));
   const goals = counted.filter((play) => play.kind === "goal");
@@ -39,7 +39,7 @@ function unmatched(plays, truth) {
 
 // --- What happens to each match ---
 
-const isSave = (operation, input) => operation === "TransactWriteItems" || input.ExpressionAttributeValues?.[":rev"] !== undefined;
+const isSave = (operation, input) => operation === "TransactWriteItems" || (input.TableName !== "L" && input.ExpressionAttributeValues?.[":rev"] !== undefined);
 
 const GROUPS = {
   calm: { disturb() {} },

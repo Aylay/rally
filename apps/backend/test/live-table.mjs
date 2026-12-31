@@ -90,8 +90,8 @@ export function createTable() {
         const found = [...plays.values()].filter(({ matchId }) => matchId.S === values[":matchId"].S);
         return { Items: structuredClone(found.sort((a, b) => a.n.N - b.n.N)) };
       }
-      expect(KeyConditionExpression).toBe("season = :season AND sk < :addresses");
-      const found = [...items.values()].filter(({ season, sk }) => season.N === values[":season"].N && sk.S < values[":addresses"].S);
+      expect(KeyConditionExpression).toBe("season = :season AND begins_with(sk, :matches)");
+      const found = [...items.values()].filter(({ season, sk }) => season.N === values[":season"].N && sk.S.startsWith(values[":matches"].S));
       return { Items: structuredClone(found.sort((a, b) => (a.sk.S < b.sk.S ? -1 : 1))) };
     },
     UpdateItem: (input) => {

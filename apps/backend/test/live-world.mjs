@@ -12,6 +12,8 @@ export const DAY = 24 * HOUR;
 export const SEASON = 2027;
 export const CONTACT = "guard@example.test";
 export const CALENDAR_URL = "https://source.test/?q=games";
+export const gameUrl = (id) => `https://source.test/?q=games;game=${id}`;
+export const EXPIRE_AT = 1_822_521_600; // when the players are deleted
 export const utc = (text) => Date.parse(`${text}Z`);
 
 /** An entry of the source. The ground is 11 hours ahead of UTC. */
@@ -42,15 +44,15 @@ export function createCalendar({ now = utc("2027-03-01T00:00:00"), games = [], i
     return perform(operation, input);
   };
   const guardWith = (options) => createGuard({
-    isLiveEnabled, send: request, table: "T", season: SEASON, readContact, now: () => world.now,
+    isLiveEnabled, send: request, table: "T", season: SEASON, playsTable: "P", playersTable: "L", playersExpireAt: EXPIRE_AT, readContact, now: () => world.now,
     wait: async (ms) => { world.now += ms; },
     fetch: async (url, options) => {
       world.calls.push({ url, ...options });
-      return world.answer ? world.answer() : Response.json({ games: world.games });
+      return world.answer ? world.answer(url) : Response.json({ games: world.games });
     },
     newId: () => `launch-${++launchCount}`,
     startListener: async (launch) => { world.launches.push(launch); },
-    calendarUrl: CALENDAR_URL, calendarLimitMs: 15_000,
+    calendarUrl: CALENDAR_URL, gameUrl, calendarLimitMs: 15_000,
     ...options,
   });
   const createReader = (options) => createRead({

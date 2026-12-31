@@ -1,7 +1,7 @@
 // A made-up match, played on the preview only: its script, and what it must give in the end. Everything is
 // drawn from the seed by the engine.
 import {
-  FOOTBALL_QUESTIONS, answersOf, applyMessage, compareTimes, createFootballMatch, readSourceMessage, scriptMatch,
+  FOOTBALL_QUESTIONS, answersOf, applyMessage, compareTimes, createFootballMatch, cutScript, readSourceMessage, scriptMatch,
 } from "../../../../packages/engine/src/index.ts";
 
 const MAX_SECONDS = 3_600;
@@ -15,6 +15,7 @@ const FIELDS = {
   delay: isSeconds,
   corrections: isWithin(0, 1),
   outage: (value) => Array.isArray(value) && value.length === 2 && value.every(isSeconds),
+  late: (value) => value === true, // once the match is over, the source gives one more goal to the home side
 };
 
 /** A command with its default values, or undefined if a field is missing, unknown or out of bounds. */
@@ -40,6 +41,15 @@ export const messagesOf = ({ script, corrections }) => scriptMatch(String(script
 export const finalStateOf = (script) => messagesOf(script).reduce(
   (state, { at, event, data }) => applyMessage(state, readSourceMessage(event, data), at).state, createFootballMatch(),
 );
+
+/** What the source answers about the match when its score is checked. */
+export function gameOf(script, startAt, now) {
+  const messages = messagesOf(script);
+  const sent = messages.filter(({ at }) => startAt + at / script.speed <= now).length;
+  const { data } = cutScript(messages, 0, sent)[1];
+  if (!script.late || data.complete !== 100) return data;
+  return { ...data, hgoals: data.hgoals + 1, hscore: data.hscore + 6 };
+}
 
 /** The answers to the 21 questions, by identifier. */
 export const answersIn = (state) => Object.fromEntries(FOOTBALL_QUESTIONS.map((question) => [question.id, answersOf(question, state)]));

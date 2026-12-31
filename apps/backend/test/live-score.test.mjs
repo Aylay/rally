@@ -92,7 +92,7 @@ describe("the score of a match", () => {
     const { plays, ...state } = { ...createFootballMatch(), phase: "playing", quarter: 2, clock: 61, totals: TOTALS };
     const play = { side: "home", kind: "goal", from: { quarter: 1, clock: 5 }, to: { quarter: 1, clock: 5 }, receivedAt: T };
     const answer = await world.match();
-    expect(Object.keys(answer)).toEqual(["statusCode", "serverNow", "isLiveEnabled", "status", "match", "players", "isFull", "live"]);
+    expect(Object.keys(answer)).toEqual(["statusCode", "serverNow", "isLiveEnabled", "status", "match", "players", "isFull", "live", "standings", "result"]);
     expect(answer.live).toEqual({ rev: 8, state, closed: { q1_win: {} }, sourceAt: T + HOUR, heardAt: T + HOUR, plays: [{ n: 1, ...play }, { n: 2, ...play }] });
   });
 
@@ -150,7 +150,7 @@ describe("what is kept of a match", () => {
     const world = await published({ now: T - MINUTE });
     await world.match();
     await world.match();
-    expect(world.requests.length).toBe(8); // three for the match each time, and two for its room, which is kept
+    expect(world.requests.length).toBe(9); // three for the match each time, and three for its room and its leaderboard, which are kept
     world.now = T + 3 * HOUR;
     world.write(1, { phase: "full", isConfirmed: true });
     await world.match();
@@ -175,7 +175,7 @@ describe("what is kept of a match", () => {
       await world.ask({ view: "match", slug: slugs[i] });
       return world.requests.length - before;
     };
-    expect([await countOf(1), await countOf(20), await countOf(0)]).toEqual([0, 0, 7]); // the room leaves with its match
+    expect([await countOf(1), await countOf(20), await countOf(0)]).toEqual([0, 0, 8]); // the room and the leaderboard leave with their match
   });
 });
 
@@ -265,7 +265,7 @@ describe("a made-up match", () => {
     world.freezeCalendar();
     expect(await view(world)).toEqual({ statusCode: 404, error: "unknown-match" });
     expect(await world.read({ view: "home" })).toMatchObject({ status: "none", match: null });
-    expect(world.requests.length).toBe(1);
+    expect(world.requests.length).toBe(2);
     expect(JSON.stringify(world.requests)).not.toContain('"2000"');
   });
 });

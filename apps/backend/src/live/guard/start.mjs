@@ -27,11 +27,21 @@ export function createStart({ isPreview, isLiveEnabled, store, season, launchDue
     if (!ok) throw new Error("already-started"); // another match has the same identifier
     await store.writeMatch(match);
     await store.writeSlug(match);
+    // The match before this one leaves the list, but its score may still have to be read again.
+    const agenda = await store.getAgenda();
+    const settling = [];
+    for (const entry of [...agenda?.settling ?? [], ...agenda?.watch ?? []]) {
+      if (!(await store.getLive(entry.id))?.frozenAt) settling.push(entry);
+    }
     const watch = [{ id, startAt }];
-    await store.writeWatch(watch);
+    await store.writeAgenda({ watch, settling });
     const matchId = matchIdOf(season, id);
     log("made-up", { matchId, ...script });
-    await launchDue(JSON.stringify(watch));
-    return { matchId, slug: SLUG, startAt: new Date(startAt).toISOString(), endsAt: new Date(endsAt).toISOString(), expected };
+    await launchDue(watch);
+    const expectedLate = script.late && { ...expected, home: { ...expected.home, goal: expected.home.goal + 1 } };
+    return {
+      matchId, slug: SLUG, startAt: new Date(startAt).toISOString(), endsAt: new Date(endsAt).toISOString(), expected,
+      ...(expectedLate && { expectedLate }), // once the score was read again
+    };
   };
 }

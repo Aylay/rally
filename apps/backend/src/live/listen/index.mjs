@@ -56,6 +56,8 @@ const listen = createListen({
   ...stack,
   isLiveEnabled: env.LIVE_ENABLED === "true", // missing: off
   readContact: () => within(AWS_LIMIT_MS, readContact),
+  playersTable: env.PLAYERS_TABLE,
+  playersExpireAt: Number(env.PLAYERS_EXPIRE_AT),
   connectionsTable: env.CONNECTIONS_TABLE,
   post: (input, abortSignal) => api.send(new PostToConnectionCommand(input), { abortSignal }),
   fetch,

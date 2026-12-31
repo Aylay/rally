@@ -1,8 +1,9 @@
 // The DynamoDB requests of the room. `send(operation, input)` performs them, so that they can be tested without AWS.
 import { attempt, number, read, text, ttl } from "../../ws/store.mjs";
-import { connectionKey, countPlayers, listConnections, listedKey, removeConnection } from "../connections.mjs";
+import { connectionKey, countPlayers, isValid, listConnections, listedKey, removeConnection } from "../connections.mjs";
 import { keyOf, matchKey } from "../matches.mjs";
 import { readLive, readPlayed } from "../played.mjs";
+import { isExpired, readPlayers, readStandings, recordStandings } from "../standings.mjs";
 
 const MAX_PLAYERS = 200; // in a match
 const MAX_WRITES = 100;  // choices that a player may send in a match, changes included
@@ -45,6 +46,7 @@ export function createStore({
   });
 
   return {
+    draw,
     /** The match as it is in the calendar, or undefined. */
     async getMatch(matchId) {
       const [season, id] = matchId.split("-");
@@ -72,17 +74,28 @@ export function createStore({
     nameConnection: (connectionId, player) => insist(() => attempt(send("UpdateItem", naming(connectionId, player)))),
 
     // ----- Players -----
-    async getPlayer(matchId, playerId) {
+    /** AWS may take days to delete an expired item: for every reading, it no longer exists. */
+    async getPlayer(matchId, playerId, now) {
       const { Item } = await send("GetItem", { TableName: playersTable, Key: playerKey(matchId, playerId), ConsistentRead: true });
-      return read(Item);
+      const player = read(Item);
+      return isValid(player, now) ? player : undefined;
     },
-    countPlayers: (matchId) => countPlayers(send, playersTable, matchId),
+    countPlayers: (matchId, now) => countPlayers(send, playersTable, matchId, now),
+
+    getStandings: (matchId, now) => readStandings(send, playersTable, matchId, now),
+    /** Ranks every player of the match, and records it. */
+    async rankPlayers(matchId, played, now) {
+      const players = await readPlayers(send, playersTable, matchId, now);
+      return recordStandings({ send, table: playersTable, matchId, now, expiresAt: playersExpireAt }, played, players);
+    },
 
     /**
      * Creates a player with their nickname, and gives them to the connection: all or nothing. Gives "added",
-     * "taken", "full", or "changed" when the player or the connection must be read again.
+     * "taken", "full", "expired" when players are no longer kept, or "changed" when the player or the connection must
+     * be read again.
      */
-    async addPlayer({ matchId, connectionId, playerId, name, canonical }) {
+    async addPlayer({ matchId, connectionId, playerId, name, canonical, now }) {
+      if (isExpired(playersExpireAt, now)) return "expired";
       const expiresAt = number(playersExpireAt);
       const isNew = { ConditionExpression: "attribute_not_exists(#sk)", ExpressionAttributeNames: { "#sk": "sk" } };
       const items = [
@@ -116,14 +129,14 @@ export function createStore({
       });
     },
 
-    /** Writes a choice and counts it, unless the player has reached MAX_WRITES. Never creates a player. */
-    writePick: (matchId, playerId, questionId, choice) => insist(() => attempt(send("UpdateItem", {
+    /** Writes a choice and counts it, unless the player is gone or has reached MAX_WRITES. Never creates a player. */
+    writePick: (matchId, playerId, questionId, choice, now) => insist(() => attempt(send("UpdateItem", {
       TableName: playersTable,
       Key: playerKey(matchId, playerId),
       UpdateExpression: "SET #question = :choice ADD #writes :one",
-      ConditionExpression: "#writes < :max",
-      ExpressionAttributeNames: { "#question": questionId, "#writes": "writes" },
-      ExpressionAttributeValues: { ":choice": text(choice), ":one": number(1), ":max": number(MAX_WRITES) },
+      ConditionExpression: "#writes < :max AND #expiresAt > :now",
+      ExpressionAttributeNames: { "#question": questionId, "#writes": "writes", "#expiresAt": "expiresAt" },
+      ExpressionAttributeValues: { ":choice": text(choice), ":one": number(1), ":max": number(MAX_WRITES), ":now": number(now / 1000) },
       ReturnValuesOnConditionCheckFailure: "ALL_OLD",
     }))),
   };
