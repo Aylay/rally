@@ -1,0 +1,135 @@
+.panel { padding: 14px var(--gutter); background: var(--panel); color: var(--on-panel); }
+.top { display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); color: var(--ink-soft); font-size: 15px; font-weight: 600; }
+.closes { flex: none; color: var(--on-panel); font: 800 21px/1 var(--display); white-space: nowrap; }
+.title { margin: 2px 0 11px; font-size: 32px; text-wrap: balance; }
+.title:focus { outline: none; box-shadow: none; }
+
+.options { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; }
+.option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 56px;
+  padding: 2px var(--s-2) 0;
+  border: 3px solid var(--ink-edge);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--on-panel);
+  font: 800 28px/1 var(--display);
+  cursor: pointer;
+  transition: background-color var(--quick), color var(--quick), border-color var(--quick);
+}
+.option[aria-disabled="true"] { cursor: default; }
+.home { border-color: transparent; background: var(--fra); color: var(--on-fra); }
+.away { border-color: transparent; background: var(--aus); color: var(--on-aus); }
+.plain { border-color: transparent; background: var(--on-panel); color: var(--panel); }
+.mine { border-color: var(--on-panel); }
+.plain.mine { box-shadow: inset 0 0 0 3px var(--panel); }
+.plain.mine:focus-visible { box-shadow: inset 0 0 0 3px var(--panel), 0 0 0 2px var(--paper); }
+.check { flex: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 3.4; }
+
+/* A full answer becomes an outline, and an outline becomes full, as the buttons of the page of football. Mine stays. */
+.option:not(.mine, [aria-disabled="true"]):active { border-color: var(--on-panel); background: var(--on-panel); color: var(--panel); }
+.home:not(.mine, [aria-disabled="true"]):active, .away:not(.mine, [aria-disabled="true"]):active, .plain:not(.mine, [aria-disabled="true"]):active { background: transparent; color: var(--on-panel); }
+/* Not on a touch screen: the button would stay that way after a press. */
+@media (hover: hover) {
+  .option:not(.mine, [aria-disabled="true"]):hover { border-color: var(--on-panel); background: var(--on-panel); color: var(--panel); }
+  .home:not(.mine, [aria-disabled="true"]):hover, .away:not(.mine, [aria-disabled="true"]):hover, .plain:not(.mine, [aria-disabled="true"]):hover { background: transparent; color: var(--on-panel); }
+  .tab:hover > span:first-child { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+}
+
+/* `long`: a name of more than 8 characters. `two` and `three`: how many answers. */
+.two .long { font-size: 26px; }
+.three { gap: 8px; }
+.level { grid-template-columns: minmax(0, 1fr) minmax(0, .6fr) minmax(0, 1fr); grid-auto-flow: row; }
+.three .option { gap: 4px; padding-inline: 3px; font-size: 23px; }
+.three .long { font-size: 20px; }
+.three .check { width: 18px; height: 18px; }
+
+.status { display: flex; gap: 7px; min-height: 21px; margin-top: 9px; color: var(--ink-soft); font-size: 15px; line-height: 1.3; }
+.status b { color: var(--on-panel); }
+.error { color: var(--error-on-panel); font-weight: 600; }
+
+.tabs { display: flex; gap: 6px; margin-top: 10px; }
+.tab {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 44px;
+  padding: 5px 2px 3px;
+  border: 0;
+  border-top: 3px solid var(--bar);
+  background: none;
+  color: var(--ink-soft);
+  font: 700 16px/1 var(--display);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tab[aria-pressed="true"] { border-top-color: var(--on-panel); color: var(--on-panel); }
+.picked { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 3.4; }
+.dot { width: 8px; height: 8px; margin: 3px; border: 2px solid var(--ink-edge); border-radius: 50%; }
+
+@media (max-width: 374px) {
+  .two .long { font-size: 22px; }
+  .two .check { width: 18px; height: 18px; }
+  .three .long { font-size: 18px; }
+  .three .check { width: 14px; height: 14px; }
+  .tab { font-size: 15px; }
+}
+@media (min-width: 900px) {
+  .panel { padding-block: 22px 20px; }
+  .top, .status { font-size: 17px; }
+  .closes { font-size: 28px; }
+  .title { margin: 6px 0 16px; font-size: 46px; }
+  .option { min-height: 84px; font-size: 38px; }
+  .two .long { font-size: 38px; }
+  .three .option { font-size: 30px; }
+  .three .long { font-size: 25px; }
+  .check, .three .check { width: 28px; height: 28px; }
+  .status { margin-top: 12px; }
+  .tab { min-height: 48px; font-size: 20px; }
+}
+@media (min-width: 900px) and (max-height: 840px) {
+  .panel { padding-block: 16px 14px; }
+  .title { margin: 2px 0 10px; font-size: 38px; }
+  .option { min-height: 68px; font-size: 32px; }
+  .two .long { font-size: 32px; }
+  .status { margin-top: 8px; }
+}
+/* A column: the content stays in view while a long leaderboard scrolls, with the tabs at its bottom. */
+@media (min-width: 1200px) {
+  .content { position: sticky; top: calc(var(--head) + 22px); display: flex; flex-direction: column; min-height: 300px; }
+  .status { margin-top: auto; padding-top: 12px; }
+}
+@media (min-width: 1200px) and (max-height: 840px) {
+  .content { top: calc(var(--head) + 16px); min-height: 250px; }
+  .status { padding-top: 8px; }
+}
+@media (min-width: 1200px) and (max-width: 1439px) {
+  .two .long { font-size: 29px; }
+  .two .check { width: 22px; height: 22px; }
+  .three .option { padding-inline: 2px; font-size: 26px; }
+  .three .long { gap: 3px; font-size: 21px; }
+  .three .check { width: 20px; height: 20px; }
+}
+/* With its mark, the longest name stays on one line. */
+@media (min-width: 375px) and (max-width: 389px) {
+  .two .long { font-size: 24px; }
+}
+@media (max-width: 345px) {
+  .two .long { font-size: 19px; }
+  .three .option { font-size: 18px; }
+  .three .long { font-size: 15px; }
+}
+@media (min-width: 1200px) and (max-width: 1339px) {
+  .two .long { font-size: 25px; }
+  .three .option { font-size: 24px; }
+  .three .long { font-size: 20px; }
+}
+@media (min-width: 1440px) and (max-width: 1599px) and (min-height: 841px) {
+  .two .long { font-size: 32px; }
+}

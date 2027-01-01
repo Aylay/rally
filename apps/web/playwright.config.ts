@@ -35,6 +35,7 @@ export default defineConfig({
       NEXT_PUBLIC_RALLY_WS_URL: "wss://room.test",
       NEXT_PUBLIC_RALLY_STATS_URL: "https://stats.test/",
       NEXT_PUBLIC_RALLY_LIVE_URL: "https://live.test/",
+      NEXT_PUBLIC_RALLY_LIVE_WS_URL: "wss://live-room.test/",
       RALLY_LIVE_SERVER_URL: `http://localhost:${HOST_PORT}/`,
     },
   }],

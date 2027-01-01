@@ -1,0 +1,3 @@
+/* The blocks are those of a match that is over: see FinishedMatch.module.css. */
+.opens { color: var(--ink-2); }
+.wait { grid-area: plays; }

@@ -15,7 +15,10 @@ export async function expectNextRead(page: Page, server: LiveServer, ms: number)
   await expect.poll(() => server.homeReads).toBe(before + 1);
 }
 
-/** Texts that touch each other, are cut, leave their place, or go under the clock, the lead or the time. */
+/**
+ * Texts that touch each other, are cut, leave their place, or go under the clock, the lead or the time. What is fixed
+ * at the bottom of the screen, above the page, is only compared with itself.
+ */
 const flawsOf = (page: Page) => page.evaluate(() => {
   // What only a screen reader reads takes no room on screen.
   const hidden = [...document.querySelectorAll<HTMLElement>(".sr")];
@@ -36,13 +39,15 @@ const flawsOf = (page: Page) => page.evaluate(() => {
   }
   const touches = (a: Omit<Ink, "node" | "e">, b: Omit<Ink, "node" | "e">) =>
     Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+  const fixed = [...document.querySelectorAll(".prediction")].filter((e) => getComputedStyle(e).position === "fixed");
+  const isApart = (a: Element, b: Element) => fixed.some((e) => e.contains(a) !== e.contains(b));
   const over = [...document.querySelectorAll("[data-over]")];
   for (const ink of inks) {
     const words = `"${ink.node.textContent}"`, zone = (ink.e.closest("[data-side], [data-over], [data-fixture] > p") ?? ink.e.closest("section, main, footer")!).getBoundingClientRect();
     if (ink.left < 0 || ink.right > innerWidth) flaws.push(`${words} leaves the screen`);
     if (ink.left < zone.left - 0.5 || ink.right > zone.right + 0.5 || ink.top < zone.top - 1 || ink.bottom > zone.bottom + 1) flaws.push(`${words} leaves its place`);
-    for (const e of over) if (!e.contains(ink.node) && touches({ ...ink, left: ink.left - 6, right: ink.right + 6 }, e.getBoundingClientRect())) flaws.push(`${words} is under "${e.textContent}", or less than 6 px from it`);
-    for (const other of inks) if (other.node !== ink.node && touches(ink, other)) flaws.push(`${words} is on "${other.node.textContent}"`);
+    for (const e of over) if (!e.contains(ink.node) && !isApart(e, ink.e) && touches({ ...ink, left: ink.left - 6, right: ink.right + 6 }, e.getBoundingClientRect())) flaws.push(`${words} is under "${e.textContent}", or less than 6 px from it`);
+    for (const other of inks) if (other.node !== ink.node && !isApart(ink.e, other.e) && touches(ink, other)) flaws.push(`${words} is on "${other.node.textContent}"`);
   }
   for (const a of over) for (const b of over) if (a !== b && touches(a.getBoundingClientRect(), b.getBoundingClientRect())) flaws.push("two boxes touch");
   for (const e of document.querySelectorAll<HTMLElement>("main *:not(.sr, svg *)")) if (e.clientWidth > 0 && e.scrollWidth > e.clientWidth) flaws.push(`"${e.textContent}" is cut`);

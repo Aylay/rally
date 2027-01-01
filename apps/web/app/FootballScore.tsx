@@ -10,6 +10,8 @@ type Props = {
   away: string;
   score: LiveScore;
   isOver: boolean; // the match has ended, whatever the last clock says
+  /** The match has not started: `time`, for the visitor, takes the place of the clock. Null: not known yet. `isLate`: it has passed. */
+  start?: { time: string | null; isLate: boolean };
 };
 
 /** The long name on a wide screen, the short one below. Only the one on screen is read. */
@@ -37,8 +39,15 @@ function Clock({ score, isOver }: Pick<Props, "score" | "isOver">) {
   );
 }
 
+const Start = ({ time }: { time: string | null }) => (
+  <div className={`${styles.clock} ${styles.start}`} data-over="">
+    <p>{text("before.startWord")}</p>{" "}
+    <p>{time ?? "\u00a0"}</p>
+  </div>
+);
+
 /** The score of a football match, as last received. Nothing moves in it. */
-export default function FootballScore({ home, away, score, isOver }: Props) {
+export default function FootballScore({ home, away, score, isOver, start }: Props) {
   const clubs = { home, away }, points = { home: pointsOf(score.totals.home), away: pointsOf(score.totals.away) };
   const lead = points.home - points.away;
   const size = Math.max(points.home, points.away) >= 100 ? styles.three : "";
@@ -57,9 +66,9 @@ export default function FootballScore({ home, away, score, isOver }: Props) {
           </div>
         );
       })}
-      <Clock score={score} isOver={isOver} />
-      <p className={styles.lead} data-over="">
-        {lead === 0 ? text("score.level") : text("score.lead", { team: shortNameOf(lead > 0 ? home : away), margin: Math.abs(lead) })}
+      {start ? <Start time={start.time} /> : <Clock score={score} isOver={isOver} />}
+      <p className={`${styles.lead} ${start?.isLate ? styles.waiting : ""}`} data-over="">
+        {start?.isLate ? text("before.late") : lead === 0 ? text("score.level") : text("score.lead", { team: shortNameOf(lead > 0 ? home : away), margin: Math.abs(lead) })}
       </p>
     </section>
   );

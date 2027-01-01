@@ -41,9 +41,9 @@ export type MatchLive = { rev: number; state: Omit<FootballState, "plays">; clos
 export type MatchRow = { rank: number; name: string; isBot: boolean; points: number; correct: number; total: number };
 export type MatchResult = Record<(typeof RESULTS)[number], number>;
 const RESULTS = ["players", "picks", "correct"] as const;
-/** Everything about one match. `standings`: null once the nicknames are deleted. */
+/** Everything about one match. `isFull`: no more connections to its room. `standings`: null once the nicknames are deleted. */
 export type MatchAnswer = {
-  serverNow: number; status: MatchStatus; match: SeasonMatch; players: number;
+  serverNow: number; status: MatchStatus; match: SeasonMatch; players: number; isFull: boolean;
   live: MatchLive | null; standings: MatchRow[] | null; result: MatchResult | null;
 };
 type MatchPlays = { state: FootballState; plays: Play[] };
@@ -51,10 +51,10 @@ type MatchPlays = { state: FootballState; plays: Play[] };
 // ---------- Checks: nothing in an answer is taken for granted ----------
 
 type Fields = Record<string, unknown>;
-const isObject = (value: unknown): value is Fields => typeof value === "object" && value !== null;
-const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
-const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
-const isTime = (value: unknown): value is number => typeof value === "number" && !Number.isNaN(new Date(value).getTime());
+export const isObject = (value: unknown): value is Fields => typeof value === "object" && value !== null;
+export const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
+export const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+export const isTime = (value: unknown): value is number => typeof value === "number" && !Number.isNaN(new Date(value).getTime());
 const isQuarter = (value: unknown) => isCount(value) && value >= 1 && value <= 5; // 5: extra time
 
 const isSide = (value: unknown) => isObject(value) && isCount(value.goal) && isCount(value.behind);
@@ -124,7 +124,7 @@ export function seasonOf(body: unknown): Season {
 }
 
 const isMoment = (value: unknown): value is MatchTime => isObject(value) && isQuarter(value.quarter) && (value.clock === null || isCount(value.clock));
-const isPlay = (value: unknown): value is Play =>
+export const isPlay = (value: unknown): value is Play =>
   isObject(value) && isCount(value.n) && (value.side === "home" || value.side === "away") && (value.kind === "goal" || value.kind === "behind")
   && isMoment(value.from) && isMoment(value.to) && isTime(value.receivedAt);
 
@@ -141,23 +141,26 @@ export function playsOf(body: unknown): MatchPlays {
 }
 
 const isLengths = (value: unknown) => Array.isArray(value) && value.length === 4 && value.every((length) => length === null || isCount(length));
-const isWholeState = (value: unknown): value is MatchLive["state"] => {
-  if (!isScore(value)) return false;
-  const { lengths, nextN, gapFrom, correctedAt, isConfirmed, isTimeLost, hasExtraTime } = value as Partial<FootballState>;
+const isWholeState = (value: unknown): value is MatchLive["state"] => isScore(value) && hasStateFields(value);
+function hasStateFields(value: Partial<MatchLive["state"]>) {
+  const { lengths, nextN, gapFrom, correctedAt, isConfirmed, isTimeLost, hasExtraTime } = value;
   return isLengths(lengths) && isCount(nextN) && (gapFrom === null || isMoment(gapFrom)) && (correctedAt === null || isTime(correctedAt))
     && [isConfirmed, isTimeLost, hasExtraTime].every((flag) => typeof flag === "boolean");
-};
+}
+/** The same, for a match that may not have started. */
+export const isStartedOrNot = (value: unknown): value is MatchLive["state"] =>
+  isWholeState(value) || (isObject(value) && value.phase === "before" && value.quarter === 0 && value.clock === 0 && isTotals(value.totals) && hasStateFields(value));
 /** The total must be the one of the points, and each of them has a number of its own. */
-const addsUp = ({ totals }: LiveScore, plays: Play[]) =>
+export const addsUp = ({ totals }: Pick<LiveScore, "totals">, plays: Play[]) =>
   new Set(plays.map(({ n }) => n)).size === plays.length
   && (["home", "away"] as const).every((side) => (["goal", "behind"] as const).every((kind) =>
     plays.filter((play) => play.side === side && play.kind === kind).length === totals[side][kind]));
 
 const isMatchLive = (value: unknown): value is MatchLive =>
   isObject(value) && isCount(value.rev) && isObject(value.closed) && isTime(value.sourceAt) && (value.heardAt === undefined || isTime(value.heardAt))
-  && isWholeState(value.state) && Array.isArray(value.plays) && value.plays.every(isPlay) && addsUp(value.state, value.plays);
+  && isStartedOrNot(value.state) && Array.isArray(value.plays) && value.plays.every(isPlay) && addsUp(value.state, value.plays);
 
-const isRow = (value: unknown): value is MatchRow =>
+export const isRow = (value: unknown): value is MatchRow =>
   isObject(value) && isCount(value.rank) && value.rank >= 1 && isText(value.name) && typeof value.isBot === "boolean"
   && isCount(value.points) && isCount(value.correct) && isCount(value.total);
 
@@ -167,6 +170,7 @@ const isResult = (value: unknown): value is MatchResult => isObject(value) && RE
 function fitsMatch(status: MatchStatus, { follow }: SeasonMatch, live: MatchLive | null) {
   if (status !== "scheduled" && follow !== "followed") return false;
   if (status === "final" || status === "checking") return live?.state.phase === "full";
+  if (live?.state.phase === "before") return status !== "live" && status !== "abandoned";
   if (status === "live") return live !== null && live.state.phase !== "full";
   return status !== "hold" || live?.state.phase !== "full";
 }
@@ -179,7 +183,7 @@ export function matchAnswerOf(body: unknown): MatchAnswer {
     if (isTime(serverNow) && typeof isLiveEnabled === "boolean" && status && isSeasonMatch(match) && isCount(players) && typeof isFull === "boolean"
       && (live === null || isMatchLive(live)) && (standings === null || (Array.isArray(standings) && standings.every(isRow)))
       && (result === null || isResult(result)) && fitsMatch(status, match, live)) {
-      return { serverNow, status, match, players, live, standings, result };
+      return { serverNow, status, match, players, isFull, live, standings, result };
     }
   }
   throw new Error("Live: unreadable match page");

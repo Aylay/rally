@@ -1,0 +1,9 @@
+/* The leaderboard of basketball, without its marks: my pick and the count take their place. */
+.row.row { grid-template-columns: 35px minmax(0, 1fr) auto auto minmax(26px, auto); }
+.hits { color: var(--ink-2); font-size: 14px; white-space: nowrap; }
+.delay { color: var(--ink-2); font-size: 14px; }
+
+/* On a phone, a count leaves no room for my pick next to my nickname: it goes under it. */
+@media (max-width: 899px) {
+  .row:has(.hits:not(:empty)) > .pick:not(:empty) { grid-area: 2 / 2 / auto / -1; }
+}

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import {
   homeOf, matchAnswerOf, matchQueryOf, playsOf, readAnswer, seasonOf, type LiveHome, type MatchAnswer, type MatchStatus, type Status,
 } from "./liveAnswers";
+import { opensAtOf } from "./opening";
 
 // Public endpoint of our own server, as the browser reads it.
 const LIVE_URL = process.env.NEXT_PUBLIC_RALLY_LIVE_URL;
@@ -19,6 +20,9 @@ export const isPlayable = (status: Status | MatchStatus | "loading") => status =
 
 /** A match that is over does not change any more: it is never read again. */
 export const isOver = (status: Status | MatchStatus | "loading") => status === "final" || status === "abandoned";
+
+/** The picks of this match are not open yet. */
+export const isToCome = (status: MatchStatus) => status === "scheduled" || status === "postponed";
 const isSoon = (status: Status | MatchStatus) => isPlayable(status) || status === "checking";
 
 /** What is shown of the moment: a past answer never counts for longer than it should. */
@@ -27,6 +31,14 @@ const without = (status: "loading" | "down") => ({ serverNow: 0, status, match: 
 
 /** From the end of a read to the next one. Null: it has failed. */
 const delayAfter = (answer: { status: Status | MatchStatus } | null) => (!answer || isSoon(answer.status) ? SOON_MS : LATER_MS);
+
+/** The same, for one match: no later than when its picks open, if it is known. */
+function delayAfterMatch(answer: MatchAnswer | null) {
+  const delay = delayAfter(answer);
+  if (!answer || !isToCome(answer.status) || answer.match.follow !== "followed") return delay;
+  const left = opensAtOf(answer.match) - answer.serverNow;
+  return left > 0 ? Math.min(left, delay) : delay;
+}
 
 /** How long the page has been on screen, in ms. It can be there well before its code runs. */
 function shownFor(mountedAt: number) {
@@ -43,9 +55,12 @@ function arrivedAt() {
 /**
  * One of the public answers, read again and again while the tab is visible. `state`: whether `last`, the last good
  * answer, can still be shown as the one of the moment. `early`: the first one, if it came soon enough to choose the
- * order of the page. `initial`: the answer that came with the page. None of the parameters ever changes.
+ * order of the page. `delayOf`: from the end of a read to the next one. `initial`: the answer that came with the page.
+ * None of the parameters ever changes.
  */
-function useReads<T extends { status: Status | MatchStatus }>(query: string, check: (body: unknown) => T, initial: T | null = null) {
+function useReads<T extends { status: Status | MatchStatus }>(
+  query: string, check: (body: unknown) => T, delayOf: (answer: T | null) => number = delayAfter, initial: T | null = null,
+) {
   const [last, setLast] = useState<T | null>(initial);
   const [state, setState] = useState<"loading" | "current" | "down">(initial ? "current" : LIVE_URL ? "loading" : "down");
   const [early, setEarly] = useState<T | null>(null);
@@ -55,7 +70,7 @@ function useReads<T extends { status: Status | MatchStatus }>(query: string, che
     const url = LIVE_URL, mountedAt = performance.now(), controller = new AbortController();
     let isReading = false, hasAnswered = false, isDone = false;
     let endedAt = initial && arrivedAt();          // the last read
-    let delay = initial ? delayAfter(initial) : 0; // from then to the next one
+    let delay = initial ? delayOf(initial) : 0;    // from then to the next one
     let receivedAt = endedAt;                      // the answer on screen
     let nextRead: ReturnType<typeof setTimeout> | undefined, expiry: ReturnType<typeof setTimeout> | undefined;
 
@@ -84,7 +99,7 @@ function useReads<T extends { status: Status | MatchStatus }>(query: string, che
       if (controller.signal.aborted) return;
       isReading = false;
       endedAt = Date.now();
-      delay = delayAfter(answer);
+      delay = delayOf(answer);
       if (answer) {
         isDone = isOver(answer.status);
         receivedAt = endedAt;
@@ -111,7 +126,7 @@ function useReads<T extends { status: Status | MatchStatus }>(query: string, che
       clearTimeout(nextRead);
       clearTimeout(expiry);
     };
-  }, [query, check, initial]);
+  }, [query, check, delayOf, initial]);
 
   return { state, last, early };
 }
@@ -132,6 +147,6 @@ export function useSeason() {
 
 /** For the page of a match. `initial`: the answer that the server of the site has read, or null if it could not. Neither ever changes. */
 export function useMatch(slug: string, initial: MatchAnswer | null): MatchAnswer | "loading" | "down" {
-  const { state, last } = useReads(matchQueryOf(slug), matchAnswerOf, initial);
+  const { state, last } = useReads(matchQueryOf(slug), matchAnswerOf, delayAfterMatch, initial);
   return state === "current" && last ? last : state === "loading" ? "loading" : "down";
 }

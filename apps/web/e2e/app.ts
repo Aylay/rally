@@ -46,7 +46,9 @@ const problems: string[] = [];
 const consoleTexts: string[] = []; // every message, whatever its level
 const requestedUrls: string[] = [];
 let answeredStatus: string | null = null; // of football, in the last answer about the match of the moment
-const tokens = new Set<string>();  // those received by the simulated room
+const tokens = new Set<string>();  // those received by the simulated rooms
+/** From now on, this token may only be in the messages to a room. */
+export const watchToken = (token: string) => tokens.add(token);
 
 /** To call once at the top of each test file. */
 export function checkConsoleAfterEachTest() {
@@ -87,6 +89,9 @@ export async function expectNoLive(page: Page) {
 async function expectNoBrace(page: Page) {
   expect(await page.locator("body").innerText()).not.toMatch(/[{}]/);
 }
+
+/** What an address must not hold is also looked for in the one of a room. */
+export const watchUrl = (url: string) => requestedUrls.push(url);
 
 /** The token is only allowed in the messages to the room. */
 export async function expectNoTokenLeak(page: Page) {

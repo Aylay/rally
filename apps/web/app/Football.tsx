@@ -6,11 +6,12 @@ import FootballScore from "./FootballScore";
 import { pointsOf } from "./footballLine";
 import { useSeason } from "./live";
 import type { PastMatch, SeasonMatch, SeasonTotals } from "./liveAnswers";
-import { GAME_PATH, matchPathOf } from "./paths";
-import { ButtonLink, Chip, INK, Mark, SportHeader } from "./SportParts";
+import { matchPathOf } from "./paths";
+import { ButtonLink, Chip, Mark, SportHeader } from "./SportParts";
 import { dateOf, numberOf } from "./stats";
 import { text } from "./texts";
 import { visitorTimeOf } from "./times";
+import Wait from "./Wait";
 import styles from "./Football.module.css";
 
 type Football = ReturnType<typeof useSeason>["football"];
@@ -94,15 +95,6 @@ const Past = ({ past, totals: { matches, joined, picks, correct } }: { past: Pas
 );
 
 // ---------- The page ----------
-
-const Wait = () => (
-  <section className={`${styles.wait} ${INK}`} data-block="wait">
-    <p>{text("football.wait")}</p>
-    <h2>{text("football.wait.title")}</h2>
-    <p>{text("football.wait.text")}</p>
-    <ButtonLink isFull href={GAME_PATH} label="home.replay.cta" />
-  </section>
-);
 
 /** The match of the moment, those to come and those that are over. What is over stays when the rest is not known any more. */
 export default function Football() {
