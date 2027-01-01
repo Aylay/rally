@@ -1,4 +1,4 @@
-import { CAMPAIGN_PATH, GAME_PATH } from "./paths";
+import { CAMPAIGN_PATH, GAME_PATH, HOME_PATH } from "./paths";
 import { aroundOf, text } from "./texts";
 import styles from "./Footer.module.css";
 
@@ -14,13 +14,20 @@ const ElsewhereLink = ({ href, children }: { href: string; children: string }) =
   </a>
 );
 
-/** The other page of Rally, then who built it and how it works. The same in every state of the page. */
-export default function Footer({ page }: { page: "game" | "campaign" }) {
+/** A link to another page of Rally. */
+const InsideLink = ({ href, children }: { href: string; children: string }) =>
+  <a className={`${styles.link} ${styles.inside}`} href={href}>{children}</a>;
+
+/** The other pages of Rally, then who built it and how it works. The same in every state of the page. */
+export default function Footer({ page }: { page: "home" | "game" | "campaign" }) {
   const [before, author, after] = aroundOf("footer.credit", "author", { author: text("footer.author") });
   return (
     <footer className={styles.footer}>
-      {page === "game" ? <a className={`${styles.link} ${styles.inside}`} href={CAMPAIGN_PATH}>{text("campaign.link")}</a>
-        : <a className={`${styles.link} ${styles.inside}`} href={GAME_PATH}>{text("campaign.back")}</a>}
+      <p className={styles.pages}>
+        {page !== "home" && <InsideLink href={HOME_PATH}>{text("footer.sports")}</InsideLink>}
+        {page === "campaign" ? <InsideLink href={GAME_PATH}>{text("campaign.back")}</InsideLink>
+          : <InsideLink href={CAMPAIGN_PATH}>{text("campaign.link")}</InsideLink>}
+      </p>
       <p className={styles.credit}>
         {before}<ElsewhereLink href={AUTHOR_URL}>{author}</ElsewhereLink>{after}
         <span aria-hidden="true"> · </span>

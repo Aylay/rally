@@ -3,6 +3,7 @@
 /* A block of its own, so that the whole height of the line can be pressed. */
 .link { display: inline-block; color: inherit; text-decoration: underline; }
 .link:hover { color: var(--ink); }
+.pages { display: flex; column-gap: 18px; }
 .inside { color: var(--ink); font-weight: 700; }
 .arrow { width: 11px; height: 11px; margin-left: 3px; fill: none; stroke: currentColor; stroke-width: 1.6; }
 @media (max-width: 899px) {

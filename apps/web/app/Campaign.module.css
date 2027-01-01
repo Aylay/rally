@@ -9,6 +9,7 @@
 .cup { width: 30px; height: 30px; flex: none; }
 .hero h1 { margin: 18px 0 8px; font-size: 54px; line-height: .92; }
 .hero p { max-width: 62ch; }
+.hero .scope { margin-top: 10px; font-weight: 700; }
 .tiles { display: grid; }
 .tiles > div { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px; padding: 12px var(--gutter); border-bottom: 1px solid var(--rule); }
 .tiles dt { font: 800 24px/1 var(--display); }

@@ -6,6 +6,7 @@ import {
   checkConsoleAfterEachTest, countAttempts, expectCanJoin, expectScore, leaderboard, line, loadingMain, localClock, nameField, notice,
   noticesSeen, openLocal, openPage, panel, panelTitle, panelTop, pickStatus, plays, score, sharedLoop, standingRows,
 } from "./app";
+import { GAME_PATH } from "../app/paths";
 import { LEE } from "./panelStates";
 
 checkConsoleAfterEachTest();
@@ -64,7 +65,7 @@ for (const viewport of [{ width: 360, height: 844 }, { width: 390, height: 844 }
     test.describe("without JavaScript", () => {
       test.use({ javaScriptEnabled: false });
       test("the HTML of the server shows it", async ({ page }) => {
-        await page.goto("/");
+        await page.goto(GAME_PATH);
         await expectLoading(page);
       });
     });

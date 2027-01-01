@@ -7,7 +7,7 @@ import TEXTS from "../app/texts.json";
 
 const APP = path.resolve(__dirname, "../app");
 const SITE = "https://rally.lucas-attali.me";
-const TITLE = text("meta.title"), DESCRIPTION = text("meta.description"), IMAGE_ALT = text("meta.imageAlt");
+const TITLE = text("meta.home.title"), DESCRIPTION = text("meta.home.description"), IMAGE_ALT = text("meta.imageAlt");
 
 /** The site serves `file`, unchanged, at `address`. */
 async function expectServed(request: APIRequestContext, address: string, file: string, type: string, size: readonly number[] | null) {
@@ -96,6 +96,26 @@ for (const [file, type, size] of [
 ] as const) {
   test(`${file} is served as it is in the repository, with its type`, async ({ request }) => {
     await expectServed(request, `/${file}`, file, type, size);
+  });
+}
+
+const TITLES = {
+  "/": ["Rally: a shared match companion", "Follow live Australian football or a basketball replay with everyone else. Make predictions and climb the leaderboard.", SITE],
+  "/basketball/replay": ["Rally: basketball replay", "Everyone sees the same second of a replay: France v Australia, 2019 FIBA World Cup bronze medal game. Make three predictions and climb the leaderboard.", `${SITE}/basketball/replay`],
+  "/campaign": ["Rally: campaign results", "Real numbers from a made-up sponsor: views, pick rate and correct picks for one Rally prediction.", `${SITE}/campaign`],
+};
+for (const [address, [title, description, url]] of Object.entries(TITLES)) {
+  test.describe(`the HTML of the server: ${address}`, () => {
+    test.use({ javaScriptEnabled: false });
+    test("its title, its description and its address, and the share image", async ({ page }) => {
+      await page.goto(address);
+      const tagsOf = (name: string) => page.locator(`meta[name="${name}"], meta[property="${name}"]`).evaluateAll((tags) => tags.map((tag) => (tag as HTMLMetaElement).content));
+      expect(await page.locator("title").allTextContents()).toEqual([title]);
+      for (const name of ["og:title", "twitter:title"]) expect(await tagsOf(name)).toEqual([title]);
+      for (const name of ["description", "og:description", "twitter:description"]) expect(await tagsOf(name)).toEqual([description]);
+      expect(await tagsOf("og:url")).toEqual([url]);
+      for (const name of ["og:image", "twitter:image"]) expect(await tagsOf(name)).toEqual([expect.stringMatching(/share-image.*\.png/)]);
+    });
   });
 }
 

@@ -20,7 +20,7 @@ const body = localFont({
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  ...metadataOf({ title: text("meta.title"), description: text("meta.description"), url: SITE_URL }),
+  ...metadataOf({ title: text("meta.home.title"), description: text("meta.home.description"), url: SITE_URL }),
 };
 
 export default function RootLayout({

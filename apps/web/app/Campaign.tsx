@@ -94,6 +94,7 @@ export default function Campaign() {
           </div>
           <h1>{text("campaign.title")}</h1>
           <p>{text("campaign.intro", { brand: text("sponsor.brand") })}</p>
+          <p className={styles.scope}>{text("campaign.scope")}</p>
         </div>
         {/* Always rendered, so that a change is announced. */}
         <p role="status" className={message ? styles.message : undefined}>{message && text(message)}</p>

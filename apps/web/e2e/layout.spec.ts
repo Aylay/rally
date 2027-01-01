@@ -2,7 +2,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   checkConsoleAfterEachTest, expectFontsLoaded, expectMark, expectStandings, joinAsLee, leaderboard, line, nameField, nameStatus, notice, nowLabel,
-  openLocal, openPage, openSynced, option, panel, pick, pickStatus, plays, requestedHosts, score, standingRows, submitName,
+  openLocal, openPage, openSynced, option, panel, pick, pickStatus, plays, requestedHosts, score, standingRows, submitName, homeLink,
 } from "./app";
 
 checkConsoleAfterEachTest();
@@ -171,6 +171,8 @@ for (const [width, height] of [[360, 844], [390, 844], [900, 844], [1024, 844], 
 
 test("keyboard: Tab reaches the options before the nickname, and Enter picks", async ({ page }) => {
   await openSynced(page, START);
+  await page.keyboard.press("Tab");
+  await expect(homeLink(page)).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(option(page, "France")).toBeFocused();
   await page.keyboard.press("Tab");

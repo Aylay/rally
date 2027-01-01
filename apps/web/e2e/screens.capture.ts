@@ -11,6 +11,7 @@ import { CAMPAIGN_STATES } from "./campaignStates";
 import { FEED_STATES } from "./feedStates";
 import { HALF_TIME_STATES } from "./halfTimeStates";
 import { LOG_STATES } from "./logStates";
+import { HOME_STATES } from "./liveStates";
 import { LONG_NAME_STATES } from "./noticeStates";
 import { PANEL_STATES, openResult } from "./panelStates";
 import { SPONSOR_STATES } from "./sponsorStates";
@@ -149,6 +150,12 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
     await expectPicks(page, { Lee: "", Zed: "Australia", Chalk: "France", Flip: "France", Rebel: "Australia" });
     await page.evaluate(() => scrollTo(0, 300)); // on a phone, the card hides the last rows
   },
+  "nickname-filled": async (page) => {
+    await page.addInitScript(() => localStorage.setItem("rally.nickname", "Lee"));
+    await openSynced(page, EARLY);
+    await expect(nameField(page)).toHaveValue("Lee");
+    await nameField(page).scrollIntoViewIfNeeded();
+  },
   "visitor": (page) => openSynced(page, { loop: 1, sequence: 6 }),
   "level": async (page) => {
     await openRanked(page, { loop: 1, sequence: 55 });
@@ -216,6 +223,14 @@ for (const viewport of SIZES) {
           // No text goes past the edge of its element, nor of the screen.
           expect(await page.locator("[role=status]").evaluateAll((texts) =>
             texts.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > innerWidth).length)).toBe(0);
+          await page.screenshot({ path: path.join(OUTPUT, `${state}-${viewport.width}-${colorScheme}.png`), animations: "disabled" });
+        });
+      }
+      // The home page, without scrolling.
+      for (const [state, open] of Object.entries(HOME_STATES)) {
+        test(state, async ({ page }) => {
+          await open(page);
+          await expectFontsLoaded(page);
           await page.screenshot({ path: path.join(OUTPUT, `${state}-${viewport.width}-${colorScheme}.png`), animations: "disabled" });
         });
       }
