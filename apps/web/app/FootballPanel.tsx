@@ -6,6 +6,7 @@ import { choiceOf, isErrorText, pickTextOf, wordsOf, type PickEntry, type PlayMo
 import PickMark from "./PickMark";
 import { INK, Mark } from "./SportParts";
 import { partsOf, text } from "./texts";
+import type { RoomView } from "./useRallyRoom";
 import styles from "./FootballPanel.module.css";
 
 const LONG_NAME = 8; // characters: a longer one is written smaller
@@ -55,18 +56,19 @@ type Props = {
   entries: ReadonlyMap<string, PickEntry>;
   clubs: Clubs;
   mode: PlayMode;
+  view: RoomView;
   isHeld: boolean; // the score is on hold: no pick is accepted
   onShow: (id: string) => void;
   onPick: (id: string, answer: string) => void;
 };
 
 /** The open predictions of a football match, one at a time. */
-export default function FootballPanel({ questions, shown, entries, clubs, mode, isHeld, onShow, onPick }: Props) {
+export default function FootballPanel({ questions, shown, entries, clubs, mode, view, isHeld, onShow, onPick }: Props) {
   const { titleRef, zone } = useKeptFocus();
   const entry = (shown && entries.get(shown.id)) ?? {}, pick = choiceOf(entry);
   const pickText = !shown ? null : isHeld ? "pick-hold" : pickTextOf(entry, "open", mode), isError = isErrorText(pickText);
   // The choices of the others are never sent: nothing tells whether someone has picked.
-  const [first, rest] = pickText ? partsOf(wordsOf(pickText, { view: "form", hasOthers: false })) : [];
+  const [first, rest] = pickText ? partsOf(wordsOf(pickText, { view, hasOthers: false })) : [];
   const words = shown && wordsOfQuestion(shown), options = shown ? optionsOf(shown) : [];
   const layout = [styles.options, options.length > 2 ? styles.three : styles.two, options.includes("level") && styles.level].filter(Boolean).join(" ");
   return (

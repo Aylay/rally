@@ -100,7 +100,7 @@ export default function OpenMatch({ answer: { match, serverNow }, room }: { answ
     <FootballScore home={home} away={away} score={NOT_STARTED} isOver={false} start={{ time: isInBrowser ? visitorTimeOf(startAt).time : null, isLate }} />
     <MatchLead home={home} away={away} state={NOT_STARTED} plays={[]} sentence={text("score.level")} />
     <div className="below">
-      <FootballPanel questions={room.questions} shown={shown} entries={room.entries} clubs={clubs} mode={room.mode} isHeld={room.isHeld} onShow={keep}
+      <FootballPanel questions={room.questions} shown={shown} entries={room.entries} clubs={clubs} mode={room.mode} view={room.view} isHeld={room.isHeld} onShow={keep}
                      onPick={(id, answer) => { keep(id); room.click(id, answer); }} />
       <Board room={room} clubs={clubs} pick={shown ? choiceOf(room.entries.get(shown.id)) : null} titleRef={titleRef} />
       <Plays />

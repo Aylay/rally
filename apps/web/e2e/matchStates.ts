@@ -5,7 +5,7 @@ import {
   type ClosedQuestions, type FootballPhase, type FootballState, type MatchTime, type Play,
 } from "@rally/engine";
 import { expect, type Page } from "@playwright/test";
-import { SERVER_NOW, type LiveReply } from "./app";
+import { SERVER_NOW, leaderboard, type LiveReply } from "./app";
 import { chip, seasonMatch } from "./footballStates";
 import { openWithRoom, type MatchRoom } from "./matchRoom";
 
@@ -127,6 +127,8 @@ export async function openAnswer(page: Page, { host, browser = host, slug = newS
 export async function openMatch(page: Page, state: MatchState) {
   const opened = await openAnswer(page, { host: ANSWERS[state] });
   await expect(chip(page)).toHaveText(LABELS[state] ? [LABELS[state]] : []);
+  // The leaderboard of the room comes after the page.
+  if (state === "open" || state === "hold-no-score") await expect(leaderboard(page).getByRole("listitem").first()).toBeVisible();
   return opened;
 }
 

@@ -1,6 +1,7 @@
 // The states of the page of a match whose picks are open, shared by its checks and by the screenshots.
 import { expect, type Page } from "@playwright/test";
 import { SERVER_NOW, leaderboard, nameField, notice, panel, settle } from "./app";
+import { run } from "./footballChecks";
 import { chip } from "./footballStates";
 import { MatchRoom, answers, choice, enter, join, save, tab } from "./matchRoom";
 import { ANSWERS, LONG_BOARD, matchAnswer, openAnswer } from "./matchStates";
@@ -26,6 +27,14 @@ export async function openPlaying(page: Page, match: object = {}, clock = 100) {
   room.play("playing", 1, clock);
   await expect(answers(page)).toHaveCount(3);
   return opened;
+}
+export const DOWN = "Predictions are unavailable right now. We'll keep trying.";
+/** Lets the time pass until the quick retries have all failed. */
+export async function untilDown(page: Page) {
+  await expect.poll(async () => {
+    await run(page, 1_000);
+    return notice(page).innerText();
+  }, { intervals: [20], timeout: 15_000 }).toBe(DOWN);
 }
 async function openPicked(page: Page) {
   const opened = await openRoom(page);
@@ -59,15 +68,16 @@ export const ROOM_STATES: Record<string, (page: Page) => Promise<unknown>> = {
     await openAnswer(page, { host: matchAnswer("open", null, { isFull: true }, { startAt: SERVER_NOW + 25 * MINUTE, localTime: "2027-01-15T19:25" }), room });
     await expect(leaderboard(page).getByText("This match is full.")).toBeVisible();
   },
+  "room-full-picked": async (page) => {
+    await ROOM_STATES["room-full"](page);
+    await choice(page, "Bulldogs").click();
+    await expect(panel(page).getByRole("status")).toContainText("Solo pick.");
+  },
   "room-down": async (page) => {
     const room = new MatchRoom();
     room.door = "refused";
     await openAnswer(page, { host: ANSWERS.open, room });
-    for (const ms of [2_000, 4_000, 8_000, 15_000]) {
-      await settle(page);
-      await page.clock.runFor(ms);
-    }
-    await expect(notice(page)).toHaveText("Predictions are unavailable right now. We'll keep trying.");
+    await untilDown(page);
   },
   "room-hold": async (page) => {
     const { server, reply } = await openPicked(page);

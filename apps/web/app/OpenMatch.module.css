@@ -3,7 +3,9 @@
 .hits { color: var(--ink-2); font-size: 14px; white-space: nowrap; }
 .delay { color: var(--ink-2); font-size: 14px; }
 
-/* On a phone, a count leaves no room for my pick next to my nickname: it goes under it. */
+/* On a phone, a count leaves no room for my pick next to my nickname: it goes under it. The count and the points keep their column. */
 @media (max-width: 899px) {
-  .row:has(.hits:not(:empty)) > .pick:not(:empty) { grid-area: 2 / 2 / auto / -1; }
+  .row:has(.hits:not(:empty)) > .pick:not(:empty) { grid-area: 2 / 2 / auto / -1; justify-content: flex-start; }
+  .row > .hits { grid-area: 1 / 4; }
+  .row > .hits + * { grid-area: 1 / 5; }
 }

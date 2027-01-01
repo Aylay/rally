@@ -10,14 +10,15 @@ import { WIDTHS, expectNextRead, expectNoFlaw, run } from "./footballChecks";
 import { chip, textOf } from "./footballStates";
 import { MATCH_ID, MatchRoom, answers, choice, comeBack, enter, expectIn, join, rows, save, tab, tabs, title } from "./matchRoom";
 import { ANSWERS, LONG_BOARD, newSlug, openAnswer, row } from "./matchStates";
-import { LONGEST, ROOM_STATES, openAt, openPlaying, openRoom } from "./roomStates";
+import { LONGEST, ROOM_STATES, openAt, openPlaying, openRoom, untilDown } from "./roomStates";
 
 checkConsoleAfterEachTest();
 
 const MINUTE = 60_000, ID = "1b4e28ba-2fa1-4d2e-883f-b9a761bde3fb";
 const PROMPT = "Pick now. You can change it until picks close.", SOLO = "Playing solo. Join to get on the shared board.";
+const SOLO_ONLY = "Solo pick. You can change it until picks close.";
 const SAVED = "Pick saved. You can change it until picks close.", UNSAVED = "Not saved yet. We'll retry if picks are still open.";
-const HELD = "Picks are paused until scores come back.", DOWN = "Predictions are unavailable right now. We'll keep trying.";
+const HELD = "Picks are paused until scores come back.";
 const HOLD = { ...ANSWERS["hold-no-score"], match: ANSWERS.open.match };
 
 const me = (page: Page) => page.locator("header [data-me]");
@@ -34,7 +35,6 @@ function roomOf(picks: Record<string, string> = {}) {
   return room;
 }
 const openPlayer = async (page: Page) => { const opened = await openRoom(page); await enter(page); return opened; };
-const firstRetries = async (page: Page) => { for (const ms of [2_000, 4_000, 8_000, 15_000]) await run(page, ms); };
 
 // ---------- The screen ----------
 
@@ -599,9 +599,9 @@ test("the room is down: a message after the quick retries. The score, the questi
   room.door = "refused";
   const { server } = await openAnswer(page, { host: ANSWERS.open, room, beforeOpening: withSeat(page) });
   await expect(notice(page)).toHaveText("Connection lost. Reconnecting…");
-  await firstRetries(page);
-  await expect(notice(page)).toHaveText(DOWN);
-  expect(server.homeReads).toBeGreaterThanOrEqual(1);
+  await untilDown(page);
+  expect(room.connections).toBe(5); // the first one, then four quick retries
+  await expect.poll(() => server.homeReads).toBeGreaterThanOrEqual(1);
   await expect(tabs(page)).toHaveCount(4);
   await expect(join(page)).toHaveCount(0);
   room.door = "open";
@@ -674,7 +674,67 @@ test("unreadable messages: no effect, no error", async ({ page }) => {
   expect(await page.locator("body").innerText()).toBe(before);
 });
 
+test("a visitor's pick, full: nothing invites to join", async ({ page }) => {
+  await ROOM_STATES["room-full"](page);
+  await choice(page, "Bulldogs").click();
+  await expect(pickStatus(page)).toHaveText(SOLO_ONLY);
+});
+test("a visitor's pick, full by the answer to a press: nothing invites to join any more", async ({ page }) => {
+  const { room } = await openRoom(page);
+  await choice(page, "Bulldogs").click();
+  await expect(pickStatus(page)).toHaveText(SOLO);
+  room.joinAnswer = { type: "match_full" };
+  await nameField(page).fill("Lee");
+  await join(page).click();
+  await expect(pickStatus(page)).toHaveText(SOLO_ONLY);
+});
+test("a visitor's pick, the room down then back: joining is offered only when it can be done", async ({ page }) => {
+  const room = new MatchRoom();
+  room.door = "refused";
+  await openAnswer(page, { host: ANSWERS.open, room });
+  await choice(page, "Bulldogs").click();
+  await expect(notice(page)).toHaveText("Connection lost. Reconnecting…");
+  await expect(pickStatus(page)).toHaveText(SOLO); // the quick retries are not over
+  await untilDown(page);
+  expect(room.connections).toBe(5); // the first one, then four quick retries
+  await expect(pickStatus(page)).toHaveText(SOLO_ONLY);
+  room.door = "open";
+  await run(page, 60_000);
+  await expect(join(page)).toBeVisible();
+  await expect(pickStatus(page)).toHaveText(SOLO);
+  await expect(choice(page, "Bulldogs")).toHaveAttribute("aria-pressed", "true");
+});
+
 // ---------- The leaderboard ----------
+
+for (const total of [0, 21]) {
+  for (const hasPick of [false, true]) {
+    test(`my points are in line with the others, ${hasPick ? "with" : "without"} a pick, ${total ? "with" : "without"} a count`, async ({ page }) => {
+      const room = new MatchRoom();
+      room.rows = [row(1, "Zoe", 210, { total }), row(2, "Lee", 90, { total }), row(3, "Chalk", 0, { total, isBot: true })];
+      await openRoom(page, { room });
+      await enter(page);
+      if (hasPick) await save(page, "Nth Melbourne");
+      for (const width of [320, 390, 899]) {
+        await page.setViewportSize({ width, height: 844 });
+        const places = await leaderboard(page).getByRole("listitem").evaluateAll((all) => all.map((e) => {
+          const [name, pick, count, points] = [...e.children].slice(1).map((cell) => cell.getBoundingClientRect());
+          const edge = (cell: Element) => { const range = document.createRange(); range.selectNodeContents(cell); return range.getBoundingClientRect(); };
+          return { points: edge(e.lastElementChild!).right, row: e.getBoundingClientRect().right, name: name.left, pick: pick.left, isUnder: pick.top >= name.bottom, mark: e.children[2].firstElementChild?.getBoundingClientRect().left, isCountOnLine: count.width === 0 || count.right <= points.left };
+        }));
+        for (const place of places) {
+          expect(place.points, `${width} px`).toBeCloseTo(places[0].points, 1);
+          expect(place.points, `${width} px`).toBeCloseTo(place.row, 1);
+          expect(place.isCountOnLine, `${width} px`).toBe(true);
+        }
+        if (hasPick && total) {
+          expect(places[1].isUnder, `${width} px`).toBe(true);
+          expect(places[1].mark, `${width} px`).toBeCloseTo(places[1].name, 1);
+        }
+      }
+    });
+  }
+}
 
 test("an older leaderboard or an older moment is left aside, whatever the order", async ({ page }) => {
   const { room } = await openRoom(page);

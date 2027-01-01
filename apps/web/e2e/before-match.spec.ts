@@ -29,6 +29,11 @@ test.describe("a visitor in Paris", () => {
     });
   }
 });
+test("the round and the ground stand apart from the sentence above", async ({ page }) => {
+  await openMatch(page, "scheduled");
+  const [sentence, where] = await page.locator("[data-block=before] > p").evaluateAll((all) => all.slice(-2).map((e) => e.getBoundingClientRect()));
+  expect(where.top - sentence.bottom).toBeCloseTo(8, 1);
+});
 test("unconfirmed: no time at all", async ({ page }) => {
   await openMatch(page, "unconfirmed");
   expect(await blocks(page)).toEqual(["before", "board", "wait"]);
