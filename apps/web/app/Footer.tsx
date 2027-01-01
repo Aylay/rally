@@ -1,3 +1,4 @@
+import ElsewhereLink from "./ElsewhereLink";
 import { CAMPAIGN_PATH, GAME_PATH, HOME_PATH } from "./paths";
 import { aroundOf, text } from "./texts";
 import styles from "./Footer.module.css";
@@ -5,14 +6,9 @@ import styles from "./Footer.module.css";
 const AUTHOR_URL = "https://lucas-attali.me/en";
 const WRITE_UP_URL = "https://lucas-attali.me/en/projets/rally/write-up";
 
-/** A link to the site of the author: a screen reader says where it goes, an arrow shows it. */
-const ElsewhereLink = ({ href, children }: { href: string; children: string }) => (
-  <a className={styles.link} href={href}>
-    {children}
-    <span className="sr"> ({text("footer.elsewhere")})</span>
-    <svg className={styles.arrow} viewBox="0 0 12 12" aria-hidden="true"><path d="M3 9l6-6M4.2 3H9v4.8" /></svg>
-  </a>
-);
+/** A link to the site of the author. */
+const AuthorLink = ({ href, children }: { href: string; children: string }) =>
+  <ElsewhereLink href={href} where={text("footer.elsewhere")}>{children}</ElsewhereLink>;
 
 /** A link to another page of Rally. */
 const InsideLink = ({ href, children }: { href: string; children: string }) =>
@@ -29,9 +25,9 @@ export default function Footer({ page }: { page: "home" | "game" | "football" | 
           : <InsideLink href={CAMPAIGN_PATH}>{text("campaign.link")}</InsideLink>}
       </p>
       <p className={styles.credit}>
-        {before}<ElsewhereLink href={AUTHOR_URL}>{author}</ElsewhereLink>{after}
+        {before}<AuthorLink href={AUTHOR_URL}>{author}</AuthorLink>{after}
         <span aria-hidden="true"> · </span>
-        <ElsewhereLink href={WRITE_UP_URL}>{text("footer.writeUp")}</ElsewhereLink>
+        <AuthorLink href={WRITE_UP_URL}>{text("footer.writeUp")}</AuthorLink>
       </p>
     </footer>
   );

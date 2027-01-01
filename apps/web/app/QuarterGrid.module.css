@@ -1,0 +1,28 @@
+.grid { padding: 16px var(--gutter) 20px; border-top: 1px solid var(--rule); }
+.head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+.head h2 { font-size: 24px; }
+.head p { color: var(--ink-2); font-size: 14px; text-align: right; }
+.quarters { display: grid; gap: 18px 28px; margin-top: 14px; }
+.quarter h3 { padding-bottom: 5px; font: 800 21px/1 var(--display); }
+.tally { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto 40px; gap: 2px 8px; align-items: center; padding-block: 7px; border-top: 3px solid var(--ink); }
+.tally b { text-align: right; font: 800 24px/1 var(--display); }
+.goals { color: var(--ink-2); font-size: 15px; text-align: right; }
+.answer { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 36px; padding-block: 4px; border-top: 1px solid var(--rule); line-height: 1.15; }
+.answer dt { color: var(--ink-2); font-size: 15px; }
+.answer dd { font-weight: 700; }
+.answer [data-mark] { display: inline-block; margin-right: 6px; }
+.answer .void, .void { color: var(--ink-2); font-weight: 500; }
+.both { grid-column: 3 / -1; text-align: right; } /* in place of the goals and of the points */
+.whole { margin-top: 14px; border-top: 3px solid var(--ink); }
+.whole .answer { border-top: 0; }
+
+@media (min-width: 900px) {
+  .grid { padding-block: 22px 26px; }
+  .head h2 { font-size: 30px; }
+  .head p { font-size: 15px; }
+  .quarters { grid-template-columns: repeat(2, 1fr); }
+  .quarter h3 { font-size: 26px; }
+}
+@media (min-width: 1200px) {
+  .quarters { grid-template-columns: repeat(4, 1fr); }
+}

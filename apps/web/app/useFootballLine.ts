@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { FootballTotals } from "@rally/engine";
 import { footballLineOf, movedTo, type LeadLine } from "./footballLine";
-import { readPlays, type LiveMatch } from "./live";
+import { readPlays } from "./live";
+import type { LiveMatch } from "./liveAnswers";
 
 const WIDE = "(min-width: 900px)"; // as in the stylesheet
 

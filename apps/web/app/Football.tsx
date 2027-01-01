@@ -1,70 +1,34 @@
 "use client";
-import { CHIPS } from "./footballWords";
+import { CHIPS, nameOf } from "./footballWords";
+import { Fixture, NoMatch, Under, When } from "./FootballMoment";
 import Footer from "./Footer";
 import FootballScore from "./FootballScore";
 import { pointsOf } from "./footballLine";
-import { useSeason, type PastMatch, type Season, type SeasonMatch, type SeasonTotals } from "./live";
+import { useSeason } from "./live";
+import type { PastMatch, SeasonMatch, SeasonTotals } from "./liveAnswers";
 import { GAME_PATH, matchPathOf } from "./paths";
 import { ButtonLink, Chip, INK, Mark, SportHeader } from "./SportParts";
 import { dateOf, numberOf } from "./stats";
-import { text, type TextId } from "./texts";
-import { groundTimeOf, visitorTimeOf } from "./times";
+import { text } from "./texts";
+import { visitorTimeOf } from "./times";
 import styles from "./Football.module.css";
 
-const MINUTE_MS = 60_000;
-
 type Football = ReturnType<typeof useSeason>["football"];
-type Current = NonNullable<Season["match"]>;
-
-const nameOf = ({ home, away }: { home: string; away: string }) => text("match.name", { home, away });
 
 // ---------- The match of the moment ----------
 
-/** When a match starts, for the visitor then at the ground. A time that is not confirmed is never given. */
-function When({ match, status, serverNow }: { match: Current; status: Football["status"]; serverNow: number }) {
-  if (match.follow === "unconfirmed") return <b>{text("time.tbc")}</b>;
-  const minutes = Math.ceil((match.startAt - serverNow) / MINUTE_MS), isOpen = status === "open";
-  if (status === "hold" || (isOpen && minutes <= 0)) return <b className={styles.late}>{text("before.late")}</b>;
-  const { day, time } = visitorTimeOf(match.startAt);
-  return <>
-    {isOpen && <span>{text("home.starts", { minutes })}</span>}
-    <b>{day}, {time}</b>
-    <span>{groundTimeOf(match)}</span>
-  </>;
-}
-
-/** The two teams of a match that has not started. */
-const Fixture = (props: Parameters<typeof When>[0]) => (
-  <div className={`${styles.fixture} ${props.status === "open" ? styles.open : ""}`} data-fixture="">
-    <p className={`${styles.side} ${styles.home}`}>{props.match.home}</p>
-    <p className={`${styles.side} ${styles.away}`}>{props.match.away}</p>
-    <p className={styles.when} data-over=""><When {...props} /></p>
-  </div>
-);
-
 function Moment({ football: { status, serverNow, match }, hasPast }: { football: Football; hasPast: boolean }) {
-  if (status === "loading") return <div className={styles.empty}><p>{text("home.loading")}</p></div>;
-  if (status === "none" || status === "down" || !match) {
-    const isNone = status === "none", detail: TextId | null = isNone ? "football.none.text" : hasPast ? "football.down.text" : null;
-    return (
-      <div className={styles.empty}>
-        <h2>{text(isNone ? "football.none" : "football.down")}</h2>
-        {detail && <p>{text(detail)}</p>}
-      </div>
-    );
-  }
-  const { score, players, roundName, venue, follow } = match;
+  if (status === "loading") return <NoMatch detail="home.loading" />;
+  if (status === "none") return <NoMatch title="football.none" detail="football.none.text" />;
+  if (status === "down" || !match) return <NoMatch title="football.down" detail={hasPast ? "football.down.text" : null} />;
+  const { score, players, follow } = match;
   const isToCome = status === "next" || status === "postponed";
   return <>
     {score && !isToCome && status !== "open" ? <FootballScore home={match.home} away={match.away} score={score} isOver={status === "checking"} />
-      : <Fixture match={match} status={status} serverNow={serverNow} />}
-    <div className={styles.under} data-under="">
-      <p>
-        {text("football.where", { round: roundName, venue })}
-        {isToCome ? <span>{text("before.title")}</span> : players > 0 && <span>{text("line.playing", { count: players })}</span>}
-      </p>
+      : <Fixture match={match} isOpen={status === "open"}><When match={match} status={status} serverNow={serverNow} /></Fixture>}
+    <Under match={match} detail={isToCome ? text("before.title") : players > 0 && text("line.playing", { count: players })}>
       {follow === "followed" && <ButtonLink isFull href={matchPathOf(match.slug)} label={isToCome || status === "checking" ? "home.next.cta" : "home.live.cta"} />}
-    </div>
+    </Under>
   </>;
 }
 

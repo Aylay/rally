@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import { countsTextOf, fatesTextOf, linesOf, timesTextOf, type LogLine } from "./log";
+import ShowAll from "./ShowAll";
 import TeamMark from "./TeamMark";
 import { text } from "./texts";
 import styles from "./FeedLog.module.css";
@@ -53,14 +53,6 @@ export default function FeedLog({ isShown, ...source }: Props) {
   const lines = linesOf(source);
   const isAlone = lines.every((line) => line.at === null);
 
-  function showAll() {
-    flushSync(() => setIsWhole(true));
-    const added = listRef.current?.children[MAX_LINES];
-    if (!(added instanceof HTMLElement)) return;
-    added.focus({ preventScroll: true });
-    added.scrollIntoView({ block: "nearest" });
-  }
-
   return (
     <details id={LOG_ID} className={styles.log} open={isOpen} onToggle={(e) => setIsOpen(e.currentTarget.open)}>
       <summary ref={headRef} className={styles.head}>
@@ -75,7 +67,9 @@ export default function FeedLog({ isShown, ...source }: Props) {
             <Row key={line.id} line={line} isAlone={isAlone} isAdded={i >= MAX_LINES} />)}
         </ol>
         {!isWhole && lines.length > MAX_LINES && (
-          <button type="button" className={styles.all} onClick={showAll}>{text("log.all", { count: lines.length })}</button>
+          <ShowAll listRef={listRef} shown={MAX_LINES} onShow={() => setIsWhole(true)} className={styles.all}>
+            {text("log.all", { count: lines.length })}
+          </ShowAll>
         )}
       </div>
     </details>
