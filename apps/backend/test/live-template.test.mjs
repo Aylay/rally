@@ -110,7 +110,7 @@ describe("live template", () => {
           FunctionName: { "Fn::Sub": "rally-live-read${Suffix}" },
           CodeUri: "../dist/live/read/",
           Handler: "index.handler",
-          MemorySize: 128,
+          MemorySize: 512,
           Timeout: 10,
           ReservedConcurrentExecutions: 10,
           Environment: { Variables: {

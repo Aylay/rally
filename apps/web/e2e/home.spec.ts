@@ -151,6 +151,13 @@ for (const [timezoneId, times] of Object.entries({
   });
 }
 
+test("a time that is not confirmed is never shown", async ({ page }) => {
+  await openHome(page, ANSWERS.unconfirmed);
+  await expect(chip(page)).toHaveText("Next match");
+  expect(await readCard(page)).toEqual(["Next match", TITLE, NAME, "Time to be confirmed", "See the match"]);
+  await expect(cta(page)).toHaveAttribute("href", FOOTBALL_PAGE);
+});
+
 // ---------- The card of basketball ----------
 
 test("the card of basketball is there whatever happens, and its link loads the game", async ({ page }) => {
@@ -189,7 +196,8 @@ const FAILURES: [string, LiveReply][] = [
   ...([
     ["serverNow", "now"], ["serverNow", undefined], ["isLiveEnabled", undefined], ["status", "party"], ["status", undefined],
     ["match", null], ["match", undefined], ["match", []], ["match.id", 3], ["match.slug", undefined], ["match.slug", ""], ["match.slug", "A-v-b"], ["match.slug", "a/../b"], ["match.slug", "a b"],
-    ["match.home", undefined], ["match.away", ""], ["match.startAt", "soon"], ["match.startAt", 1e20], ["match.players", -1], ["match.players", 1.5], ["match.players", undefined],
+    ["match.home", undefined], ["match.away", ""], ["match.startAt", "soon"], ["match.startAt", 1e20], ["match.localTime", undefined], ["match.localTime", "2027-03-17 19:30"], ["match.localTime", "2027-02-30T19:30"], ["match.localTime", "2027-03-17T25:30"],
+    ["match.follow", undefined], ["match.follow", "party"], ["match.follow", "unconfirmed"], ["match.players", -1], ["match.players", 1.5], ["match.players", undefined],
     ["match.score", null], ["match.score", undefined], ["match.score.phase", "party"], ["match.score.phase", "before"], ["match.score.phase", "full"],
     ["match.score.quarter", 0], ["match.score.quarter", 5], ["match.score.quarter", "3"], ["match.score.clock", -1], ["match.score.clock", null],
     ["match.score.totals", undefined], ["match.score.totals.home", undefined], ["match.score.totals.home.goal", "9"], ["match.score.totals.away.behind", -1],
@@ -257,7 +265,7 @@ test("the last answer stays for 2 minutes of failures, then it is gone. A good o
 // ---------- Reads ----------
 
 for (const [state, ms] of Object.entries({
-  live: 15_000, hold: 15_000, "hold-no-score": 15_000, checking: 15_000, open: 15_000, next: 60_000, postponed: 60_000, none: 60_000, down: 60_000,
+  live: 15_000, hold: 15_000, "hold-no-score": 15_000, checking: 15_000, open: 15_000, next: 60_000, unconfirmed: 60_000, postponed: 60_000, none: 60_000, down: 60_000,
 } as const)) {
   test(`${state}: the next read comes after ${ms / 1000} seconds`, async ({ page }) => {
     const server = await openFootball(page, state as keyof typeof ANSWERS);

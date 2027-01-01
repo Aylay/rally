@@ -169,6 +169,7 @@ test.describe("on the page", () => {
       await expect(card(page, "football").locator("[data-strip]")).toBeHidden();
       await page.setViewportSize({ width: 900, height: 844 });
       await expect.poll(() => server.playsReads.length).toBe(1);
+      await expect(path(page)).toHaveCount(1); // the points have arrived
       await page.setViewportSize({ width, height: 844 });
       await page.setViewportSize({ width: 900, height: 844 });
       await settle(page);

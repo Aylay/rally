@@ -9,9 +9,10 @@ import {
 import { BOARD_STATES } from "./boardStates";
 import { CAMPAIGN_STATES } from "./campaignStates";
 import { FEED_STATES } from "./feedStates";
+import { FOOTBALL_STATES, openFootballPage } from "./footballStates";
 import { HALF_TIME_STATES } from "./halfTimeStates";
 import { LOG_STATES } from "./logStates";
-import { HOME_STATES } from "./liveStates";
+import { HOME_STATES, openFootball } from "./liveStates";
 import { LONG_NAME_STATES } from "./noticeStates";
 import { PANEL_STATES, openResult } from "./panelStates";
 import { SPONSOR_STATES } from "./sponsorStates";
@@ -203,6 +204,25 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
+// Each button under the mouse.
+for (const colorScheme of ["light", "dark"] as const) {
+  test.describe(`1440 px, ${colorScheme}`, () => {
+    test.use({ viewport: { width: 1440, height: 900 }, colorScheme });
+    for (const [name, open] of Object.entries({
+      "home": (page: Page) => openFootball(page, "live"), "football": (page: Page) => openFootballPage(page, "next"),
+    })) {
+      for (const index of [0, 1]) {
+        test(`hovered button ${index + 1}, ${name}`, async ({ page }) => {
+          await open(page);
+          await expectFontsLoaded(page);
+          await page.locator("[data-button]").nth(index).hover();
+          await page.screenshot({ path: path.join(OUTPUT, `hover-${name}-${index + 1}-1440-${colorScheme}.png`), animations: "disabled" });
+        });
+      }
+    }
+  });
+}
+
 test.describe("360 px, light", () => {
   test.use({ viewport: { width: 360, height: 844 }, colorScheme: "light" });
   test("sponsor-presented", async ({ page }) => {
@@ -232,6 +252,14 @@ for (const viewport of SIZES) {
           await open(page);
           await expectFontsLoaded(page);
           await page.screenshot({ path: path.join(OUTPUT, `${state}-${viewport.width}-${colorScheme}.png`), animations: "disabled" });
+        });
+      }
+      // The whole page of football.
+      for (const [state, open] of Object.entries(FOOTBALL_STATES)) {
+        test(state, async ({ page }) => {
+          await open(page);
+          await expectFontsLoaded(page);
+          await page.screenshot({ path: path.join(OUTPUT, `${state}-${viewport.width}-${colorScheme}.png`), animations: "disabled", fullPage: true });
         });
       }
       // The whole page of the campaign: nothing is fixed there.

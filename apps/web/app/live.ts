@@ -1,5 +1,6 @@
 // live.ts — the football match of the moment: how our server is read, and how its answers are checked.
 import { useEffect, useState } from "react";
+import { isDate } from "./stats";
 import type { FootballPhase, FootballState, FootballTotals, Play } from "@rally/engine";
 
 // Public endpoint of our own server. Only the browser reads it.
@@ -15,13 +16,30 @@ export type Status = (typeof STATUSES)[number];
 const PHASES: readonly unknown[] = ["playing", "break", "extra", "full"] satisfies FootballPhase[]; // those with a score
 
 export type LiveScore = { phase: FootballPhase; quarter: number; clock: number; totals: FootballTotals };
+const FOLLOWS = ["followed", "skipped", "unconfirmed", "withdrawn"] as const;
+type Follow = (typeof FOLLOWS)[number];
+
 export type LiveMatch = {
   id: string; slug: string; home: string; away: string;
   startAt: number; // ms
+  localTime: string; // at the ground, "2027-03-17T19:30"
+  follow: Follow;
   players: number;
   score: LiveScore | null;
 };
 export type LiveHome = { serverNow: number; status: Status; match: LiveMatch | null };
+
+export type SeasonMatch = Omit<LiveMatch, "players" | "score"> & {
+  venue: string; roundName: string;
+  overlaps?: { home: string; away: string }; // the followed match that leaves no room for this one
+};
+export type PastMatch = SeasonMatch & { score: FootballTotals; isAbandoned: boolean; players: number };
+export type SeasonTotals = Record<(typeof TOTALS)[number], number>;
+const TOTALS = ["matches", "joined", "picks", "correct"] as const;
+export type Season = {
+  serverNow: number; status: Status; match: (LiveMatch & SeasonMatch) | null;
+  upcoming: SeasonMatch[]; past: PastMatch[]; totals: SeasonTotals;
+};
 type MatchPlays = { state: FootballState; plays: Play[] };
 
 // ---------- Checks: nothing in an answer is taken for granted ----------
@@ -40,15 +58,37 @@ const isScore = (value: unknown): value is LiveScore =>
   isObject(value) && PHASES.includes(value.phase) && isQuarter(value.quarter) && !(value.phase === "playing" && value.quarter === 5)
   && isCount(value.clock) && isTotals(value.totals);
 
-const isMatch = (value: unknown): value is LiveMatch =>
+const isLocalTime = (value: unknown) => {
+  const [, day, time] = (typeof value === "string" && /^(.{10})T(\d{2}:\d{2})$/.exec(value)) || [];
+  return isDate(day) && /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
+};
+/** What every match has, in every answer. */
+const isCalendarMatch = (value: unknown): value is Fields =>
   isObject(value) && isText(value.id) && typeof value.slug === "string" && /^[a-z0-9-]+$/.test(value.slug)
-  && isText(value.home) && isText(value.away) && isTime(value.startAt) && isCount(value.players)
-  && (value.score === null || isScore(value.score));
+  && isText(value.home) && isText(value.away) && isTime(value.startAt) && isLocalTime(value.localTime)
+  && FOLLOWS.some((known) => known === value.follow);
 
-/** What the match must be for a status to be shown: a match being played or just over has a score. */
+const isMatch = (value: unknown): value is LiveMatch =>
+  isCalendarMatch(value) && isCount(value.players) && (value.score === null || isScore(value.score));
+
+const isSeasonMatch = (value: unknown): value is SeasonMatch =>
+  isCalendarMatch(value) && isText(value.venue) && isText(value.roundName)
+  && (value.overlaps === undefined || (isObject(value.overlaps) && isText(value.overlaps.home) && isText(value.overlaps.away)));
+
+const isPastMatch = (value: unknown): value is PastMatch =>
+  isSeasonMatch(value) && isTotals((value as Partial<PastMatch>).score) && typeof (value as Partial<PastMatch>).isAbandoned === "boolean"
+  && isCount((value as Partial<PastMatch>).players);
+
+const isSeasonTotals = (value: unknown): value is SeasonTotals => isObject(value) && TOTALS.every((name) => isCount(value[name]));
+
+/**
+ * What the match must be for a status to be shown: a match being played or just over has a score. Only the time of
+ * the next match may still be unconfirmed.
+ */
 function fits(status: Status, match: LiveMatch | null) {
   if (status === "none" || status === "down") return true;
   if (!match) return false;
+  if (match.follow !== "followed") return match.follow === "unconfirmed" && (status === "next" || status === "postponed");
   if (status === "checking") return match.score !== null;
   if (status === "live") return match.score !== null && match.score.phase !== "full";
   return status !== "hold" || match.score?.phase !== "full";
@@ -63,6 +103,16 @@ export function homeOf(body: unknown): LiveHome {
     }
   }
   throw new Error("Live: unreadable answer");
+}
+
+/** The same, with the matches to come and the past ones. */
+export function seasonOf(body: unknown): Season {
+  const home = homeOf(body), { match, upcoming, past, totals } = body as Fields;
+  if ((match === null || isSeasonMatch(match)) && Array.isArray(upcoming) && upcoming.every(isSeasonMatch)
+    && Array.isArray(past) && past.every(isPastMatch) && isSeasonTotals(totals)) {
+    return { ...home, match: match as Season["match"], upcoming, past, totals };
+  }
+  throw new Error("Live: unreadable season");
 }
 
 const isPlay = (value: unknown): value is Play =>
@@ -104,9 +154,9 @@ export const readPlays = (slug: string, signal: AbortSignal) => read({ view: "ma
 /** A football match can be joined now. */
 export const isPlayable = (status: Status | "loading") => status === "open" || status === "live" || status === "hold";
 
-type Football = Omit<LiveHome, "status"> & { status: Status | "loading" };
-const LOADING: Football = { serverNow: 0, status: "loading", match: null };
-const DOWN: Football = { serverNow: 0, status: "down", match: null };
+/** What is shown of the moment: a past answer never counts for longer than it should. */
+type Football<T extends LiveHome> = Pick<T, "serverNow" | "match"> & { status: Status | "loading" };
+const without = (status: "loading" | "down") => ({ serverNow: 0, status, match: null });
 
 /** How long the page has been on screen, in ms. It can be there well before its code runs. */
 function shownFor(mountedAt: number) {
@@ -115,12 +165,14 @@ function shownFor(mountedAt: number) {
 }
 
 /**
- * The match of the moment, read again and again while the tab is visible. `isFirst`: football comes before basketball
- * on the page. It is decided once, by the first answer, and only if it comes soon enough.
+ * One of the public answers, read again and again while the tab is visible. `football`: the match of the moment.
+ * `last`: the last good answer, however old. `early`: the first one, if it came soon enough to choose the order of
+ * the page. `view` and `check` never change.
  */
-export function useFootball(): { football: Football; isFirst: boolean } {
-  const [football, setFootball] = useState<Football>(LIVE_URL ? LOADING : DOWN);
-  const [isFirst, setIsFirst] = useState(false);
+function useReads<T extends LiveHome>(view: string, check: (body: unknown) => T) {
+  const [last, setLast] = useState<T | null>(null);
+  const [state, setState] = useState<"loading" | "current" | "down">(LIVE_URL ? "loading" : "down");
+  const [early, setEarly] = useState<T | null>(null);
 
   useEffect(() => {
     if (!LIVE_URL) return;
@@ -145,23 +197,24 @@ export function useFootball(): { football: Football; isFirst: boolean } {
       if (left > 0) expiry = setTimeout(expire, left);
       else {
         receivedAt = null;
-        setFootball(DOWN);
+        setState("down");
       }
     }
 
     async function readOnce() {
       isReading = true;
-      const answer = await read({ view: "home" }, homeOf, controller.signal).catch(() => null);
+      const answer = await read({ view }, check, controller.signal).catch(() => null);
       if (controller.signal.aborted) return;
       isReading = false;
       endedAt = Date.now();
       delay = !answer || isPlayable(answer.status) || answer.status === "checking" ? SOON_MS : LATER_MS;
       if (answer) {
         receivedAt = endedAt;
-        setFootball(answer);
-        if (!hasAnswered && shownFor(mountedAt) < SETTLED_MS) setIsFirst(isPlayable(answer.status));
+        setLast(answer);
+        setState("current");
+        if (!hasAnswered && shownFor(mountedAt) < SETTLED_MS) setEarly(answer);
         hasAnswered = true;
-      } else if (receivedAt === null) setFootball(DOWN);
+      } else if (receivedAt === null) setState("down");
       expire();
       readWhenDue();
     }
@@ -179,7 +232,20 @@ export function useFootball(): { football: Football; isFirst: boolean } {
       clearTimeout(nextRead);
       clearTimeout(expiry);
     };
-  }, []);
+  }, [view, check]);
 
-  return { football, isFirst };
+  const football: Football<T> = state === "current" && last ? last : without(state === "loading" ? "loading" : "down");
+  return { football, last, early };
+}
+
+/** For the home page. `isFirst`: football comes before basketball. It is decided once. */
+export function useFootball() {
+  const { football, early } = useReads("home", homeOf);
+  return { football, isFirst: early !== null && isPlayable(early.status) };
+}
+
+/** For the page of football. The past does not expire: `history` stays whatever becomes of the moment. Null: never received. */
+export function useSeason() {
+  const { football, last } = useReads("season", seasonOf);
+  return { football, upcoming: last?.upcoming ?? [], history: last && { past: last.past, totals: last.totals } };
 }

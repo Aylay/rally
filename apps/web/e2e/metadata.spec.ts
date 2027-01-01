@@ -119,6 +119,21 @@ for (const [address, [title, description, url]] of Object.entries(TITLES)) {
   });
 }
 
+test.describe("the HTML of the server: /australian-football", () => {
+  test.use({ javaScriptEnabled: false });
+  test("its title, its description and its address, without a share image", async ({ page }) => {
+    await page.goto("/australian-football");
+    const tags = await page.locator("meta").evaluateAll((all) => all.map((tag) => [tag.getAttribute("property") ?? tag.getAttribute("name"), (tag as HTMLMetaElement).content])
+      .filter(([name]) => /^(description|og:|twitter:)/.test(name ?? "")));
+    const title = "Rally: Australian football", description = "Live Australian football scores with predictions on every quarter and a shared leaderboard.";
+    expect(await page.locator("title").allTextContents()).toEqual([title]);
+    expect(Object.fromEntries(tags)).toEqual({
+      description, "og:title": title, "og:description": description, "og:url": `${SITE}/australian-football`, "og:site_name": "Rally", "og:type": "website",
+      "og:locale": "en_AU", "twitter:card": "summary", "twitter:title": title, "twitter:description": description,
+    });
+  });
+});
+
 test("every text is used by the interface", () => {
   const files = readdirSync(APP, { recursive: true, encoding: "utf8" });
   const code = files.filter((file) => /\.tsx?$/.test(file)).map((file) => readFileSync(path.join(APP, file), "utf8")).join("\n");

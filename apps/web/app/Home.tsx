@@ -2,19 +2,20 @@
 import { Fragment, type ReactNode } from "react";
 import { SEED_EVENTS, applyEvent, blankState } from "@rally/engine";
 import { shortNameOf } from "./clubs";
+import { CHIPS, wordOf } from "./footballWords";
 import Footer from "./Footer";
 import { pointsOf, type LeadLine } from "./footballLine";
 import { isPlayable, useFootball, type LiveMatch, type LiveScore } from "./live";
-import { FOOTBALL_PATH, GAME_PATH, HOME_PATH, matchPathOf } from "./paths";
-import { MONTHS, WEEKDAYS } from "./stats";
+import { FOOTBALL_PATH, GAME_PATH, matchPathOf } from "./paths";
+import { ButtonLink, Chip, INK, Mark, SportHeader } from "./SportParts";
 import Strip from "./Strip";
 import { text, timeOf, type TextId } from "./texts";
 import { leadOf, shareOf } from "./timeline";
+import { visitorTimeOf } from "./times";
 import useFootballLine from "./useFootballLine";
 import styles from "./Home.module.css";
 
 const MINUTE_MS = 60_000;
-const BREAKS: TextId[] = ["clock.break.1", "clock.break.2", "clock.break.3"];
 
 /** The whole real match: it depends on nothing. */
 function basketballLine(): LeadLine {
@@ -29,15 +30,17 @@ function basketballLine(): LeadLine {
 }
 const BASKETBALL_LINE = basketballLine();
 
-/** Wed 17 Mar, 9:30 am. On the clock of the visitor. */
-function localTimeOf(ms: number): string {
-  const date = new Date(ms), hours = date.getHours(), minutes = String(date.getMinutes()).padStart(2, "0");
-  return `${WEEKDAYS[date.getDay()]} ${date.getDate()} ${MONTHS[date.getMonth()]}, ${hours % 12 || 12}:${minutes} ${hours < 12 ? "am" : "pm"}`;
+/** When the next match starts, for the visitor. A time that is not confirmed is never given. */
+function whenOf({ follow, startAt }: LiveMatch): string {
+  if (follow === "unconfirmed") return text("time.tbc");
+  const { day, time } = visitorTimeOf(startAt);
+  return text("time.yours", { time: `${day}, ${time}` });
 }
 
 /** Where the match is, as last received. */
-function Moment({ score: { phase, quarter, clock } }: { score: LiveScore }) {
-  if (phase !== "playing") return text(phase === "break" ? BREAKS[quarter - 1] ?? "clock.extra" : "clock.extra");
+function Moment({ score }: { score: LiveScore }) {
+  const word = wordOf(score), { quarter, clock } = score;
+  if (word) return text(word);
   return <>
     <span aria-hidden="true">{text("score.period", { period: quarter })} {timeOf(clock)}</span>
     <span className="sr">{text("a11y.clock", { clock: timeOf(clock), period: quarter })}</span>
@@ -49,7 +52,7 @@ const Score = ({ match, totals }: { match: LiveMatch; totals: LiveScore["totals"
     {(["home", "away"] as const).map((side) => (
       <Fragment key={side}>
         <span className={styles.team}>
-          <span className={`${styles.mark} ${side === "home" ? styles.circle : styles.square}`} aria-hidden="true" />
+          <Mark side={side} />
           {shortNameOf(match[side])}
         </span>
         {" "}
@@ -59,20 +62,20 @@ const Score = ({ match, totals }: { match: LiveMatch; totals: LiveScore["totals"
   </div>
 );
 
-type Card = { chip: TextId | null; aside?: ReactNode; what: ReactNode; cta: { label: TextId; href: string } | null };
+type Card = { aside?: ReactNode; what: ReactNode; cta: { label: TextId; href: string } | null };
 
 /** What the card of football says. The time of the match is only known in the browser, like everything but the loading. */
 function footballCardOf({ status, serverNow, match }: ReturnType<typeof useFootball>["football"]): Card {
-  if (status === "loading") return { chip: null, what: text("home.loading"), cta: null };
+  if (status === "loading") return { what: text("home.loading"), cta: null };
   if (status === "none" || status === "down" || !match) {
     const isDown = status !== "none";
-    return { chip: isDown ? "state.down" : "state.none", what: text(isDown ? "home.down" : "home.none"), cta: { label: "home.none.cta", href: FOOTBALL_PATH } };
+    return { what: text(isDown ? "home.down" : "home.none"), cta: { label: "home.none.cta", href: FOOTBALL_PATH } };
   }
   const { home, away, startAt, players, score } = match;
   const name = text("match.name", { home, away });
   if (status === "next" || status === "postponed") {
     return {
-      chip: "state.next", what: <>{name}<span className={styles.note}>{text("time.yours", { time: localTimeOf(startAt) })}</span></>,
+      what: <>{name}<span className={styles.note}>{whenOf(match)}</span></>,
       cta: { label: "home.next.cta", href: FOOTBALL_PATH },
     };
   }
@@ -82,14 +85,13 @@ function footballCardOf({ status, serverNow, match }: ReturnType<typeof useFootb
   if (status === "open" || !score) { // it has not started
     const minutes = Math.ceil((startAt - serverNow) / MINUTE_MS);
     return {
-      chip: status === "open" ? "state.open" : "state.hold",
       aside: status === "open" && minutes > 0 ? text("home.starts", { minutes }) : text("before.late"),
       what: <>{name}{playing}</>, cta: { label: "home.live.cta", href },
     };
   }
   const what = <><Score match={match} totals={score.totals} />{playing}</>;
-  if (status === "checking") return { chip: "state.final", what, cta: { label: "home.next.cta", href } };
-  return { chip: status === "live" ? "state.live" : "state.hold", aside: <Moment score={score} />, what, cta: { label: "home.live.cta", href } };
+  if (status === "checking") return { what, cta: { label: "home.next.cta", href } };
+  return { aside: <Moment score={score} />, what, cta: { label: "home.live.cta", href } };
 }
 
 const FootballPicto = () => (
@@ -103,19 +105,19 @@ const BasketballPicto = () => (
   </svg>
 );
 
-type SportProps = Card & { sport: "football" | "basketball"; isInk: boolean; title: TextId; picto: ReactNode; line: LeadLine | null };
+type SportProps = Card & { chip: TextId | null; sport: "football" | "basketball"; isInk: boolean; title: TextId; picto: ReactNode; line: LeadLine | null };
 
 /** `isInk`: it can be played now, so it stands out. */
 const Sport = ({ sport, isInk, chip, aside, title, picto, what, cta, line }: SportProps) => (
-  <section className={`${styles.sport} ${isInk ? styles.ink : ""}`} data-sport={sport} data-ink={isInk || undefined}>
+  <section className={`${styles.sport} ${isInk ? INK : styles.court}`} data-sport={sport} data-ink={isInk || undefined}>
     <div className={styles.chips}>
-      {chip && <span className={`${styles.chip} ${chip === "state.live" ? styles.live : ""}`} data-chip="">{text(chip)}</span>}
+      {chip && <Chip id={chip} />}
       {aside && <span>{aside}</span>}
     </div>
     <h2>{text(title)}</h2>
     {picto}
     <div className={styles.what}>{what}</div>
-    {cta && <a className={styles.cta} href={cta.href}>{text(cta.label)}</a>}
+    {cta && <ButtonLink className={styles.cta} isFull={isInk} {...cta} />}
     <Strip line={line} />
   </section>
 );
@@ -135,13 +137,11 @@ export default function Home() {
              <span className={styles.note}>{text("home.replay.note")}</span>
            </>}
            cta={{ label: "home.replay.cta", href: GAME_PATH }} line={BASKETBALL_LINE} />,
-    <Sport key="football" sport="football" isInk={isFootballInk} title="sport.football" picto={<FootballPicto />} {...footballCardOf(football)} line={line} />,
+    <Sport key="football" sport="football" isInk={isFootballInk} chip={CHIPS[status]} title="sport.football" picto={<FootballPicto />} {...footballCardOf(football)} line={line} />,
   ];
   return (
     <>
-      <header className={styles.header}>
-        <a className={styles.word} href={HOME_PATH} aria-label={text("site.home")} aria-current="page">{text("header.name")}</a>
-      </header>
+      <SportHeader isCurrent />
       <main>
         <div className={styles.intro}>
           <h1>{text("home.title")}</h1>

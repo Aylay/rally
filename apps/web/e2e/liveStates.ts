@@ -23,9 +23,11 @@ export const TOTALS = totalsOf(9, 10, 8, 9);
 export const scoreAt = (phase: FootballPhase, quarter: number, clock = 0, totals = TOTALS) => ({ phase, quarter, clock, totals });
 
 type Changes = { players?: number; score?: object | null; startAt?: number; home?: string; away?: string; [key: string]: unknown };
+/** The time in Melbourne in summer, as the server sends it. */
+export const localTimeOf = (ms: number) => new Date(ms + 11 * 3_600_000).toISOString().slice(0, 16);
 export const matchOf = (changes: Changes = {}) => ({
   id: "2027-40308", slug: SLUG, home: "North Melbourne", away: "Western Bulldogs", venue: "Docklands", roundName: "Round 1",
-  startAt: SERVER_NOW, localTime: "2027-03-17 19:30:00", follow: "followed", players: 12, score: null, ...changes,
+  startAt: SERVER_NOW, localTime: localTimeOf(changes.startAt ?? SERVER_NOW), follow: "followed", players: 12, score: null, ...changes,
 });
 export const answer = (status: string, match: object | null = matchOf()): Record<string, unknown> => ({ serverNow: SERVER_NOW, isLiveEnabled: true, status, match });
 export const LIVE = answer("live", matchOf({ score: scoreAt("playing", 3, 970) }));
@@ -40,6 +42,7 @@ export const ANSWERS = {
   "none": answer("none", null),
   "down": answer("down", null),
   "hold-no-score": answer("hold"),
+  "unconfirmed": answer("next", matchOf({ startAt: SERVER_NOW + 3 * 24 * 60 * MINUTE, players: 0, follow: "unconfirmed" })),
   "postponed": answer("postponed", matchOf({ startAt: SERVER_NOW + 3 * 24 * 60 * MINUTE, players: 0 })),
   "widest": answer("live", matchOf({ players: 1_234, score: scoreAt("break", 3, 1_900, totalsOf(15, 10, 15, 10)) })),
 } satisfies Record<string, LiveReply>;
@@ -74,7 +77,7 @@ export const PLAYS: Record<string, Record<string, unknown>> = {
 /** The label of each state, once it is there. */
 export const CHIPS: Record<keyof typeof ANSWERS, string> = {
   "live": "Live", "hold": "On hold", "checking": "Full time", "open": "Picks open", "next": "Next match", "none": "No match", "down": "Unavailable",
-  "hold-no-score": "On hold", "postponed": "Next match", "widest": "Live",
+  "hold-no-score": "On hold", "unconfirmed": "Next match", "postponed": "Next match", "widest": "Live",
 };
 
 export async function openFootball(page: Page, state: keyof typeof ANSWERS) {

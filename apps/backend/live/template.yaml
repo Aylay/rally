@@ -263,7 +263,7 @@ Resources:
       FunctionName: !Sub "rally-live-read${Suffix}"
       CodeUri: ../dist/live/read/    # built from src/live/read/ by `pnpm backend:build`
       Handler: index.handler
-      MemorySize: 128
+      MemorySize: 512
       Timeout: 10
       ReservedConcurrentExecutions: 10 # a ceiling: calls in a loop cannot take the place of the guard
       Environment:
