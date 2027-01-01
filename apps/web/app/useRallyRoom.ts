@@ -17,7 +17,7 @@ import { createPicks } from "./picks";
 import type { PlayMode } from "./pickText";
 import { blankScores, createScores } from "./scores";
 import { createSeen } from "./seen";
-import { forgetPlayer, playerAtLoad, savePlayer } from "./playerStorage";
+import { forgetPlayer, nicknameAtLoad, playerAtLoad, saveNickname, savePlayer } from "./playerStorage";
 import { roundOf } from "./store";
 import type { Clock } from "./useMatchClock";
 
@@ -77,7 +77,8 @@ export default function useRallyRoom(opts: {
   const [roster, setRoster] = useState<string[]>([]);
   const [isRosterFresh, setIsRosterFresh] = useState(false); // received on this connection
   const [input, setInput] = useState<string | null>(null); // null: nothing typed yet
-  const name = input ?? saved?.name ?? "";
+  const lastName = useSyncExternalStore(neverChanges, nicknameAtLoad, () => null); // only fills the field in
+  const name = input ?? saved?.name ?? lastName ?? "";
   const [refusal, setRefusal] = useState<Refusal | null>(null); // of the nickname
   const [isReplaced, setIsReplaced] = useState(false);
 
@@ -165,6 +166,7 @@ export default function useRallyRoom(opts: {
         const saved = message.cycleIndex === cycle ? message.picks : {};
         connectionRef.current?.settle();
         savePlayer({ name: message.name, token: tokenRef.current });
+        saveNickname(message.name);
         changePlayer({ name: message.name, isConfirmed: true, stage: "joined", isSaved: false });
         setInput(message.name);
         picks.joined(saved, current.isConfirmed);

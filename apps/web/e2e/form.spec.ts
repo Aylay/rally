@@ -2,7 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
   expectCanJoin, expectRejoining, SYNC, checkConsoleAfterEachTest, expectJoined, expectRetryAfter, joinButton,
-  joiningButton, leaderboard, nameField, nameStatus, notice, openPage, openSynced, option, panel,
+  joiningButton, leaderboard, nameField, nameStatus, notice, openPage, openSynced, option, panel, homeLink,
 } from "./app";
 import { LEE } from "./panelStates";
 
@@ -220,7 +220,7 @@ test("an error that is still there after a cut does not take the focus again", a
 
 test("keyboard: the answers, the field, the button, and nothing on the title", async ({ page }) => {
   await openSynced(page, START);
-  for (const element of [option(page, "France"), option(page, "Australia"), nameField(page), joinButton(page)]) {
+  for (const element of [homeLink(page), option(page, "France"), option(page, "Australia"), nameField(page), joinButton(page)]) {
     await page.keyboard.press("Tab");
     await expect(element).toBeFocused();
   }

@@ -5,11 +5,12 @@ import {
   type ClockTiming, type FeedMessage, type FeedSend, type MatchSource,
 } from "@rally/engine";
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
+import { CAMPAIGN_PATH, GAME_PATH, HOME_PATH } from "../app/paths";
 
 /** The durations of the simulated anchor, which are also those of the local replay. */
 export const TIMING = { lastSequence: 73, tickMs: 1500, pauseMs: 15_000, halfTimeMs: 15_000 } satisfies ClockTiming;
 const { lastSequence: LAST_SEQUENCE, tickMs: TICK_MS } = TIMING;
-const SERVER_NOW = 1_800_000_000_000; // the server clock, unrelated to the clock of the page
+export const SERVER_NOW = 1_800_000_000_000; // the server clock, unrelated to the clock of the page
 
 const BOT_NAMES = ["Chalk", "Flip", "Rebel"];
 
@@ -44,6 +45,7 @@ export const durationOf = (sequence: number) => msBetween(sequence, sequence + 1
 const problems: string[] = [];
 const consoleTexts: string[] = []; // every message, whatever its level
 const requestedUrls: string[] = [];
+let answeredStatus: string | null = null; // of football, in the last answer given to the home page
 const tokens = new Set<string>();  // those received by the simulated room
 
 /** To call once at the top of each test file. */
@@ -51,6 +53,7 @@ export function checkConsoleAfterEachTest() {
   test.beforeEach(() => {
     problems.length = consoleTexts.length = requestedUrls.length = 0;
     tokens.clear();
+    answeredStatus = null;
   });
   test.afterEach(async ({ page }) => {
     expect(problems).toEqual([]);
@@ -60,8 +63,21 @@ export function checkConsoleAfterEachTest() {
   });
 }
 
+/** The one sentence of the page of the campaign that says the word, to tell what its numbers leave out. */
+const CAMPAIGN_SCOPE = "These numbers cover every simulated basketball game on Rally. Live matches have no sponsor and are never counted.";
+
+/**
+ * Nothing on the page claims to be live. Two exact exceptions: the sentence above, on its page, and the label of
+ * the football card while the last answer of the server says that a match is being played.
+ */
 export async function expectNoLive(page: Page) {
-  expect(await page.locator("body").innerText()).not.toMatch(/\blive\b/i);
+  let shownText = await page.locator("body").innerText();
+  const { pathname } = new URL(page.url());
+  if (pathname === CAMPAIGN_PATH) shownText = shownText.replace(CAMPAIGN_SCOPE, "");
+  if (pathname === HOME_PATH && answeredStatus === "live" && await page.locator("[data-sport=football] [data-chip]").innerText() === "Live") {
+    shownText = shownText.replace(/^Live$/m, "");
+  }
+  expect(shownText).not.toMatch(/\blive\b/i);
 }
 
 /** Every variable of a text has been filled. */
@@ -174,6 +190,69 @@ export async function simulateStats(page: Page, reply: StatsReply) {
     return route.fulfill({ headers, json: { campaignId: "cuppledown-halftime", days: reply.days } });
   });
   return () => requests;
+}
+
+// ---------- Simulated football ----------
+
+/** An object: the JSON of an answer. `body`: any other one, as text. */
+export type LiveReply = Record<string, unknown> | { body: string } | "network" | "status-500" | "silent";
+
+/** Our server, as the home page reads it. What it answers can change at any moment. */
+export class LiveServer {
+  /** The number of reads of the match of the moment. */
+  homeReads = 0;
+  /** The address of each match whose points were read. */
+  playsReads: (string | null)[] = [];
+  /** The most reads of the match of the moment that were ever on their way together. */
+  mostAtOnce = 0;
+  private atOnce = 0;
+  private waiting: (() => void)[] = [];
+  /** The answers wait for `release`. */
+  isHeld = false;
+
+  constructor(public home: LiveReply, public plays: LiveReply = "status-500") {}
+
+  /** Lets the answers on their way leave. */
+  release() {
+    this.isHeld = false;
+    for (const go of this.waiting.splice(0)) go();
+  }
+
+  async start(page: Page) {
+    const headers = { "access-control-allow-origin": "*" };
+    const isHome = (url: string) => new URL(url).searchParams.get("view") === "home" && url.startsWith("https://live.test/");
+    page.on("request", (request) => { if (isHome(request.url())) this.mostAtOnce = Math.max(this.mostAtOnce, ++this.atOnce); });
+    for (const event of ["requestfinished", "requestfailed"] as const) {
+      page.on(event as "requestfinished", (request) => { if (isHome(request.url())) this.atOnce--; });
+    }
+    await page.route((url) => url.origin === "https://live.test" && url.pathname === "/", async (route) => {
+      const { searchParams } = new URL(route.request().url()), view = searchParams.get("view");
+      if (view === "home") this.homeReads++;
+      else if (view === "match") this.playsReads.push(searchParams.get("slug"));
+      else problems.push(`unexpected read of ${route.request().url()}`);
+      if (this.isHeld) await new Promise<void>((go) => this.waiting.push(go));
+      const reply = view === "home" ? this.home : this.plays;
+      if (reply === "silent") return;
+      if (reply === "network") return route.abort();
+      if (reply === "status-500") return route.fulfill({ headers, status: 500, json: {} });
+      if (typeof reply.body === "string") return route.fulfill({ headers, body: reply.body });
+      if (view === "home") answeredStatus = String((reply as Record<string, unknown>).status);
+      return route.fulfill({ headers, json: reply });
+    });
+  }
+}
+
+/** Opens the home page, and waits for nothing. */
+export async function openHome(page: Page, home: LiveReply, { plays, isHeld = false, isHidden = false }: { plays?: LiveReply; isHeld?: boolean; isHidden?: boolean } = {}) {
+  watchConsole(page);
+  await blockOutsideHosts(page);
+  await stopClock(page, SERVER_NOW);
+  const server = new LiveServer(home, plays);
+  server.isHeld = isHeld;
+  await server.start(page);
+  if (isHidden) await page.addInitScript(() => Object.defineProperty(document, "hidden", { configurable: true, get: () => true }));
+  await page.goto(HOME_PATH);
+  return server;
 }
 
 // ---------- Simulated room ----------
@@ -537,6 +616,9 @@ export async function setTabHidden(page: Page, hidden: boolean) {
   }, hidden);
 }
 
+/** The nickname kept for the next visits, as it is. */
+export const keptNickname = (page: Page) => page.evaluate(() => localStorage.getItem("rally.nickname"));
+
 export const savedPlayer = (page: Page) =>
   page.evaluate(() => JSON.parse(sessionStorage.getItem("rally.player") ?? "null"));
 
@@ -571,7 +653,7 @@ export async function openPage(page: Page, start: Position, options: Options = {
   await installProbe(page);
   await page.addInitScript((value) => { Math.random = () => value; }, options.random ?? 0);
   if (options.storage !== undefined) await prepareStorage(page, options.storage);
-  await page.goto("/");
+  await page.goto(GAME_PATH);
   return room;
 }
 
@@ -581,7 +663,7 @@ export async function openCampaign(page: Page, reply: StatsReply) {
   await blockOutsideHosts(page);
   await stopClock(page, SERVER_NOW);
   const countRequests = await simulateStats(page, reply);
-  await page.goto("/campaign");
+  await page.goto(CAMPAIGN_PATH);
   return countRequests;
 }
 
@@ -589,7 +671,7 @@ export async function openCampaign(page: Page, reply: StatsReply) {
  * Lets the messages already sent, and their answers, arrive. The clock of the page is controlled but
  * the messages take real time: without this, a time limit could pass before an answer on its way.
  */
-async function settle(page: Page) {
+export async function settle(page: Page) {
   for (let i = 0; i < 3; i++) await page.evaluate(() => document.readyState);
 }
 
@@ -669,7 +751,7 @@ export async function openLocal(page: Page) {
     await nextBeatArmed();
   };
 
-  await page.goto("/");
+  await page.goto(GAME_PATH);
   await nextBeatArmed();
 
   let sequence = 1, spent = 0; // in the sequence or in the break of the moment
@@ -732,6 +814,9 @@ export async function submitName(page: Page, name: string) {
   await nameField(page).fill(name);
   await joinButton(page).click();
 }
+
+/** The link of the header to every sport, the first one of the page. */
+export const homeLink = (page: Page) => page.getByRole("banner").getByRole("link", { name: "Rally, all sports", exact: true });
 
 /** The connection is open: the form is ready. */
 export async function expectCanJoin(page: Page) {

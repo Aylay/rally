@@ -1,4 +1,4 @@
-// The bottom of the page: the other page of Rally, then who built it and how it works.
+// The bottom of the page: the other pages of Rally, then who built it and how it works.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   checkConsoleAfterEachTest, expectFontsLoaded, joinButton, lastResult, loadingMain, localClock, openLocal, openPage, openSynced, option, panel,
@@ -10,6 +10,7 @@ checkConsoleAfterEachTest();
 
 const START = { loop: 1, sequence: 5 };
 const LINKS = [
+  ["All sports", "/"],
   ["Campaign results", "/campaign"],
   ["Lucas Attali (on lucas-attali.me)", "https://lucas-attali.me/en"],
   ["How it works (on lucas-attali.me)", "https://lucas-attali.me/en/projets/rally/write-up"],
@@ -37,10 +38,10 @@ const STATES: Record<string, (page: Page) => Promise<unknown>> = {
 };
 
 for (const [state, open] of Object.entries(STATES)) {
-  test(`${state}: the three links, their names and their addresses`, async ({ page }) => {
+  test(`${state}: the links, their names and their addresses`, async ({ page }) => {
     await open(page);
     await expect(page.locator("body > main + footer")).toHaveCount(1);
-    await expect(footer(page).locator("> *")).toHaveText(["Campaign results",
+    await expect(footer(page).locator("> *")).toHaveText(["All sportsCampaign results",
       "Built by Lucas Attali (on lucas-attali.me) · How it works (on lucas-attali.me)"]);
     await expect(footer(page).locator("span[aria-hidden=true]")).toHaveText("·");
     await expect(footer(page).locator("p > a > svg[aria-hidden=true]")).toHaveCount(2);
@@ -52,7 +53,7 @@ for (const [state, open] of Object.entries(STATES)) {
     // The local replay follows the script of the feed: its two mentions are links too.
     const mentions = state === "local replay" ? ["#feed-log", "#feed-log"] : [];
     await expect.poll(() => page.getByRole("link").evaluateAll((links) => links.map((e) => e.getAttribute("href"))))
-      .toEqual([...mentions, ...LINKS.map(([, address]) => address)]);
+      .toEqual(["/", ...mentions, ...LINKS.map(([, address]) => address)]);
     for (const [name, address] of LINKS) {
       await expect(link(page, name)).toBeVisible();
       await expect(link(page, name)).toHaveAttribute("href", address);
@@ -74,9 +75,11 @@ for (const width of [360, 390, 899, 900, 1024, 1200, 1440]) {
     const zone = await boxOf(footer(page)), links = await Promise.all(LINKS.map(([name]) => boxOf(link(page, name))));
     expect([zone.x, zone.width]).toEqual([0, width]);
     expect(zone.height).toBeLessThan(width < 900 ? 96 : 48);
-    expect(links[1].y).toBe(links[2].y);
-    if (width < 900) expect(links[0].bottom).toBeLessThanOrEqual(links[1].y);
-    else expect(links[0].y).toBe(links[1].y);
+    expect(links[0].y).toBe(links[1].y);
+    expect(links[1].x - links[0].right).toBeCloseTo(18, 1);
+    expect(links[2].y).toBe(links[3].y);
+    if (width < 900) expect(links[1].bottom).toBeLessThanOrEqual(links[2].y);
+    else expect(links[1].y).toBe(links[2].y);
     for (const { height } of links) expect(height).toBeGreaterThanOrEqual(24);
 
     // The text itself: it starts under the title, and stays on the screen.
@@ -100,7 +103,7 @@ for (const width of [360, 390, 899, 900, 1024, 1200, 1440]) {
 }
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
-  test(`keyboard, ${viewport.width} px: after the button to join, Tab reaches the three links, in full view`, async ({ page }) => {
+  test(`keyboard, ${viewport.width} px: after the button to join, Tab reaches the links, in full view`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await openSynced(page, { loop: 1, sequence: 18 });
     await joinButton(page).focus();

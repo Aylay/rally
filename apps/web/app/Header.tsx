@@ -1,5 +1,6 @@
 import { FeedMention } from "./FeedLog";
 import Notice from "./Notice";
+import { HOME_PATH } from "./paths";
 import { aroundOf, text, type TextId } from "./texts";
 import styles from "./Header.module.css";
 
@@ -26,7 +27,7 @@ type Props = {
 export default function Header({ me, isFeedOn, notice }: Props) {
   return (
     <header className={styles.header}>
-      <h1 className={styles.title}>{text("header.name")}</h1>
+      <h1 className={styles.title}><a className={styles.home} href={HOME_PATH} aria-label={text("site.home")}>{text("header.name")}</a></h1>
       <span className={styles.replay}>{text("header.replay")}</span>
       {isFeedOn && <FeedMention className={styles.feed} />}
       {!notice && <span className={styles.game}>{text("header.game")}</span>}

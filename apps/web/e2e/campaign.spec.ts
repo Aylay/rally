@@ -1,5 +1,6 @@
 // The page of the campaign: the real numbers, its states, its links and its layout.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { GAME_PATH } from "../app/paths";
 import { text } from "../app/texts";
 import {
   checkConsoleAfterEachTest, expectFontsLoaded, expectJoined, joinAsLee, openCampaign, openSynced, panel, requestedHosts, savedPlayer, simulateStats, violationsOf,
@@ -161,12 +162,12 @@ test("there and back from the footer: a player leaves the room, and gets their n
   await expect(tiles(page)).toHaveCount(3);
   await expect.poll(() => room.closedByPage).toBe(1);
   expect(await savedPlayer(page)).toEqual(player);
-  expect(await keptBy(page)).toEqual({ ...NOTHING, session: ["rally.player"] });
+  expect(await keptBy(page)).toEqual({ ...NOTHING, session: ["rally.player"], local: ["rally.nickname"] });
 
-  await follow(page, page.getByRole("contentinfo").getByRole("link", { name: "Back to the game" }), "/");
+  await follow(page, page.getByRole("contentinfo").getByRole("link", { name: "Back to the game" }), GAME_PATH);
   await expectJoined(page);
   expect(room.joins.map(({ name, token }) => ({ name, token }))).toEqual([player, player]);
-  expect(await keptBy(page)).toEqual({ ...NOTHING, session: ["rally.player"] });
+  expect(await keptBy(page)).toEqual({ ...NOTHING, session: ["rally.player"], local: ["rally.nickname"] });
 });
 
 test("there from the break, and back from the header", async ({ page }) => {
@@ -177,7 +178,7 @@ test("there from the break, and back from the header", async ({ page }) => {
   await follow(page, panel(page).getByRole("link", { name: "Campaign results" }), "/campaign");
   await expect(campaignStatus(page)).toHaveText(CAMPAIGN_TEXTS.empty);
   for (const name of ["Back to the game", "Rally"]) {
-    await follow(page, page.getByRole("banner").getByRole("link", { name }), "/");
+    await follow(page, page.getByRole("banner").getByRole("link", { name }), GAME_PATH);
     await expectJoined(page);
     await page.goto("/campaign");
   }
@@ -196,13 +197,14 @@ test("the links, their names and their addresses", async ({ page }) => {
   await CAMPAIGN_STATES["campaign-numbers"](page);
   const linksOf = (role: "banner" | "contentinfo") => page.getByRole(role).getByRole("link")
     .evaluateAll((links) => links.map((link) => [link.textContent, link.getAttribute("href")]));
-  expect(await linksOf("banner")).toEqual([["Rally", "/"], ["Back to the game", "/"]]);
+  expect(await linksOf("banner")).toEqual([["Rally", "/basketball/replay"], ["Back to the game", "/basketball/replay"]]);
   expect(await linksOf("contentinfo")).toEqual([
-    ["Back to the game", "/"],
+    ["All sports", "/"],
+    ["Back to the game", "/basketball/replay"],
     ["Lucas Attali (on lucas-attali.me)", "https://lucas-attali.me/en"],
     ["How it works (on lucas-attali.me)", "https://lucas-attali.me/en/projets/rally/write-up"],
   ]);
-  await expect(page.getByRole("link")).toHaveCount(5);
+  await expect(page.getByRole("link")).toHaveCount(6);
   await expect(page.getByRole("banner").getByText("Replay", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Campaign results");
 });

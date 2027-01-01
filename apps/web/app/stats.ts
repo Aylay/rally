@@ -41,8 +41,8 @@ export const rateOf = (part: number, whole: number) => (whole === 0 ? null : `${
 export const numberOf = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
 
 // Not the short names of the browsers: they differ from one to another, such as "Sep" and "Sept".
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** Thu 7 Jan 2027 */
 export function dateOf(day: string): string {
