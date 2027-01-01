@@ -19,7 +19,7 @@ const InsideLink = ({ href, children }: { href: string; children: string }) =>
   <a className={`${styles.link} ${styles.inside}`} href={href}>{children}</a>;
 
 /** The other pages of Rally, then who built it and how it works. The same in every state of the page. */
-export default function Footer({ page }: { page: "home" | "game" | "campaign" }) {
+export default function Footer({ page }: { page: "home" | "game" | "football" | "campaign" }) {
   const [before, author, after] = aroundOf("footer.credit", "author", { author: text("footer.author") });
   return (
     <footer className={styles.footer}>

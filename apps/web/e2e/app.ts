@@ -5,7 +5,7 @@ import {
   type ClockTiming, type FeedMessage, type FeedSend, type MatchSource,
 } from "@rally/engine";
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
-import { CAMPAIGN_PATH, GAME_PATH, HOME_PATH } from "../app/paths";
+import { CAMPAIGN_PATH, FOOTBALL_PATH, GAME_PATH, HOME_PATH } from "../app/paths";
 
 /** The durations of the simulated anchor, which are also those of the local replay. */
 export const TIMING = { lastSequence: 73, tickMs: 1500, pauseMs: 15_000, halfTimeMs: 15_000 } satisfies ClockTiming;
@@ -45,7 +45,7 @@ export const durationOf = (sequence: number) => msBetween(sequence, sequence + 1
 const problems: string[] = [];
 const consoleTexts: string[] = []; // every message, whatever its level
 const requestedUrls: string[] = [];
-let answeredStatus: string | null = null; // of football, in the last answer given to the home page
+let answeredStatus: string | null = null; // of football, in the last answer about the match of the moment
 const tokens = new Set<string>();  // those received by the simulated room
 
 /** To call once at the top of each test file. */
@@ -68,13 +68,14 @@ const CAMPAIGN_SCOPE = "These numbers cover every simulated basketball game on R
 
 /**
  * Nothing on the page claims to be live. Two exact exceptions: the sentence above, on its page, and the label of
- * the football card while the last answer of the server says that a match is being played.
+ * the football card, or of the header of the football page, while the last answer says that a match is being played.
  */
 export async function expectNoLive(page: Page) {
   let shownText = await page.locator("body").innerText();
   const { pathname } = new URL(page.url());
   if (pathname === CAMPAIGN_PATH) shownText = shownText.replace(CAMPAIGN_SCOPE, "");
-  if (pathname === HOME_PATH && answeredStatus === "live" && await page.locator("[data-sport=football] [data-chip]").innerText() === "Live") {
+  const label = { [HOME_PATH]: "[data-sport=football] [data-chip]", [FOOTBALL_PATH]: "header [data-chip]" }[pathname];
+  if (label && answeredStatus === "live" && await page.locator(label).innerText() === "Live") {
     shownText = shownText.replace(/^Live$/m, "");
   }
   expect(shownText).not.toMatch(/\blive\b/i);
@@ -197,9 +198,9 @@ export async function simulateStats(page: Page, reply: StatsReply) {
 /** An object: the JSON of an answer. `body`: any other one, as text. */
 export type LiveReply = Record<string, unknown> | { body: string } | "network" | "status-500" | "silent";
 
-/** Our server, as the home page reads it. What it answers can change at any moment. */
+/** Our server, as the home page or the page of football reads it. What it answers can change at any moment. */
 export class LiveServer {
-  /** The number of reads of the match of the moment. */
+  /** The number of reads of the match of the moment, by the page that is open. */
   homeReads = 0;
   /** The address of each match whose points were read. */
   playsReads: (string | null)[] = [];
@@ -210,7 +211,7 @@ export class LiveServer {
   /** The answers wait for `release`. */
   isHeld = false;
 
-  constructor(public home: LiveReply, public plays: LiveReply = "status-500") {}
+  constructor(public home: LiveReply, public plays: LiveReply = "status-500", private view: "home" | "season" = "home") {}
 
   /** Lets the answers on their way leave. */
   release() {
@@ -220,40 +221,45 @@ export class LiveServer {
 
   async start(page: Page) {
     const headers = { "access-control-allow-origin": "*" };
-    const isHome = (url: string) => new URL(url).searchParams.get("view") === "home" && url.startsWith("https://live.test/");
+    const isHome = (url: string) => new URL(url).searchParams.get("view") === this.view && url.startsWith("https://live.test/");
     page.on("request", (request) => { if (isHome(request.url())) this.mostAtOnce = Math.max(this.mostAtOnce, ++this.atOnce); });
     for (const event of ["requestfinished", "requestfailed"] as const) {
       page.on(event as "requestfinished", (request) => { if (isHome(request.url())) this.atOnce--; });
     }
     await page.route((url) => url.origin === "https://live.test" && url.pathname === "/", async (route) => {
       const { searchParams } = new URL(route.request().url()), view = searchParams.get("view");
-      if (view === "home") this.homeReads++;
+      if (view === this.view) this.homeReads++;
       else if (view === "match") this.playsReads.push(searchParams.get("slug"));
       else problems.push(`unexpected read of ${route.request().url()}`);
       if (this.isHeld) await new Promise<void>((go) => this.waiting.push(go));
-      const reply = view === "home" ? this.home : this.plays;
+      const reply = view === this.view ? this.home : this.plays;
       if (reply === "silent") return;
       if (reply === "network") return route.abort();
       if (reply === "status-500") return route.fulfill({ headers, status: 500, json: {} });
       if (typeof reply.body === "string") return route.fulfill({ headers, body: reply.body });
-      if (view === "home") answeredStatus = String((reply as Record<string, unknown>).status);
+      if (view === this.view) answeredStatus = String((reply as Record<string, unknown>).status);
       return route.fulfill({ headers, json: reply });
     });
   }
 }
 
-/** Opens the home page, and waits for nothing. */
-export async function openHome(page: Page, home: LiveReply, { plays, isHeld = false, isHidden = false }: { plays?: LiveReply; isHeld?: boolean; isHidden?: boolean } = {}) {
+type LiveOptions = { plays?: LiveReply; isHeld?: boolean; isHidden?: boolean };
+
+async function openLive(page: Page, view: "home" | "season", address: string, home: LiveReply, { plays, isHeld = false, isHidden = false }: LiveOptions) {
   watchConsole(page);
   await blockOutsideHosts(page);
   await stopClock(page, SERVER_NOW);
-  const server = new LiveServer(home, plays);
+  const server = new LiveServer(home, plays, view);
   server.isHeld = isHeld;
   await server.start(page);
   if (isHidden) await page.addInitScript(() => Object.defineProperty(document, "hidden", { configurable: true, get: () => true }));
-  await page.goto(HOME_PATH);
+  await page.goto(address);
   return server;
 }
+/** Opens the home page, and waits for nothing. */
+export const openHome = (page: Page, home: LiveReply, options: LiveOptions = {}) => openLive(page, "home", HOME_PATH, home, options);
+/** Opens the page of football, and waits for nothing. */
+export const openSeason = (page: Page, season: LiveReply, options: LiveOptions = {}) => openLive(page, "season", FOOTBALL_PATH, season, options);
 
 // ---------- Simulated room ----------
 

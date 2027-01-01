@@ -1,0 +1,60 @@
+.score { position: relative; display: grid; grid-template-columns: 1fr 1fr; height: 178px; }
+.team { position: relative; display: grid; grid-template-rows: auto auto 1fr; padding: 12px var(--gutter) 36px; overflow: hidden; }
+.home { background: var(--fra); color: var(--on-fra); }
+.away { background: var(--aus); color: var(--on-aus); text-align: right; }
+.name { font: 800 25px/1 var(--display); white-space: nowrap; }
+.long { display: none; }
+.goals { margin-top: 5px; font: 700 18px/1 var(--display); }
+.points { align-self: end; font: 900 112px/.84 var(--display); letter-spacing: -.01em; }
+/* As soon as one of the teams has 100 points, for both. */
+.points.three { font-size: 98px; }
+
+/* Both are astride the seam between the teams. */
+.clock { position: absolute; top: 0; left: 50%; translate: -50%; min-width: 84px; padding: 9px 12px 8px; background: var(--panel); color: var(--on-panel); text-align: center; font: 800 19px/1 var(--display); }
+.time { margin-top: 3px; font-size: 32px; }
+.clock.word { min-width: 92px; padding-block: 12px 10px; font-size: 23px; line-height: .95; white-space: nowrap; }
+.word span { display: block; }
+.lead { position: absolute; bottom: 0; left: 50%; translate: -50%; padding: 7px 11px 5px; background: var(--paper); font: 800 19px/1 var(--display); white-space: nowrap; }
+
+@media (max-width: 389px) {
+  .name { font-size: 23px; }
+  .points.three { font-size: 94px; }
+}
+@media (max-width: 374px) {
+  .name { font-size: 20px; }
+  .points.three { font-size: 84px; }
+  .clock.word { font-size: 18px; min-width: 84px; }
+}
+@media (min-width: 900px) {
+  .score { height: var(--score); }
+  .team { grid-template-rows: auto 1fr; padding-block: 18px 10px; }
+  .name { font-size: 42px; }
+  .long { display: inline; }
+  .short { display: none; }
+  .goals { position: absolute; bottom: 22px; font-size: 30px; }
+  .home .goals { left: var(--gutter); }
+  .away .goals { right: var(--gutter); }
+  .points { font-size: 218px; line-height: .8; }
+  .home .points { padding-right: 110px; text-align: right; }
+  .away .points { padding-left: 110px; text-align: left; }
+  .points.three { font-size: 218px; }
+  .clock, .lead { font-size: 28px; }
+  .clock { min-width: 148px; padding: 18px 18px 14px; }
+  .clock.word { min-width: 148px; padding-block: 22px 18px; font-size: 36px; }
+  .time { font-size: 60px; }
+  .lead { padding: 10px 18px 7px; }
+}
+@media (min-width: 900px) and (max-height: 840px) {
+  .team { padding-top: 12px; }
+  .name { font-size: 34px; }
+  .goals { bottom: 14px; font-size: 24px; }
+  .points, .points.three { font-size: 152px; }
+  .clock, .lead { font-size: 23px; }
+  .clock { min-width: 120px; padding: 11px 16px 9px; }
+  .clock.word { font-size: 30px; }
+  .time { font-size: 44px; }
+  .lead { padding: 7px 14px 5px; }
+}
+@media (min-width: 900px) and (max-width: 1199px) and (min-height: 841px) {
+  .points.three { font-size: 168px; }
+}
