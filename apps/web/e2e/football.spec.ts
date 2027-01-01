@@ -341,7 +341,7 @@ const flawsOf = (page: Page) => page.evaluate(() => {
     const words = `"${ink.node.textContent}"`, zone = (ink.e.closest("[data-side], [data-over], [data-fixture] > p") ?? ink.e.closest("section, main, footer")!).getBoundingClientRect();
     if (ink.left < 0 || ink.right > innerWidth) flaws.push(`${words} leaves the screen`);
     if (ink.left < zone.left - 0.5 || ink.right > zone.right + 0.5 || ink.top < zone.top - 1 || ink.bottom > zone.bottom + 1) flaws.push(`${words} leaves its place`);
-    for (const e of over) if (!e.contains(ink.node) && touches(ink, e.getBoundingClientRect())) flaws.push(`${words} is under "${e.textContent}"`);
+    for (const e of over) if (!e.contains(ink.node) && touches({ ...ink, left: ink.left - 6, right: ink.right + 6 }, e.getBoundingClientRect())) flaws.push(`${words} is under "${e.textContent}", or less than 6 px from it`);
     for (const other of inks) if (other.node !== ink.node && touches(ink, other)) flaws.push(`${words} is on "${other.node.textContent}"`);
   }
   for (const a of over) for (const b of over) if (a !== b && touches(a.getBoundingClientRect(), b.getBoundingClientRect())) flaws.push("two boxes touch");
