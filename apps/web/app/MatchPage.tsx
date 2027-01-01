@@ -18,6 +18,12 @@ function toComeTextOf({ follow, overlaps }: MatchAnswer["match"]) {
   return follow === "withdrawn" ? null : text("before.title");
 }
 
+/** The match, with its date once it is sure. */
+function datedNameOf({ follow, localTime, ...clubs }: MatchAnswer["match"]) {
+  const name = nameOf(clubs);
+  return follow === "unconfirmed" || follow === "withdrawn" ? name : text("match.dated", { match: name, date: dateOf(localTime.slice(0, 10)) });
+}
+
 /** A match that is not over: the top of the page of football, for this match. */
 function UnfinishedMatch({ answer: { match, status, serverNow, live, players } }: { answer: MatchAnswer }) {
   const isToCome = status === "scheduled" || status === "postponed";
@@ -40,7 +46,7 @@ export default function MatchPage({ slug, initial }: { slug: string; initial: Ma
       <SportHeader>
         {chip && <Chip id={chip} />}
         <a className={styles.all} href={FOOTBALL_PATH}>{text("header.matches")}</a>
-        {isKnown && name && <p className={styles.matchName}>{text("match.dated", { match: name, date: dateOf(answer.match.localTime.slice(0, 10)) })}</p>}
+        {isKnown && <p className={styles.matchName}>{datedNameOf(answer.match)}</p>}
       </SportHeader>
       <main>
         <h1 className="sr">{name || text("football.title")}</h1>

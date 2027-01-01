@@ -28,13 +28,13 @@ function playersTextOf(players: number) {
   return players === 1 ? text("past.playedOne") : text("past.played", { count: numberOf(players) });
 }
 
-/** `result`: who has won. Null for an abandoned match, which nobody has. */
-function Panel({ answer: { match, players, result: picked }, result }: { answer: MatchAnswer; result: string | null }) {
+/** `result`: who has won. Null for an abandoned match, which nobody has. Before its start, it has no finished prediction either. */
+function Panel({ answer: { match, live, players, result: picked }, result }: { answer: MatchAnswer; result: string | null }) {
   return (
     <section aria-labelledby="result-title" className={`${styles.panel} ${INK}`} data-block="result">
       <p>{text("past.when", { date: dateOf(match.localTime.slice(0, 10)), round: match.roundName, venue: match.venue })}</p>
       <h2 id="result-title">{result ?? text("football.abandoned")}</h2>
-      {!result && <p>{text("match.abandoned")}</p>}
+      {!result && live && <p>{text("match.abandoned")}</p>}
       <p>{playersTextOf(players)}</p>
       {picked && picked.picks >= 1 && <p>{text("past.picks", { picks: numberOf(picked.picks), correct: numberOf(picked.correct) })}</p>}
       <ButtonLink isFull href={FOOTBALL_PATH} label="header.matches" />

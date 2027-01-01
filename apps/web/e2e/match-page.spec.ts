@@ -240,6 +240,15 @@ test("the header: the label, the link, then the match and its date from 1200 px"
   expect(await page.getByRole("contentinfo").getByRole("link").evaluateAll((all) => all.map((e) => e.getAttribute("href"))))
     .toEqual(["/", "/campaign", "https://lucas-attali.me/en", "https://lucas-attali.me/en/projets/rally/write-up"]);
 });
+for (const [state, shown] of [["unconfirmed", NAMES], ["withdrawn", NAMES], ["scheduled", `${NAMES}, Sun 17 Jan 2027`]] as const) {
+  test(`the header has the date of a match only when it is sure: ${state}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 844 });
+    await openMatch(page, state);
+    const name = page.getByRole("banner").getByText(NAMES);
+    await expect(name).toBeVisible();
+    await expect(name).toHaveText(shown);
+  });
+}
 for (const state of ["abandoned", "scheduled", "widest"] as const) {
   test(`the header fits from 320 to 1440 px: ${state}`, async ({ page }) => {
     await openMatch(page, state);
@@ -290,7 +299,7 @@ test("abandoned level", async ({ page }) => {
 });
 test("abandoned before its start: the teams and the result, nothing else", async ({ page }) => {
   await openMatch(page, "abandoned-before");
-  expect(await textOf(page, "main")).toBe(`${NAMES} ${TEAMS} Abandoned Fri 15 Jan 2027, Round 1, Docklands Abandoned This match was abandoned. Finished predictions still count. 1 person played this match. All matches`);
+  expect(await textOf(page, "main")).toBe(`${NAMES} ${TEAMS} Abandoned Fri 15 Jan 2027, Round 1, Docklands Abandoned 1 person played this match. All matches`);
 });
 for (const [players, shown] of [[0, "Nobody played this match."], [1, "1 person played this match."], [12, "12 people played this match."], [1_234, "1,234 people played this match."]] as const) {
   for (const [title, result, picks] of [["no result kept", null, null], ["no pick", { players, picks: 0, correct: 0 }, null], ["picks", { players, picks: 1, correct: 0 }, "Picks made: 1 · Correct: 0"]] as const) {
@@ -436,6 +445,22 @@ test("a point between two quarters: no score for the first one, nor any answer t
   expect(await tally(page, 3)).toBe("Nth Melbourne 1.0 1 goals, 0 behinds 6 Bulldogs 1.0 1 goals, 0 behinds 6");
   for (const id of ["q2_win", "q2_first", "q3_win", "q3_first"]) await expect(page.locator(`[data-question=${id}] dd`)).toHaveText("No result");
   await expect(page.locator("[data-question=q2_goals] dd")).toHaveText("5 or fewer"); // whatever the quarter of the goal
+});
+
+test("the title of each answer is on one line, with 6 px to spare, from 320 to 1440 px", async ({ page }) => {
+  await openMatch(page, "final");
+  await expectFontsLoaded(page);
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 844 });
+    const titles = await page.locator("[data-question] dt").evaluateAll((all) => all.map((e) => {
+      const range = document.createRange();
+      range.selectNodeContents(e);
+      const lines = new Set([...range.getClientRects()].map(({ top }) => top)).size;
+      return { title: e.textContent, lines, left: e.getBoundingClientRect().right - range.getBoundingClientRect().right };
+    }));
+    expect(titles).toHaveLength(21);
+    expect.soft(titles.filter(({ lines, left }) => lines !== 1 || left < 6), `${width} px`).toEqual([]);
+  }
 });
 
 // ---------- Answers that cannot be read ----------
