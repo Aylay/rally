@@ -13,6 +13,7 @@ import { FOOTBALL_STATES, openFootballPage } from "./footballStates";
 import { HALF_TIME_STATES } from "./halfTimeStates";
 import { LOG_STATES } from "./logStates";
 import { HOME_STATES, openFootball } from "./liveStates";
+import { MATCH_STATES } from "./matchStates";
 import { LONG_NAME_STATES } from "./noticeStates";
 import { PANEL_STATES, openResult } from "./panelStates";
 import { SPONSOR_STATES } from "./sponsorStates";
@@ -254,8 +255,8 @@ for (const viewport of SIZES) {
           await page.screenshot({ path: path.join(OUTPUT, `${state}-${viewport.width}-${colorScheme}.png`), animations: "disabled" });
         });
       }
-      // The whole page of football.
-      for (const [state, open] of Object.entries(FOOTBALL_STATES)) {
+      // The whole page of football, and the one of a match.
+      for (const [state, open] of Object.entries({ ...FOOTBALL_STATES, ...MATCH_STATES })) {
         test(state, async ({ page }) => {
           await open(page);
           await expectFontsLoaded(page);

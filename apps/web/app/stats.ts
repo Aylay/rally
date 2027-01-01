@@ -1,5 +1,6 @@
 // stats.ts — the daily numbers of the campaign: how they are read, checked and added up.
 import { useEffect, useState } from "react";
+import { isDate } from "./dates";
 
 // Public endpoint of the numbers. Only the page of the campaign calls it.
 const STATS_URL = process.env.NEXT_PUBLIC_RALLY_STATS_URL;
@@ -13,11 +14,6 @@ export type Stats = { total: Counts; days: Day[] }; // the latest day first
 /** Null: no day has any number yet. */
 export type StatsState = "loading" | "error" | Stats | null;
 
-export const isDate = (value: unknown): value is string => {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const time = Date.parse(`${value}T00:00:00Z`);
-  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(value); // 30 February would become 2 March
-};
 const isDay = (value: Partial<Day> | null): value is Day =>
   isDate(value?.day) && COUNTS.every((name) => Number.isSafeInteger(value[name]) && value[name]! >= 0);
 

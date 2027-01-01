@@ -1,7 +1,7 @@
 import { shortNameOf } from "./clubs";
 import { wordOf } from "./footballWords";
 import { pointsOf } from "./footballLine";
-import type { LiveScore } from "./live";
+import type { LiveScore } from "./liveAnswers";
 import { text, timeOf, type TextId } from "./texts";
 import styles from "./FootballScore.module.css";
 

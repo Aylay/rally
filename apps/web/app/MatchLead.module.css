@@ -1,0 +1,17 @@
+/* Everything is placed in the drawing, and painted in the order of the page. */
+.line { position: relative; height: var(--worm); overflow: hidden; color: var(--ink-2); font: 700 17px/1 var(--display); white-space: nowrap; }
+.zero { position: absolute; inset-inline: 0; top: 50%; height: 2px; margin-top: -1px; background: var(--ink); }
+.quarterMark { position: absolute; inset-block: 0; width: 1px; background: var(--rule); }
+.quarter { position: absolute; top: 8px; left: var(--gutter); background: var(--paper); } /* on a large lead, it would be unreadable */
+.ahead { position: absolute; left: var(--gutter); padding-right: 6px; background: var(--paper); }
+.above { bottom: calc(50% + 4px); }
+.below { bottom: 4px; }
+.scale { position: absolute; right: var(--gutter); padding-left: 6px; background: var(--paper); font-size: 15px; }
+.bottom { bottom: 4px; }
+.top { top: 30px; }
+
+@media (min-width: 900px) {
+  .line { font-size: 21px; }
+  .scale { font-size: 18px; }
+  .top { top: 36px; }
+}

@@ -1,0 +1,41 @@
+/* One column: the result, the leaderboard, the scoring plays. */
+.blocks { display: grid; }
+.panel { grid-area: panel; padding: 16px var(--gutter) 20px; }
+.panel h2 { margin: 2px 0 8px; font-size: 40px; line-height: .95; text-wrap: balance; }
+.panel p { color: var(--ink-2); line-height: 1.35; }
+.panel a { margin-top: 14px; }
+.board { grid-area: board; }
+.plays { grid-area: plays; background: var(--court); }
+.board, .plays { padding: 16px var(--gutter) 20px; }
+.blocks { grid-template-areas: "panel" "board" "plays"; }
+.blocks.alone { grid-template: "panel" auto / 1fr; }
+.head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+.head h2 { font-size: 24px; }
+.head p { color: var(--ink-2); font-size: 14px; text-align: right; }
+.gone { color: var(--ink-2); }
+
+.row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 40px; align-items: center; gap: 10px; min-height: 38px; padding-block: 3px; border-top: 1px solid var(--rule); }
+.rank { color: var(--ink-2); font-weight: 600; }
+.name { display: flex; align-items: center; gap: 7px; font-weight: 600; line-height: 1.1; overflow-wrap: anywhere; }
+.hits { color: var(--ink-2); font-size: 14px; white-space: nowrap; }
+.points { padding-top: 2px; text-align: right; font: 800 24px/1 var(--display); }
+
+.play { display: grid; grid-template-columns: 96px 12px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 36px; border-top: 1px solid var(--rule); line-height: 1.05; }
+.playTime { color: var(--ink-2); font-size: 15px; }
+.playPoints { padding-top: 2px; font: 800 22px/1 var(--display); }
+
+@media (min-width: 900px) {
+  .blocks { grid-template: "panel board" auto "plays board" 1fr / 1fr 1fr; }
+  .panel { padding-block: 24px 28px; }
+  .panel h2 { font-size: 54px; }
+  .panel p { font-size: 18px; }
+  .board, .plays { padding-top: 20px; }
+  .head h2 { font-size: 30px; }
+  .head p { font-size: 15px; }
+  .row { gap: 14px; }
+}
+@media (min-width: 1200px) {
+  .blocks { grid-template: "panel board plays" auto / minmax(0, 1.18fr) minmax(0, 1.2fr) minmax(0, .92fr); }
+  .board { padding-inline: 28px; }
+  .plays { padding-left: 28px; }
+}

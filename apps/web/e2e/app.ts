@@ -5,7 +5,7 @@ import {
   type ClockTiming, type FeedMessage, type FeedSend, type MatchSource,
 } from "@rally/engine";
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
-import { CAMPAIGN_PATH, FOOTBALL_PATH, GAME_PATH, HOME_PATH } from "../app/paths";
+import { CAMPAIGN_PATH, FOOTBALL_PATH, GAME_PATH, HOME_PATH, matchPathOf } from "../app/paths";
 
 /** The durations of the simulated anchor, which are also those of the local replay. */
 export const TIMING = { lastSequence: 73, tickMs: 1500, pauseMs: 15_000, halfTimeMs: 15_000 } satisfies ClockTiming;
@@ -68,13 +68,15 @@ const CAMPAIGN_SCOPE = "These numbers cover every simulated basketball game on R
 
 /**
  * Nothing on the page claims to be live. Two exact exceptions: the sentence above, on its page, and the label of
- * the football card, or of the header of the football page, while the last answer says that a match is being played.
+ * the football card, or of the header of the football page and of the page of a match, while the last answer says that
+ * a match is being played.
  */
 export async function expectNoLive(page: Page) {
   let shownText = await page.locator("body").innerText();
   const { pathname } = new URL(page.url());
   if (pathname === CAMPAIGN_PATH) shownText = shownText.replace(CAMPAIGN_SCOPE, "");
-  const label = { [HOME_PATH]: "[data-sport=football] [data-chip]", [FOOTBALL_PATH]: "header [data-chip]" }[pathname];
+  const label = pathname.startsWith(`${FOOTBALL_PATH}/`) ? "header [data-chip]"
+    : { [HOME_PATH]: "[data-sport=football] [data-chip]", [FOOTBALL_PATH]: "header [data-chip]" }[pathname];
   if (label && answeredStatus === "live" && await page.locator(label).innerText() === "Live") {
     shownText = shownText.replace(/^Live$/m, "");
   }
@@ -198,7 +200,7 @@ export async function simulateStats(page: Page, reply: StatsReply) {
 /** An object: the JSON of an answer. `body`: any other one, as text. */
 export type LiveReply = Record<string, unknown> | { body: string } | "network" | "status-500" | "silent";
 
-/** Our server, as the home page or the page of football reads it. What it answers can change at any moment. */
+/** Our server, as the browser reads it from the home page, the page of football or the one of a match. What it answers can change at any moment. */
 export class LiveServer {
   /** The number of reads of the match of the moment, by the page that is open. */
   homeReads = 0;
@@ -211,7 +213,7 @@ export class LiveServer {
   /** The answers wait for `release`. */
   isHeld = false;
 
-  constructor(public home: LiveReply, public plays: LiveReply = "status-500", private view: "home" | "season" = "home") {}
+  constructor(public home: LiveReply, public plays: LiveReply = "status-500", private view: "home" | "season" | "match" = "home") {}
 
   /** Lets the answers on their way leave. */
   release() {
@@ -258,6 +260,34 @@ async function openLive(page: Page, view: "home" | "season", address: string, ho
 }
 /** Opens the home page, and waits for nothing. */
 export const openHome = (page: Page, home: LiveReply, options: LiveOptions = {}) => openLive(page, "home", HOME_PATH, home, options);
+
+// What the server of the site reads is given to a real local server: see liveHost.mts.
+const HOST_URL = "http://localhost:3212";
+/** What that server answers about a match, from now on. Without an answer, it does not know the address. */
+export async function answerHost(slug: string, reply: LiveReply) {
+  await fetch(`${HOST_URL}/replies/${slug}`, { method: "PUT", body: JSON.stringify(reply) });
+}
+/** What that server has received about an address. */
+export const receivedByHost = async (slug: string): Promise<string[]> => (await fetch(`${HOST_URL}/received/${slug}`)).json();
+
+type MatchOptions = { slug: string; host: LiveReply; browser?: LiveReply; isHidden?: boolean; beforeOpening?: () => Promise<unknown> };
+/**
+ * Opens the page of a match, and waits for nothing. `host`: what the server of the site reads, once. `browser`: what the
+ * browser reads afterwards, the same by default.
+ */
+export async function openMatchPage(page: Page, { slug, host, browser = host, isHidden = false, beforeOpening }: MatchOptions) {
+  watchConsole(page);
+  await blockOutsideHosts(page);
+  await stopClock(page, SERVER_NOW);
+  const server = new LiveServer(browser, undefined, "match");
+  await server.start(page);
+  await answerHost(slug, host);
+  if (typeof host === "object" && !("body" in host)) answeredStatus = String(host.status);
+  if (isHidden) await page.addInitScript(() => Object.defineProperty(document, "hidden", { configurable: true, get: () => true }));
+  await beforeOpening?.();
+  await page.goto(matchPathOf(slug));
+  return server;
+}
 /** Opens the page of football, and waits for nothing. */
 export const openSeason = (page: Page, season: LiveReply, options: LiveOptions = {}) => openLive(page, "season", FOOTBALL_PATH, season, options);
 
