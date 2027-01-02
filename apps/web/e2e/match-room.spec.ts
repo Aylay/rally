@@ -820,12 +820,16 @@ test("the token is neither in the page, nor in an address, nor in the console", 
 const LAYOUTS: Record<string, (page: Page) => Promise<unknown>> = {
   ...ROOM_STATES,
   "two long names, a pick": async (page) => { await openRoom(page, { host: openAt(SERVER_NOW + MINUTE, LONGEST) }); await choice(page, "Collingwood").click(); },
+  "two long names, my pick on the longest": async (page) => { await openRoom(page, { host: openAt(SERVER_NOW + MINUTE, LONGEST) }); await choice(page, "Nth Melbourne").click(); },
   "three answers, the other one picked": async (page) => { await openPlaying(page, LONGEST); await choice(page, "Collingwood").click(); },
   "three answers, level picked": async (page) => { await openPlaying(page, { home: "North Melbourne", away: "Collingwood" }, 480); await choice(page, "Level").click(); },
   "the longest name of all": (page) => openPlaying(page, { home: "Greater Western Sydney", away: "North Melbourne" }),
 };
+/** With the edges of the sizes of the answers. */
+const PANEL_WIDTHS = [...WIDTHS, 346, 389, 1_339, 1_340, 1_599].sort((a, b) => a - b);
+const SPARE = 6; // px: a browser on another computer draws the same text a little wider
 /** What the panel must respect at every size, in addition to the checks of the two pages. */
-const panelFlaws = (page: Page) => page.evaluate(() => {
+const panelFlaws = (page: Page) => page.evaluate((spare) => {
   const flaws: string[] = [], zone = document.querySelector<HTMLElement>(".prediction")!;
   if (innerWidth < 900) {
     if (zone.offsetHeight > 320) flaws.push(`the panel is ${zone.offsetHeight} px high`);
@@ -841,6 +845,16 @@ const panelFlaws = (page: Page) => page.evaluate(() => {
     if (lines.size !== 1) flaws.push(`"${e.textContent}" is on ${lines.size} lines`);
     if (text.left < box.left + 1 || text.right > box.right - 1) flaws.push(`"${e.textContent}" leaves its button`);
   }
+  // What an answer leaves free once its mark, the gap and its name on one line have their place.
+  for (const button of zone.querySelectorAll<HTMLElement>("[data-option]")) {
+    const name = button.lastElementChild as HTMLElement, { paddingLeft, paddingRight, columnGap } = getComputedStyle(button), range = document.createRange();
+    name.style.whiteSpace = "nowrap";
+    range.selectNodeContents(name);
+    const marks = [...button.children].slice(0, -1).map((mark) => mark.getBoundingClientRect().width + parseFloat(columnGap));
+    const left = button.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight) - marks.reduce((sum, width) => sum + width, 0) - range.getBoundingClientRect().width;
+    name.style.whiteSpace = "";
+    if (left < spare) flaws.push(`"${name.textContent}" has ${left.toFixed(1)} px to spare`);
+  }
   const all = [...document.querySelectorAll<HTMLElement>("header > *, header [data-me] > *")].filter((e) => e.checkVisibility() && e.role !== "status" && !e.matches("[data-me]"));
   const places = all.map((e) => e.getBoundingClientRect());
   for (const [i, { left, right }] of places.entries()) {
@@ -848,12 +862,12 @@ const panelFlaws = (page: Page) => page.evaluate(() => {
     if (i > 0 && left - places[i - 1].right < 6) flaws.push(`"${all[i].textContent}" is too close in the header`);
   }
   return flaws;
-});
+}, SPARE);
 for (const [state, open] of Object.entries(LAYOUTS)) {
   test(`layout from 320 to 1440 px: ${state}`, async ({ page }) => {
     await open(page);
     await expectNoFlaw(page);
-    for (const width of WIDTHS) for (const height of [844, 700]) {
+    for (const width of PANEL_WIDTHS) for (const height of [844, 700]) {
       await page.setViewportSize({ width, height });
       expect.soft(await panelFlaws(page), `${width} x ${height}`).toEqual([]);
     }

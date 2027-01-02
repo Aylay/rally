@@ -74,9 +74,10 @@
 .dot { width: 8px; height: 8px; margin: 3px; border: 2px solid var(--ink-edge); border-radius: 50%; }
 
 @media (max-width: 374px) {
-  .two .long { font-size: 22px; }
+  .two .long { font-size: 21px; }
   .two .check { width: 18px; height: 18px; }
-  .three .long { font-size: 18px; }
+  .three .long { font-size: 17px; }
+  .three [data-option="level"] { font-size: 20px; }
   .three .check { width: 14px; height: 14px; }
   .tab { font-size: 15px; }
 }
@@ -116,20 +117,29 @@
   .three .long { gap: 3px; font-size: 21px; }
   .three .check { width: 20px; height: 20px; }
 }
-/* With its mark, the longest name stays on one line. */
+/* With its mark, each answer stays on one line, and leaves 6 px at least. "Level" has the same size before and after a pick. */
 @media (min-width: 375px) and (max-width: 389px) {
-  .two .long { font-size: 24px; }
+  .two .long { font-size: 23px; }
+  .three .long { font-size: 18px; }
+  .three [data-option="level"] { font-size: 21px; }
+}
+@media (min-width: 390px) and (max-width: 429px) {
+  .two .long { font-size: 25px; }
 }
 @media (max-width: 345px) {
-  .two .long { font-size: 19px; }
+  .two .long { font-size: 18px; }
   .three .option { font-size: 18px; }
   .three .long { font-size: 15px; }
+  .three [data-option="level"] { font-size: 16px; }
 }
 @media (min-width: 1200px) and (max-width: 1339px) {
-  .two .long { font-size: 25px; }
+  .two .long { font-size: 24px; }
   .three .option { font-size: 24px; }
-  .three .long { font-size: 20px; }
+  .three .long { font-size: 19px; }
+  .three [data-option="level"] { font-size: 22px; }
 }
-@media (min-width: 1440px) and (max-width: 1599px) and (min-height: 841px) {
+@media (min-width: 1440px) and (max-width: 1599px) {
   .two .long { font-size: 32px; }
+  .three .long { font-size: 24px; }
+  .three [data-option="level"] { font-size: 28px; }
 }
