@@ -827,7 +827,8 @@ const LAYOUTS: Record<string, (page: Page) => Promise<unknown>> = {
 };
 /** With the edges of the sizes of the answers. */
 const PANEL_WIDTHS = [...WIDTHS, 346, 389, 1_339, 1_340, 1_599].sort((a, b) => a - b);
-const SPARE = 6; // px: a browser on another computer draws the same text a little wider
+// In px. The browser of the CI draws the same text about 2 px wider: the 6 px are there to absorb it, so they cannot all be left over there.
+const SPARE = process.env.CI ? 3 : 6;
 /** What the panel must respect at every size, in addition to the checks of the two pages. */
 const panelFlaws = (page: Page) => page.evaluate((spare) => {
   const flaws: string[] = [], zone = document.querySelector<HTMLElement>(".prediction")!;
