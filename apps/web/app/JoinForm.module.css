@@ -24,6 +24,7 @@
   cursor: pointer;
 }
 .form :disabled { background: var(--court); color: var(--ink-2); cursor: default; }
+.keep { margin-top: 8px; color: var(--ink-2); font-size: 14px; line-height: 1.35; }
 .error { display: flex; gap: 6px; color: var(--error); font-size: 15px; font-weight: 600; }
 .error:not(:empty) { margin-top: var(--s-2); }
 

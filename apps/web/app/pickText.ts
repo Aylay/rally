@@ -4,6 +4,10 @@ import type { PickRefusal } from "./messages";
 import type { TextId } from "./texts";
 import type { RoomView } from "./useRallyRoom";
 
+/** Why the room of a football match refuses a pick. */
+export type FootballPickRefusal = "not_joined" | "unknown_question" | "unknown_choice" | "not_open" | "locked" | "on_hold" | "rate_limited";
+export type AnyPickRefusal = PickRefusal | FootballPickRefusal;
+
 /** My pick on one prediction. On screen: `wanted` if there is one, otherwise `confirmed`. */
 export type PickEntry = {
   confirmed?: string;  // saved by the server
@@ -11,7 +15,7 @@ export type PickEntry = {
   sent?: string;       // sent, not answered. Kept after a cut: the server may have it.
   isSlow?: boolean;    // no answer for 400 ms
   held?: PickText;     // the text shown just before the pick was sent, kept until then
-  refusal?: { reason: PickRefusal; kept: string | null }; // until the next click
+  refusal?: { reason: AnyPickRefusal; kept: string | null }; // until the next click
 };
 
 export const choiceOf = (entry: PickEntry | undefined) => entry?.wanted ?? entry?.confirmed ?? null;
@@ -27,17 +31,20 @@ const TEXTS = {
   "pick-limit": "pick.limit",
   "pick-failed": "pick.failed",
   "pick-saved": "pick.saved",
+  "pick-hold": "hold.status",
 } as const satisfies Record<string, TextId>;
 /** "pick-prompt": nothing picked yet. "pick-solo": picked by a visitor. Their words depend on the room. */
 export type PickText = keyof typeof TEXTS | "pick-prompt" | "pick-solo";
 
-const OPEN_ONLY: PickText[] = ["pick-prompt", "pick-solo", "pick-limit", "pick-failed", "pick-saved"];
+const OPEN_ONLY: PickText[] = ["pick-prompt", "pick-solo", "pick-limit", "pick-failed", "pick-saved", "pick-hold"];
 
-export const isRefusalText = (text: PickText | undefined) =>
+const isFailure = (text: PickText | undefined) =>
   text === "pick-late" || text === "pick-late-kept" || text === "pick-limit" || text === "pick-failed";
 
-/** The texts that say that something went wrong. */
-export const isErrorText = (text: PickText | null) => text !== null && (isRefusalText(text) || text === "pick-unconfirmed");
+export const isRefusalText = (text: PickText | undefined) => isFailure(text) || text === "pick-hold";
+
+/** The texts that say that something went wrong. A pause is not one. */
+export const isErrorText = (text: PickText | null) => text !== null && (isFailure(text) || text === "pick-unconfirmed");
 
 /** "sent": just sent, the answer is on its way. "unsaved": the text says that it is not saved yet. */
 export type ChoiceState = "settled" | "sent" | "unsaved";
@@ -54,6 +61,7 @@ function firstThatFits(entry: PickEntry, mode: PlayMode): PickText {
   if (entry.refusal) {
     const { reason, kept } = entry.refusal;
     if (reason === "locked") return kept === null ? "pick-late" : "pick-late-kept";
+    if (reason === "on_hold") return "pick-hold";
     return reason === "rate_limited" ? "pick-limit" : "pick-failed";
   }
   return entry.confirmed ? "pick-saved" : "pick-prompt";

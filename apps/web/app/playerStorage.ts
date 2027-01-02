@@ -5,7 +5,7 @@ import { checkNickname } from "@rally/engine";
 
 const KEY = "rally.player";
 const NICKNAME_KEY = "rally.nickname";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type SavedPlayer = { name: string; token: string };
 

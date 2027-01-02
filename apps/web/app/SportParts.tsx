@@ -11,9 +11,9 @@ export const INK = styles.ink;
 export const Chip = ({ id }: { id: TextId }) =>
   <span className={`${styles.chip} ${id === "state.live" ? styles.live : ""}`} data-chip="">{text(id)}</span>;
 
-/** The word "Rally", a link to every sport, then what the page adds. */
-export const SportHeader = ({ isCurrent, children }: { isCurrent?: boolean; children?: ReactNode }) => (
-  <header className={styles.header}>
+/** The word "Rally", a link to every sport, then what the page adds. `className`: how it is laid out, if not in a row. */
+export const SportHeader = ({ isCurrent, className = "", children }: { isCurrent?: boolean; className?: string; children?: ReactNode }) => (
+  <header className={`${styles.header} ${className}`}>
     <a className={styles.word} href={HOME_PATH} aria-label={text("site.home")} aria-current={isCurrent ? "page" : undefined}>{text("header.name")}</a>
     {children}
   </header>

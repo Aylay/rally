@@ -9,7 +9,7 @@ const MINUTE_MS = 60_000;
 
 const watchNothing = () => () => {};
 /** False in the HTML of the server, and until the page runs: the time zone of the visitor is not known yet. */
-const useIsInBrowser = () => useSyncExternalStore(watchNothing, () => true, () => false);
+export const useIsInBrowser = () => useSyncExternalStore(watchNothing, () => true, () => false);
 
 type WhenProps = { match: SeasonMatch; status: Status | MatchStatus; serverNow: number };
 

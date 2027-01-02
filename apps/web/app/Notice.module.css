@@ -17,6 +17,6 @@
 
 /* In the header, where the name of the game was. It gives way to the player first, down to the width that keeps it on two lines. */
 @media (min-width: 900px) {
-  .notice { flex: 0 1000 auto; min-width: 310px; margin: 0 0 0 var(--s-2); padding: 0; background: none; font-size: 17px; }
-  .notice:empty { min-width: 0; }
+  .notice:not(.below) { flex: 0 1000 auto; min-width: 310px; margin: 0 0 0 var(--s-2); padding: 0; background: none; font-size: 17px; }
+  .notice:not(.below):empty { min-width: 0; }
 }

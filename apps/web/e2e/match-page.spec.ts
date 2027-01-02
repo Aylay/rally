@@ -58,8 +58,11 @@ test.describe("the HTML of the server", () => {
       const slug = newSlug();
       await answerHost(slug, withSlug(ANSWERS[state], slug));
       await page.goto(`/australian-football/${slug}`);
-      await expect(page.locator("[data-fixture]")).toContainText("North Melbourne");
-      expect(await textOf(page, "[data-over]")).toBe(state === "open" ? "Starts in 25 min" : "");
+      await expect(main(page)).toContainText("North Melbourne");
+      const time = page.locator("[data-over]").first();
+      expect((await time.innerText()).trim()).toBe(state === "open" ? "Starts" : "");
+      // Its place is kept.
+      expect((await page.locator(state === "open" ? "[data-over] p:last-child" : "[data-opens]").first().boundingBox())!.height).toBeGreaterThan(18);
       expect(await main(page).innerText()).not.toMatch(/\d (am|pm)|at the ground/);
     });
   }
@@ -185,14 +188,11 @@ test("a hidden tab reads nothing", async ({ page }) => {
 
 // ---------- A match that is not over ----------
 
-const TEAMS = "North Melbourne Western Bulldogs", WHERE = "Round 1, Docklands", OPENS = `${WHERE} Picks open one hour before the match`;
+const TEAMS = "North Melbourne Western Bulldogs", WHERE = "Round 1, Docklands";
 const TIME = `${TEAMS} Sun 17 Jan, 11:00 am 9:00 pm at the ground`, SCORE = "North Melbourne 2.0 2 goals, 0 behinds 12 Western Bulldogs 0.1 0 goals, 1 behinds 1 Q3 16:10 16:10 played in Q3 Nth Melbourne by 11";
 const UNFINISHED: [MatchState, string, string][] = [
-  ["scheduled", TIME, OPENS], ["postponed", TIME, OPENS],
   ["skipped", TIME, `${WHERE} Not followed, it overlaps with Greater Western Sydney v Brisbane Lions`],
-  ["unconfirmed", `${TEAMS} Time to be confirmed`, OPENS], ["withdrawn", `${TEAMS} Time to be confirmed`, WHERE],
-  ["open", `${TEAMS} Starts in 25 min Fri 15 Jan, 9:25 am 7:25 pm at the ground`, `${WHERE} 12 playing`],
-  ["hold-no-score", `${TEAMS} Waiting for the match to start.`, `${WHERE} 12 playing`],
+  ["withdrawn", `${TEAMS} Time to be confirmed`, WHERE],
 ];
 test.describe("a visitor in Paris", () => {
   test.use({ timezoneId: "Europe/Paris" });
@@ -215,7 +215,7 @@ test("not over: a score, in play and on hold", async ({ page }) => {
   await expect(chip(page)).toHaveText("On hold");
   expect(await textOf(page, "main > :nth-child(2)")).toBe(SCORE);
 });
-for (const state of ["live", "hold", "hold-no-score", "checking", "open", "scheduled", "postponed", "skipped", "unconfirmed", "withdrawn"] as const) {
+for (const state of ["live", "hold", "checking", "skipped", "withdrawn"] as const) {
   test(`not over, ${state}: one button to every match, and nothing else`, async ({ page }) => {
     await openMatch(page, state);
     await expect(main(page).getByRole("link")).toHaveText(["All matches"]);

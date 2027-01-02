@@ -5,8 +5,9 @@ import {
   type ClosedQuestions, type FootballPhase, type FootballState, type MatchTime, type Play,
 } from "@rally/engine";
 import { expect, type Page } from "@playwright/test";
-import { SERVER_NOW, openMatchPage, type LiveReply } from "./app";
+import { SERVER_NOW, leaderboard, type LiveReply } from "./app";
 import { chip, seasonMatch } from "./footballStates";
+import { openWithRoom, type MatchRoom } from "./matchRoom";
 
 const HOUR = 3_600_000;
 type Fields = Record<string, unknown>;
@@ -102,10 +103,11 @@ export const ANSWERS = {
 } satisfies Record<string, LiveReply>;
 export type MatchState = keyof typeof ANSWERS;
 
+/** "": no label. */
 export const LABELS: Record<MatchState, string> = {
   "final": "Full time", "final-no-board": "Full time", "final-draw": "Full time", "widest": "Full time", "checking": "Full time",
   "abandoned": "Abandoned", "abandoned-before": "Abandoned", "live": "Live", "hold": "On hold", "hold-no-score": "On hold", "open": "Picks open",
-  "scheduled": "Next match", "postponed": "Next match", "skipped": "Next match", "unconfirmed": "Next match", "withdrawn": "Next match",
+  "scheduled": "Next match", "postponed": "Next match", "skipped": "Next match", "unconfirmed": "Next match", "withdrawn": "",
 };
 
 // ---------- Opening the page ----------
@@ -116,16 +118,17 @@ export const newSlug = () => `2027-01-15-${randomUUID()}`;
 export const withSlug = (reply: LiveReply, slug: string): LiveReply =>
   (typeof reply === "object" && "match" in reply && typeof reply.match === "object" ? { ...reply, match: { ...reply.match, slug } } : reply);
 
-type Replies = { host: LiveReply; browser?: LiveReply; isHidden?: boolean; beforeOpening?: () => Promise<unknown> };
-/** Opens the page of a match at a new address, and waits for nothing. */
-export async function openAnswer(page: Page, { host, browser = host, ...options }: Replies) {
-  const slug = newSlug();
-  const server = await openMatchPage(page, { slug, host: withSlug(host, slug), browser: withSlug(browser, slug), ...options });
-  return { server, slug, reply: (answer: LiveReply) => { server.home = withSlug(answer, slug); } };
+type Replies = { host: LiveReply; browser?: LiveReply; room?: MatchRoom; slug?: string; isHidden?: boolean; beforeOpening?: () => Promise<unknown> };
+/** Opens the page of a match, at a new address by default, in front of a room, and waits for nothing. */
+export async function openAnswer(page: Page, { host, browser = host, slug = newSlug(), ...options }: Replies) {
+  const { server, room } = await openWithRoom(page, withSlug(host, slug), { slug, browser: withSlug(browser, slug), ...options });
+  return { server, room, slug, reply: (answer: LiveReply) => { server.home = withSlug(answer, slug); } };
 }
 export async function openMatch(page: Page, state: MatchState) {
   const opened = await openAnswer(page, { host: ANSWERS[state] });
-  await expect(chip(page)).toHaveText(LABELS[state]);
+  await expect(chip(page)).toHaveText(LABELS[state] ? [LABELS[state]] : []);
+  // The leaderboard of the room comes after the page.
+  if (state === "open" || state === "hold-no-score") await expect(leaderboard(page).getByRole("listitem").first()).toBeVisible();
   return opened;
 }
 

@@ -28,21 +28,14 @@ a.row .names { text-decoration: underline; text-underline-offset: 3px; }
   a.row:hover .names, a.row:hover .club { text-decoration-thickness: 2px; }
 }
 
-.wait { padding: 18px var(--gutter) 22px; }
-.wait h2 { margin: 6px 0 8px; font-size: 40px; line-height: .95; text-wrap: balance; }
-.wait p { color: var(--ink-2); line-height: 1.35; }
-.wait a { margin-top: 14px; }
-
 @media (min-width: 900px) {
   .title { display: flex; align-items: baseline; gap: 20px; padding: 6px var(--gutter) 18px; }
   .title h1 { flex: none; font-size: 60px; white-space: nowrap; }
   .title p { font-size: 18px; }
   .columns { align-content: stretch; grid-template-columns: 1.1fr 1.2fr .9fr; }
-  .list, .wait { padding-top: 24px; }
+  .list { padding-top: 24px; }
   .head h2 { font-size: 30px; }
   .head p { font-size: 15px; }
-  .wait h2 { font-size: 54px; }
-  .wait p { font-size: 18px; }
 }
 /* The third block goes below, on the whole width. */
 @media (min-width: 900px) and (max-width: 1199px) {

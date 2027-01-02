@@ -10,13 +10,13 @@ import { pointsOf } from "./footballLine";
 import type { MatchAnswer, MatchRow } from "./liveAnswers";
 import { FOOTBALL_PATH } from "./paths";
 import ShowAll from "./ShowAll";
+import { SOURCE_URL } from "./source";
 import { ButtonLink, INK, Mark } from "./SportParts";
 import { dateOf, numberOf } from "./stats";
 import { text, timeOf } from "./texts";
 import board from "./Leaderboard.module.css";
 import styles from "./FinishedMatch.module.css";
 
-const SOURCE_URL = "https://squiggle.com.au";
 const MAX_PLAYS = 8; // before the button that shows them all
 
 type Clubs = { home: string; away: string };

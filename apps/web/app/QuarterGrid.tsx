@@ -1,16 +1,14 @@
 import { Fragment } from "react";
 import type { FootballAnswer, FootballQuestion, FootballState } from "@rally/engine";
 import { shortNameOf } from "./clubs";
+import { answerTextOf, isTeam, type Clubs } from "./footballQuestions";
 import { gridOf, type Answered, type QuarterResult } from "./footballGrid";
 import { pointsOf } from "./footballLine";
 import { Mark } from "./SportParts";
 import { text, timeOf, type TextId } from "./texts";
 import styles from "./QuarterGrid.module.css";
 
-type Clubs = { home: string; away: string };
-
 const TITLES: Record<Exclude<FootballQuestion["kind"], "window">, TextId> = { win: "grid.win", first: "grid.first", goals: "grid.goals", match: "grid.match" };
-const WORDS: Record<Exclude<FootballAnswer, "home" | "away">, TextId> = { level: "a.level", low: "a.low", mid: "a.mid", high: "a.high" };
 
 const titleOf = ({ kind, from, until }: FootballQuestion) =>
   (kind === "window" ? text("grid.window", { from: timeOf(from!), to: timeOf(until!) }) : text(TITLES[kind]));
@@ -19,8 +17,7 @@ function Answer({ answers, clubs }: { answers: FootballAnswer[]; clubs: Clubs })
   const [answer] = answers;
   if (answers.length === 0) return <dd className={styles.void}>{text("grid.void")}</dd>;
   if (answers.length > 1) return <dd>{text("grid.both")}</dd>;
-  if (answer === "home" || answer === "away") return <dd><Mark side={answer} />{shortNameOf(clubs[answer])}</dd>;
-  return <dd>{text(WORDS[answer])}</dd>;
+  return <dd>{isTeam(answer) && <Mark side={answer} />}{answerTextOf(answer, clubs)}</dd>;
 }
 
 const Answers = ({ answered, clubs, className = "" }: { answered: Answered[]; clubs: Clubs; className?: string }) => (

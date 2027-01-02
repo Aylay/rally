@@ -14,6 +14,7 @@ import { HALF_TIME_STATES } from "./halfTimeStates";
 import { LOG_STATES } from "./logStates";
 import { HOME_STATES, openFootball } from "./liveStates";
 import { MATCH_STATES } from "./matchStates";
+import { ROOM_STATES } from "./roomStates";
 import { LONG_NAME_STATES } from "./noticeStates";
 import { PANEL_STATES, openResult } from "./panelStates";
 import { SPONSOR_STATES } from "./sponsorStates";
@@ -256,10 +257,12 @@ for (const viewport of SIZES) {
         });
       }
       // The whole page of football, and the one of a match.
-      for (const [state, open] of Object.entries({ ...FOOTBALL_STATES, ...MATCH_STATES })) {
+      for (const [state, open] of Object.entries({ ...FOOTBALL_STATES, ...MATCH_STATES, ...ROOM_STATES })) {
         test(state, async ({ page }) => {
           await open(page);
           await expectFontsLoaded(page);
+          // On a screen as high as the page, the prediction of a phone is under everything else, where nothing is hidden by it.
+          if (state in ROOM_STATES && viewport.width < 900) await page.setViewportSize({ width: viewport.width, height: await page.evaluate(() => document.documentElement.scrollHeight) });
           await page.screenshot({ path: path.join(OUTPUT, `${state}-${viewport.width}-${colorScheme}.png`), animations: "disabled", fullPage: true });
         });
       }
